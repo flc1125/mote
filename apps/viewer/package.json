@@ -20,7 +20,7 @@
     "@mote/theme": "workspace:*"
   },
   "devDependencies": {
-    "@cloudflare/vitest-pool-workers": "^0.22.0",
+    "@cloudflare/vitest-plugin": "^1.10.3",
     "wrangler": "^4.128.0"
   }
 }

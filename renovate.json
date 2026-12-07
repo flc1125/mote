@@ -23,7 +23,7 @@
     },
     {
       "matchManagers": ["npm"],
-      "matchPackageNames": ["@cloudflare/vitest-pool-workers", "miniflare", "vitest", "wrangler"],
+      "matchPackageNames": ["@cloudflare/vitest-plugin", "miniflare", "vitest", "wrangler"],
       "matchUpdateTypes": ["minor", "patch"],
       "groupName": "cloudflare test tooling"
     },
