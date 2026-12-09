@@ -19,6 +19,20 @@ describe('Worker source configuration allowlist', () => {
     expect(() => sourceConfig(component)).not.toThrow();
   });
 
+  it('validates null-prototype TOML tables against the same allowlist', () => {
+    const raw = {
+      ...expectedConfig('api', 'production'),
+      env: { 'access-test': expectedConfig('api', 'access-test') },
+    };
+    Object.setPrototypeOf(raw.routes[0], null);
+    Object.setPrototypeOf(raw.env['access-test'].vars, null);
+
+    expect(() => validateSourceConfig(raw, 'api')).not.toThrow();
+
+    raw.env['access-test'].vars.MOTE_ACCESS_AUD = 'wrong-audience';
+    expect(() => validateSourceConfig(raw, 'api')).toThrow('Test configuration drift');
+  });
+
   it.each(['staging', '__proto__', '../production', ''])(
     'rejects environment %s',
     (environment) => {
