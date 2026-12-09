@@ -17,7 +17,7 @@
   <a href="https://www.npmjs.com/package/mote-cli"><img src="https://img.shields.io/npm/v/mote-cli?style=flat-square" alt="npm"></a>
   <a href="https://www.npmjs.com/package/mote-cli"><img src="https://img.shields.io/npm/dm/mote-cli?style=flat-square" alt="npm downloads"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-blue?style=flat-square" alt="License: MIT"></a>
-  <a href="https://nodejs.org"><img src="https://img.shields.io/badge/node-%E2%89%A5%2020-brightgreen?style=flat-square" alt="Node ≥ 20"></a>
+  <a href="https://nodejs.org"><img src="https://img.shields.io/badge/node-%E2%89%A5%2020.19.0-brightgreen?style=flat-square" alt="Node ≥ 20.19.0"></a>
 </p>
 
 <p align="center">
@@ -46,7 +46,7 @@
 
 ### CLI
 
-准备 Node.js 20+，并确认你已获准向 `https://mote.pub` 发布。创建 `hello.md`，写入 `# Hello, Mote`，然后在文件所在目录运行：
+准备 Node.js 20.19.0 或更新版本，并确认你已获准向 `https://mote.pub` 发布。创建 `hello.md`，写入 `# Hello, Mote`，然后在文件所在目录运行：
 
 ```bash
 npm install -g mote-cli

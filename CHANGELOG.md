@@ -6,6 +6,21 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [0.8.1] - 2026-12-09
+
+### Fixed
+
+- Updated markdown-it and the MCP SDK to incorporate upstream security fixes. ([#90](https://github.com/flc1125/mote/pull/90), [#91](https://github.com/flc1125/mote/pull/91))
+
+### Changed
+
+- Updated the CLI's OAuth and native credential-store dependencies, the API's Cloudflare Access JWT library, and the Viewer's KaTeX math renderer. ([#124](https://github.com/flc1125/mote/pull/124), [#99](https://github.com/flc1125/mote/pull/99), [#97](https://github.com/flc1125/mote/pull/97), [#115](https://github.com/flc1125/mote/pull/115))
+- Updated development and CI to Node.js 26, pnpm 12.28.0, and TypeScript 6.0.3. ([#119](https://github.com/flc1125/mote/pull/119), [#129](https://github.com/flc1125/mote/pull/129), [#130](https://github.com/flc1125/mote/pull/130))
+
+### Upgrade notes
+
+- The CLI now declares Node.js 20.19.0 or newer, matching its existing HTML parser dependency. Upgrade older Node.js 20 installations before installing `mote-cli@0.8.1`.
+
 ## [0.8.0] - 2026-09-24
 
 ### Changed
@@ -201,7 +216,8 @@ Published manually to npm without a matching Git tag or GitHub Release; v0.1.1 i
 - **Docs** — architecture, publish protocol, security model, self-hosting guide, CLI and MCP references (English + 中文) ([initial commit](https://github.com/flc1125/mote/commit/214ded08ef6f19483e8cba460ba268e756fe49d5); no PR)
 - **Infrastructure** — Cloudflare Workers + R2 only; Workers Cache with per-version cache namespaces; runs on the free tier ([initial commit](https://github.com/flc1125/mote/commit/214ded08ef6f19483e8cba460ba268e756fe49d5); no PR)
 
-[Unreleased]: https://github.com/flc1125/mote/compare/v0.8.0...HEAD
+[Unreleased]: https://github.com/flc1125/mote/compare/v0.8.1...HEAD
+[0.8.1]: https://github.com/flc1125/mote/releases/tag/v0.8.1
 [0.8.0]: https://github.com/flc1125/mote/releases/tag/v0.8.0
 [0.7.0]: https://github.com/flc1125/mote/releases/tag/v0.7.0
 [0.6.0]: https://github.com/flc1125/mote/releases/tag/v0.6.0

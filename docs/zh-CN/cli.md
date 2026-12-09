@@ -14,6 +14,8 @@ mote publish <markdown-file>
 
 ## 安装
 
+npm 包需要 Node.js 20.19.0 或更新版本。
+
 ```bash
 npm install -g mote-cli
 ```
