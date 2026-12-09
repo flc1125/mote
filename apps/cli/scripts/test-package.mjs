@@ -94,26 +94,25 @@ try {
       'const build: (path: string) => Promise<Bundle> = buildBundle;\n' +
       'void version; void build;\n',
   );
-  await execFileAsync(
-    command('pnpm'),
-    [
-      'exec',
-      'tsc',
-      '--noEmit',
-      '--strict',
-      '--skipLibCheck',
-      '--module',
-      'NodeNext',
-      '--moduleResolution',
-      'NodeNext',
-      '--target',
-      'ES2022',
-      '--lib',
-      'ES2022,DOM',
-      typeCheck,
-    ],
-    { cwd: packageDir },
+  const typeCheckConfig = join(installDir, 'tsconfig.json');
+  await writeFile(
+    typeCheckConfig,
+    JSON.stringify({
+      compilerOptions: {
+        noEmit: true,
+        strict: true,
+        skipLibCheck: true,
+        module: 'NodeNext',
+        moduleResolution: 'NodeNext',
+        target: 'ES2022',
+        lib: ['ES2022', 'DOM'],
+      },
+      files: ['check-types.ts'],
+    }),
   );
+  await execFileAsync(command('pnpm'), ['exec', 'tsc', '--project', typeCheckConfig], {
+    cwd: packageDir,
+  });
 
   if ((await digest(tarballPath)) !== beforeDigest)
     throw new Error('Tarball changed during verification');
