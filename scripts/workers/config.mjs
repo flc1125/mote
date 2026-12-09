@@ -57,7 +57,8 @@ export function expectedConfig(component, environment) {
 }
 
 export function validateSourceConfig(raw, component) {
-  const { env: environments, ...base } = raw;
+  // Wrangler's TOML parser can return tables with a null prototype.
+  const { env: environments, ...base } = globalThis.structuredClone(raw);
   assert(
     isDeepStrictEqual(base, expectedConfig(component, 'production')),
     'Production configuration drift',
