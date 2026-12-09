@@ -1,6 +1,6 @@
 {
   "name": "@mote/cli",
-  "version": "0.8.0",
+  "version": "0.8.1",
   "private": false,
   "type": "module",
   "description": "Mote = Markdown in, URL out. Publish Markdown as immutable, unguessable web pages.",
@@ -23,7 +23,7 @@
   },
   "bugs": "https://github.com/flc1125/mote/issues",
   "engines": {
-    "node": ">=20"
+    "node": ">=20.19.0"
   },
   "main": "./src/index.ts",
   "types": "./src/index.ts",

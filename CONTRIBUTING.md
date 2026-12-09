@@ -8,7 +8,7 @@ This guide covers working on Mote from a source checkout. For publishing documen
 - Use the exact **pnpm** version in the root [`packageManager`](package.json) field. With Corepack installed, run `corepack enable` and let the project select its pinned version. Otherwise, install that exact pnpm version before proceeding.
 - Use Git to create a branch and submit a pull request.
 
-The published CLI supports Node.js 20 or newer. Contributor tooling and Worker checks use Node.js 26; the CLI's minimum runtime is not the recommended development environment.
+The published CLI supports Node.js 20.19.0 or newer.
 
 ## Set up a checkout
 

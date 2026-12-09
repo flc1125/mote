@@ -14,6 +14,8 @@ mote publish <markdown-file>
 
 ## Installation
 
+The npm package requires Node.js 20.19.0 or newer.
+
 ```bash
 npm install -g mote-cli
 ```
