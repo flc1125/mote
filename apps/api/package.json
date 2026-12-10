@@ -16,7 +16,7 @@
   "dependencies": {
     "@mote/core": "workspace:*",
     "@mote/protocol": "workspace:*",
-    "jose": "6.3.0"
+    "jose": "6.3.1"
   },
   "devDependencies": {
     "@cloudflare/vitest-plugin": "^1.10.3",
