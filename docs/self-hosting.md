@@ -40,11 +40,19 @@ The steps below use the **top-level configuration**, selected explicitly by `--e
 
 Choose your Worker names, hostname and R2 bucket before creating resources or setting secrets. The examples use `mote-api`, `mote-viewer` and `mote-documents` in your own Cloudflare account; substitute your chosen names consistently if those names are already in use.
 
-In `apps/viewer/wrangler.toml`, edit the existing top-level fields and R2 binding, keeping `[cache]` enabled:
+For a new R2-only instance, remove the top-level `[[d1_databases]]` table from both Worker configs and set `MOTE_STORAGE_MODE` to `"r2"`. Existing managed instances must keep their D1 bindings and leave the Viewer's early cache disabled.
+
+In `apps/viewer/wrangler.toml`, edit the top-level fields and R2 binding and enable early caching.
 
 ```toml
 name = "mote-viewer"
 routes = [{ pattern = "<your-domain>/*", zone_name = "<your-zone>" }]
+
+[vars]
+MOTE_STORAGE_MODE = "r2"
+
+[cache]
+enabled = true
 
 [[r2_buckets]]
 binding = "DOCUMENTS"
@@ -60,6 +68,7 @@ name = "mote-api"
 routes = [{ pattern = "<your-domain>/api/*", zone_name = "<your-zone>" }]
 
 [vars]
+MOTE_STORAGE_MODE = "r2"
 VIEWER_BASE_URL = "https://<your-domain>"
 MOTE_AUTH_MODE = "token"
 
@@ -209,6 +218,7 @@ workers_dev = false
 preview_urls = false
 
 [vars]
+MOTE_STORAGE_MODE = "r2"
 VIEWER_BASE_URL = "https://mote.example.com"
 MOTE_AUTH_MODE = "cloudflare-access"
 MOTE_ACCESS_ISSUER = "https://your-team.cloudflareaccess.com"

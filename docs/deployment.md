@@ -51,7 +51,9 @@ The Workers deploy independently: a temporary mixed-version window is expected, 
 
 ## Managed Worker rollout
 
-Production still uses R2 only. In `access-test`, API, Viewer and Admin share the managed `mote-test-catalog` database and `mote-test-documents` bucket. Admin and Site keep local fixtures for development. Site remains disabled in both environments. Run `pnpm --filter @mote/site --filter @mote/admin build` at the repository root. It dry-runs both fixtures and both target environments. A log marked `(simulation)` uses temporary bindings because the corresponding Worker is disabled. The preparation command refuses to generate a deployment file for a disabled Worker.
+Production API and Viewer use `managed` storage. They share the `mote-catalog` D1 database and the private `mote-documents` R2 bucket. Existing Markdown URLs and R2 keys are unchanged. The Viewer checks the catalog before serving documents and assets, with early caching disabled. Keep the owner mapping in the API's `MOTE_PUBLISHERS` secret. Production Admin and Site remain disabled.
+
+In `access-test`, API, Viewer and Admin share the managed `mote-test-catalog` database and `mote-test-documents` bucket. Admin and Site keep local fixtures for development. Site remains disabled in both environments. Run `pnpm --filter @mote/site --filter @mote/admin build` at the repository root. It dry-runs both fixtures and both target environments. A log marked `(simulation)` uses temporary bindings because the corresponding Worker is disabled. The preparation command refuses to generate a deployment file for a disabled Worker.
 
 | Environment   | Admin Worker and route                      | Site Worker and route                  |
 | ------------- | ------------------------------------------- | -------------------------------------- |

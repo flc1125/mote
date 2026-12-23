@@ -1,6 +1,7 @@
 # Markdown catalog migration
 
-Production still uses `r2`. The `access-test` catalog is already managed. The migration reads only legacy
+Production and `access-test` use separate managed catalogs. The cutover steps
+below apply to instances migrating from R2. The migration reads only legacy
 `documents/<id>/manifest.json` bundles. It never changes R2. Applying a page
 inserts missing index entries and leaves existing management fields intact.
 

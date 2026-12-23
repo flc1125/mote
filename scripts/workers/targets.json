@@ -30,7 +30,13 @@
       "hostname": "mote.pub",
       "api": "mote-api",
       "viewer": "mote-viewer",
-      "storage": { "api": "r2", "viewer": "r2" },
+      "storage": {
+        "api": "managed",
+        "viewer": "managed",
+        "databaseName": "mote-catalog",
+        "databaseId": "67357347-3c0b-4904-924d-ee16a5f91e11",
+        "spaceId": "mote-production"
+      },
       "bucket": "mote-documents",
       "aud": "d3f4ebddb8b5bb4e6c25da00efcfc4c1f33e7055e9454c2a3e39707fef8e131c",
       "zoneName": "mote.pub"
