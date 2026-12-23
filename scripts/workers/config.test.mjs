@@ -229,14 +229,11 @@ describe('Worker source configuration allowlist', () => {
   });
 
   it.each(['api', 'viewer'])(
-    'keeps %s on the migrated test catalog and both exact routes',
+    'keeps %s on the managed test catalog with only its canonical route',
     (role) => {
       const config = sourceConfig(role).env['access-test'];
       const suffix = role === 'api' ? '/api/*' : '/*';
-      expect(config.routes).toEqual([
-        { pattern: 'test.mote.pub' + suffix, zone_name: 'mote.pub' },
-        { pattern: 'mote-test.flc.io' + suffix, zone_name: 'flc.io' },
-      ]);
+      expect(config.routes).toEqual([{ pattern: 'test.mote.pub' + suffix, zone_name: 'mote.pub' }]);
       expect(config.vars.MOTE_STORAGE_MODE).toBe('managed');
       expect(config.d1_databases[0].database_id).toBe(targetFor('access-test').storage.databaseId);
       if (role === 'viewer') expect(config.cache.enabled).toBe(false);
@@ -244,17 +241,17 @@ describe('Worker source configuration allowlist', () => {
         expect(config.vars).toMatchObject({
           VIEWER_BASE_URL: 'https://test.mote.pub',
           MOTE_ACCESS_HOSTNAME: 'test.mote.pub',
-          MOTE_ACCESS_PREVIOUS_HOSTNAME: 'mote-test.flc.io',
         });
         expect(config.vars).not.toHaveProperty('MOTE_SITE_DOMAIN');
       }
+      expect(config.vars).not.toHaveProperty('MOTE_ACCESS_PREVIOUS_HOSTNAME');
       expect(expectedConfig(role, 'production').vars).not.toHaveProperty(
         'MOTE_ACCESS_PREVIOUS_HOSTNAME',
       );
       expect(() =>
         expectedConfig(role, 'access-test', {
           ...targetFor('access-test'),
-          previous: { hostname: 'mote.pub', zoneName: 'mote.pub' },
+          previous: { hostname: 'mote-test.flc.io', zoneName: 'flc.io' },
         }),
       ).toThrow();
     },
@@ -271,7 +268,6 @@ describe('Worker source configuration allowlist', () => {
       },
       hostname: 'test.mote.pub',
       zoneName: 'mote.pub',
-      previous: { hostname: 'mote-test.flc.io', zoneName: 'flc.io' },
       api: 'mote-test-api',
       viewer: 'mote-test-viewer',
       bucket: 'mote-test-documents',

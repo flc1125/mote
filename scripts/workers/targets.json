@@ -48,11 +48,7 @@
       },
       "bucket": "mote-test-documents",
       "aud": "d4a8fb385f160677a736f54466c781d99b4806ae6b85d7d752c27ceda51ab859",
-      "zoneName": "mote.pub",
-      "previous": {
-        "hostname": "mote-test.flc.io",
-        "zoneName": "flc.io"
-      }
+      "zoneName": "mote.pub"
     }
   }
 }

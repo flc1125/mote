@@ -37,7 +37,7 @@ Credentials are scoped to origins. Do not copy credentials between origins or re
 
 **Historical scope:** this records the production cutover associated with v0.5.0. It is not a routine deployment step. Current rollout and recovery procedures are in [deployment operations](deployment.md).
 
-Production uses `mote.pub`. The `access-test` environment moved to `test.mote.pub` with the [previous hostname retained during verification](deployment.md#managed-worker-rollout). The target allowlist selects the DNS zone per environment. Worker names, production R2 data, the Access issuer and application AUD were retained.
+Production uses `mote.pub`. The `access-test` environment moved to [the new test hosts](deployment.md#managed-worker-rollout) under `test.mote.pub`. The previous hosts were retired after verification. Existing document paths are unchanged. The target allowlist selects the DNS zone per environment. Worker names, production R2 data, the Access issuer and application AUD were retained.
 
 The coordinated cutover procedure was:
 

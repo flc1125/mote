@@ -4,7 +4,6 @@ export interface AccessConfig {
   MOTE_ACCESS_ISSUER?: string;
   MOTE_ACCESS_AUD?: string;
   MOTE_ACCESS_HOSTNAME?: string;
-  MOTE_ACCESS_PREVIOUS_HOSTNAME?: string;
 }
 
 export type AccessIdentity =
@@ -46,9 +45,7 @@ function validAccessConfig(config: AccessConfig): boolean {
     ) &&
     typeof config.MOTE_ACCESS_AUD === 'string' &&
     /^[^\s,]{1,256}$/.test(config.MOTE_ACCESS_AUD) &&
-    validHostname(config.MOTE_ACCESS_HOSTNAME) &&
-    (config.MOTE_ACCESS_PREVIOUS_HOSTNAME === undefined ||
-      validHostname(config.MOTE_ACCESS_PREVIOUS_HOSTNAME))
+    validHostname(config.MOTE_ACCESS_HOSTNAME)
   );
 }
 
@@ -63,8 +60,7 @@ export function createAccessVerifier(getKeys = createKeyCache(), exclusiveAudien
       const url = new URL(request.url);
       if (
         url.protocol !== 'https:' ||
-        (url.hostname !== config.MOTE_ACCESS_HOSTNAME &&
-          url.hostname !== config.MOTE_ACCESS_PREVIOUS_HOSTNAME) ||
+        url.hostname !== config.MOTE_ACCESS_HOSTNAME ||
         url.port !== ''
       )
         return null;

@@ -18,15 +18,10 @@ export function createOwnerVerifier(keys?: KeyResolver) {
     const spaceId = env.MOTE_SPACE_ID;
     const secret = env.MOTE_CSRF_SECRET;
     const siteDomain = env.MOTE_SITE_DOMAIN;
-    const previous = env.MOTE_ACCESS_PREVIOUS_HOSTNAME;
-    const previousDomain =
-      typeof previous === 'string' && previous.startsWith('admin.')
-        ? previous.slice('admin.'.length)
-        : undefined;
+    const hostname = env.MOTE_ACCESS_HOSTNAME;
     if (
       !isSiteDomain(siteDomain) ||
-      env.MOTE_ACCESS_HOSTNAME !== 'admin.' + siteDomain ||
-      (previous !== undefined && !isSiteDomain(previousDomain)) ||
+      hostname !== 'admin.' + siteDomain ||
       !spaceId?.trim() ||
       !env.MOTE_ADMIN_SUBJECT?.trim() ||
       !secret ||
@@ -36,8 +31,6 @@ export function createOwnerVerifier(keys?: KeyResolver) {
       return null;
     const identity = await verify(request, env);
     if (identity?.kind !== 'user' || identity.subject !== env.MOTE_ADMIN_SUBJECT) return null;
-    // The verifier has matched this HTTPS hostname to one of the configured hosts.
-    const hostname = new URL(request.url).hostname;
     // Bind the CSRF token to the configured host, space and verified Access session.
     const key = await crypto.subtle.importKey(
       'raw',
@@ -52,7 +45,6 @@ export function createOwnerVerifier(keys?: KeyResolver) {
     return {
       spaceId,
       siteDomain,
-      previousViewer: previousDomain ? 'https://' + previousDomain : undefined,
       actorId: 'owner',
       writable: env.MOTE_STORAGE_MODE === 'managed',
       async csrf() {

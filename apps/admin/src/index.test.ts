@@ -782,6 +782,7 @@ it('scopes links, previews, CSRF and version changes to the configured Admin env
     MOTE_SITE_DOMAIN: domain,
     MOTE_ACCESS_HOSTNAME: host,
     MOTE_ACCESS_AUD: 'test-admin-aud',
+    // Stale bindings must never re-enable a retired host.
     MOTE_ACCESS_PREVIOUS_HOSTNAME: 'admin.mote-test.flc.io',
   };
   const token = await sign({ aud: config.MOTE_ACCESS_AUD });
@@ -819,35 +820,14 @@ it('scopes links, previews, CSRF and version changes to the configured Admin env
   const documentUrl = 'https://' + domain + '/' + id;
   expect(await find(documentUrl)).toMatchObject({ items: [{ id, url: documentUrl }] });
   expect(await find('https://mote.pub/' + id)).toMatchObject({ items: [] });
-  expect(await find('https://mote-test.flc.io/' + id)).toMatchObject({
-    items: [{ id, url: documentUrl }],
-  });
-  const previous = 'https://admin.mote-test.flc.io';
+  expect(await find('https://mote-test.flc.io/' + id)).toMatchObject({ items: [] });
+  const retired = 'https://admin.mote-test.flc.io';
   const oldHome = await worker.fetch(
-    new Request(previous, { headers: { 'Cf-Access-Jwt-Assertion': token } }),
+    new Request(retired, { headers: { 'Cf-Access-Jwt-Assertion': token } }),
     config,
   );
-  expect(oldHome.status).toBe(200);
-  const oldCsrf = (await oldHome.text()).match(/name="csrf" content="([^"]+)"/)?.[1];
-  expect(oldCsrf).toBeTruthy();
-  expect(oldCsrf).not.toBe(testCsrf);
-  const oldPost = (origin: string, csrf: string) =>
-    worker.fetch(
-      new Request(previous + '/api/documents/search', {
-        method: 'POST',
-        headers: {
-          Origin: origin,
-          'Content-Type': 'application/json',
-          'Cf-Access-Jwt-Assertion': token,
-          'X-Mote-CSRF': csrf,
-        },
-        body: '{}',
-      }),
-      config,
-    );
-  expect((await oldPost(previous, oldCsrf!)).status).toBe(200);
-  expect((await oldPost(previous, testCsrf!)).status).toBe(403);
-  expect((await oldPost(testOrigin, oldCsrf!)).status).toBe(403);
+  expect(oldHome.status).toBe(403);
+  expect((await post('/api/documents/search', {}, retired)).status).toBe(403);
   expect(await find(site.url)).toMatchObject({ items: [{ id: site.siteId, url: site.url }] });
   const details = await post('/api/sites/details', { id: site.siteId, revision: 3 });
   const { versions } = await details.json<{ versions: { previewUrl: string }[] }>();
@@ -859,7 +839,7 @@ it('scopes links, previews, CSRF and version changes to the configured Admin env
 });
 
 it('binds CSRF to the exact Admin hostname even with the same session, space and key', async () => {
-  const host = 'admin.mote-test.flc.io';
+  const host = 'admin.test.mote.pub';
   const request = new Request(
     'https://' + host + '/api/publications/search',
     req('/api/publications/search', {}, { Origin: 'https://' + host }),
@@ -867,7 +847,7 @@ it('binds CSRF to the exact Admin hostname even with the same session, space and
   const response = await worker.fetch(request, {
     ...bindings,
     MOTE_ACCESS_HOSTNAME: host,
-    MOTE_SITE_DOMAIN: 'mote-test.flc.io',
+    MOTE_SITE_DOMAIN: 'test.mote.pub',
   });
   expect(response.status).toBe(403);
   expect(request.bodyUsed).toBe(false);
