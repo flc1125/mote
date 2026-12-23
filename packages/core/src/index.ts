@@ -11,3 +11,5 @@ export * from './mime.js';
 export * from './path.js';
 export * from './url.js';
 export * from './validate.js';
+export * from './cjk-emphasis.js';
+export * from './title.js';

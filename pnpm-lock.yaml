@@ -230,6 +230,9 @@ importers:
       '@mote/protocol':
         specifier: workspace:*
         version: link:../../packages/protocol
+      '@mote/storage':
+        specifier: workspace:*
+        version: link:../../packages/storage
       jose:
         specifier: 6.3.0
         version: 6.3.0
@@ -332,6 +335,9 @@ importers:
       '@mote/renderer':
         specifier: workspace:*
         version: link:../../packages/renderer
+      '@mote/storage':
+        specifier: workspace:*
+        version: link:../../packages/storage
       '@mote/theme':
         specifier: workspace:*
         version: link:../../packages/theme
@@ -399,6 +405,19 @@ importers:
       markdown-it-task-lists:
         specifier: ^2.1.1
         version: 2.1.1
+
+  packages/storage:
+    dependencies:
+      '@mote/core':
+        specifier: workspace:*
+        version: link:../core
+      '@mote/protocol':
+        specifier: workspace:*
+        version: link:../protocol
+    devDependencies:
+      miniflare:
+        specifier: ^4.0.0
+        version: 4.20260730.0
 
   packages/theme: {}
 

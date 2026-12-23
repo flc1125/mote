@@ -24,9 +24,26 @@ export function targetFor(environment) {
   return targets.environments[environment];
 }
 
-export function expectedConfig(component, environment) {
+export function expectedConfig(component, environment, target = targetFor(environment)) {
   assert(['api', 'viewer'].includes(component), 'Only formal api/viewer Workers are allowed');
-  const target = targetFor(environment);
+  const { storage } = target;
+  const modes = ['r2', 'migrating', 'managed'];
+  assert(modes.includes(storage.api) && modes.includes(storage.viewer), 'Unknown storage mode');
+  assert(
+    storage.viewer === 'migrating' ||
+      (storage.viewer === 'r2' ? storage.api === 'r2' : storage.api !== 'r2'),
+    'Unsafe Viewer cutover',
+  );
+  const mode = storage[component];
+  const useCatalog = mode !== 'r2';
+  if (useCatalog) {
+    assert(storage.databaseName && storage.databaseId, 'Explicit D1 binding required');
+    const other = targetFor(environment === 'production' ? 'access-test' : 'production').storage;
+    assert(
+      storage.databaseId !== other.databaseId && storage.databaseName !== other.databaseName,
+      'D1 environments must be isolated',
+    );
+  }
   return {
     name: target[component],
     main: 'src/index.ts',
@@ -41,10 +58,23 @@ export function expectedConfig(component, environment) {
         zone_name: target.zoneName,
       },
     ],
+    ...(useCatalog
+      ? {
+          d1_databases: [
+            {
+              binding: 'CATALOG',
+              database_name: storage.databaseName,
+              database_id: storage.databaseId,
+              migrations_dir: '../../packages/storage/migrations',
+            },
+          ],
+        }
+      : {}),
     ...(component === 'viewer'
-      ? { cache: { enabled: true } }
+      ? { cache: { enabled: !useCatalog }, vars: { MOTE_STORAGE_MODE: mode } }
       : {
           vars: {
+            MOTE_STORAGE_MODE: mode,
             VIEWER_BASE_URL: `https://${target.hostname}`,
             MOTE_AUTH_MODE: 'cloudflare-access',
             MOTE_ACCESS_ISSUER: targets.issuer,
@@ -64,9 +94,12 @@ export function validateSourceConfig(raw, component) {
     'Production configuration drift',
   );
   assert.deepEqual(Object.keys(environments ?? {}), ['access-test'], 'Unexpected environments');
+  // Bindings are not inherited by Wrangler environments.
+  const inherited = { ...base };
+  delete inherited.d1_databases;
   assert(
     isDeepStrictEqual(
-      { ...base, ...environments['access-test'] },
+      { ...inherited, ...environments['access-test'] },
       expectedConfig(component, 'access-test'),
     ),
     'Test configuration drift',
@@ -75,8 +108,7 @@ export function validateSourceConfig(raw, component) {
     Object.hasOwn(environments['access-test'], 'r2_buckets'),
     'Explicit test R2 binding required',
   );
-  if (component === 'api')
-    assert(Object.hasOwn(environments['access-test'], 'vars'), 'Explicit test vars required');
+  assert(Object.hasOwn(environments['access-test'], 'vars'), 'Explicit test vars required');
 }
 
 export function sourceConfig(component, projectRoot = root) {

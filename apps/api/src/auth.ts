@@ -18,6 +18,23 @@ export type Publisher =
 
 export type Authenticate = (request: Request, config: AuthConfig) => Promise<Publisher | null>;
 
+/** Resolve only verified subjects. Emails and caller-supplied space IDs have no authority. */
+export function resolvePublisher(publisher: Publisher, bindings?: string) {
+  if (!bindings) return null;
+  const key = publisher.kind === 'token' ? 'token' : `${publisher.kind}:${publisher.subject}`;
+  try {
+    const { spaceId, actors } = JSON.parse(bindings) as {
+      spaceId: unknown;
+      actors: Record<string, unknown>;
+    };
+    if (typeof spaceId !== 'string' || !spaceId.trim() || !Object.hasOwn(actors, key)) return null;
+    const actorId = actors[key];
+    return typeof actorId === 'string' && actorId.trim() ? { spaceId, actorId } : null;
+  } catch {
+    return null;
+  }
+}
+
 /** Only public keys are cached; no credentials or per-request identity. */
 function createKeyCache() {
   const cache = new Map<string, JWTVerifyGetKey>();

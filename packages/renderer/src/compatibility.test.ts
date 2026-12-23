@@ -2,13 +2,24 @@ import MarkdownIt from 'markdown-it';
 import { Parser } from 'htmlparser2';
 import { describe, expect, it } from 'vitest';
 
+import { cjkEmphasis, extractDocumentTitle } from '@mote/core';
 import cases from './fixtures/emphasis.json';
-import { cjkEmphasis } from './cjk-emphasis.js';
 import { renderMarkdown } from './markdown.js';
 import { renderHtmlPage } from './template.js';
 import { renderToc } from './toc.js';
 
 const render = (source: string) => renderMarkdown(source, new Map());
+
+it.each([
+  '## Skip\n# **解读：**内容 [link](./x) `code`\n# Later',
+  '---\ntitle: ignored\n---\nFirst <em>one</em>\n===',
+  '~~~md\n# Example\n~~~',
+])('indexes the same title the Viewer displays for %s', (source) => {
+  const { headings } = render(source);
+  expect(extractDocumentTitle(source, 'note.md')).toBe(
+    headings.find((h) => h.level === 1)?.text ?? 'note.md',
+  );
+});
 
 describe('CJK strong emphasis compatibility', () => {
   it.each(cases)('$source', ({ source, html }) => {

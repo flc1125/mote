@@ -1,0 +1,20 @@
+// Shared test fixture. Both bindings use fictitious IDs and local storage only.
+{
+  "name": "mote-migration-local",
+  "compatibility_date": "2026-08-15",
+  "account_id": "00000000000000000000000000000000",
+  "workers_dev": false,
+  "routes": [],
+  "r2_buckets": [
+    { "binding": "DOCUMENTS", "bucket_name": "mote-migration-local", "remote": false },
+  ],
+  "d1_databases": [
+    {
+      "binding": "CATALOG",
+      "database_name": "mote-migration-local",
+      "database_id": "00000000-0000-4000-8000-000000000001",
+      "migrations_dir": "../../packages/storage/migrations",
+      "remote": false,
+    },
+  ],
+}

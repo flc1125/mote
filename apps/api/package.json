@@ -16,6 +16,7 @@
   "dependencies": {
     "@mote/core": "workspace:*",
     "@mote/protocol": "workspace:*",
+    "@mote/storage": "workspace:*",
     "jose": "6.3.0"
   },
   "devDependencies": {

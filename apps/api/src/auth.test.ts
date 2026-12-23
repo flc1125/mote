@@ -4,12 +4,39 @@ import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 
 import viewer from '../../viewer/src/index.js';
 
-import { createAuthenticator, type AuthConfig } from './auth.js';
+import { createAuthenticator, resolvePublisher, type AuthConfig } from './auth.js';
 import { createApiWorker, type Env } from './index.js';
+import { managedEnv } from './test-catalog.js';
 import { TEST_PUBLISH_TOKEN } from './test-token.js';
 
 const ISSUER = 'https://test-team.cloudflareaccess.com';
 const HOST = 'publish.example.com';
+
+describe('managed publisher identity', () => {
+  const bindings = JSON.stringify({
+    spaceId: 'personal',
+    actors: { 'user:same': 'owner', 'service:same': 'bot' },
+  });
+  it('maps distinct, verified identities into one space without trusting emails', () => {
+    expect(resolvePublisher({ kind: 'user', subject: 'same' }, bindings)).toEqual({
+      spaceId: 'personal',
+      actorId: 'owner',
+    });
+    expect(resolvePublisher({ kind: 'service', subject: 'same' }, bindings)).toEqual({
+      spaceId: 'personal',
+      actorId: 'bot',
+    });
+    expect(
+      resolvePublisher({ kind: 'user', subject: 'revoked', email: 'same' }, bindings),
+    ).toBeNull();
+    expect(resolvePublisher({ kind: 'token' }, bindings)).toBeNull();
+  });
+  it('denies missing or malformed bindings and revoked identities', () => {
+    for (const data of [undefined, '{', '{}', '{"spaceId":"personal","actors":{}}']) {
+      expect(resolvePublisher({ kind: 'user', subject: 'same' }, data)).toBeNull();
+    }
+  });
+});
 const config: AuthConfig = {
   MOTE_AUTH_MODE: 'cloudflare-access',
   MOTE_ACCESS_ISSUER: ISSUER,
@@ -378,4 +405,53 @@ describe('Access publishing uses the existing pipeline', () => {
         expect(logs).not.toContain(secret);
     },
   );
+});
+
+it('audits verified user and service claims separately and rejects a revoked service', async () => {
+  const bindings = {
+    ...(await managedEnv()),
+    ...config,
+    MOTE_PUBLISHERS: JSON.stringify({
+      spaceId: 'personal',
+      actors: { 'user:user-id': 'owner', 'service:abc123.access': 'agent' },
+    }),
+  };
+  const service = await sign({ sub: '', email: undefined, common_name: 'abc123.access' });
+  const call = (token: string) =>
+    request('/api/mcp', token, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        jsonrpc: '2.0',
+        id: 1,
+        method: 'tools/call',
+        params: { name: 'publish_markdown', arguments: { markdown: '# Managed' } },
+      }),
+    });
+  for (const [token, actor] of [
+    [await sign({}), 'owner'],
+    [service, 'agent'],
+  ] as const) {
+    const response = await worker.fetch(call(token), bindings);
+    const { result } = (await response.json()) as { result: { structuredContent: { id: string } } };
+    const { id } = result.structuredContent;
+    expect(
+      await bindings.CATALOG.prepare(
+        `SELECT p.space_id,o.actor_id,o.result FROM publications p
+      JOIN operations o ON p.id=o.publication_id WHERE public_id=?`,
+      )
+        .bind(id)
+        .first(),
+    ).toEqual({ space_id: 'personal', actor_id: actor, result: 'committed' });
+    expect(
+      await (await bindings.DOCUMENTS.get('managed/documents/' + id + '/manifest.json'))!.text(),
+    ).not.toContain(actor);
+  }
+  bindings.MOTE_PUBLISHERS = JSON.stringify({
+    spaceId: 'personal',
+    actors: { 'user:user-id': 'owner' },
+  });
+  const revoked = call(service);
+  expect((await worker.fetch(revoked, bindings)).status).toBe(401);
+  expect(revoked.bodyUsed).toBe(false);
 });
