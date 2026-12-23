@@ -6,10 +6,17 @@ import { promisify } from 'node:util';
 import { build } from 'esbuild';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
+import { MAX_SITE_FILE_BYTES } from '@mote/core';
 import { CredentialStore, type OAuthCredential } from '@mote/cli';
 import { afterAll, afterEach, beforeAll, beforeEach, expect, it } from 'vitest';
 
 const api = 'https://mote.example.com';
+const machine = {
+  MOTE_AUTH_MODE: 'service',
+  MOTE_SERVICE_API_URL: api,
+  MOTE_SERVICE_CLIENT_ID: 'machine.access',
+  MOTE_SERVICE_CLIENT_SECRET: 'machine-secret',
+};
 const issuer = 'https://test.cloudflareaccess.com';
 let buildDir: string, dir: string, serverFile: string, cliFile: string;
 let store: CredentialStore;
@@ -51,6 +58,11 @@ globalThis.fetch = async (input,init={})=>{
  const user=headers.get('Authorization')==='Bearer new-access';
  const service=headers.get('CF-Access-Client-Id')==='machine.access'&&headers.get('CF-Access-Client-Secret')==='machine-secret'&&!headers.has('Authorization');
  if(url===${JSON.stringify(api + '/api/auth/session')})return json({authenticated:true,publisher:{kind:'user',subject:'user-1'}});
+ if(url===${JSON.stringify(api + '/api/v1/sites')})await record({event:'create'});
+ if(url===${JSON.stringify(api + '/api/v1/sites/aaaaaaaaaaaaaaaaaaaa/deployments')}&&init.method==='POST'){
+   await record({event:'deploy',authorized:service});
+   return json({error:{message:'reflected machine-secret'}},503);
+ }
  if(url!==${JSON.stringify(api + '/api/v1/publish')}||init.method!=='POST')throw new Error('unexpected network target');
  await record({event:'publish',authorized:user||service,mode:service?'service':'oauth',assets:[...init.body.keys()].filter(k=>k.startsWith('asset_')).length});
  if(!user&&!service)return json({error:{message:'reflected machine-secret'}},401);
@@ -130,8 +142,11 @@ async function connect(extra: Record<string, string> = {}) {
   });
   await client.connect(transport);
   expect((await client.listTools()).tools.map((t) => t.name).sort()).toEqual([
+    'publish_html',
+    'publish_html_file',
     'publish_markdown',
     'publish_markdown_file',
+    'publish_site',
   ]);
   return { client, env };
 }
@@ -173,12 +188,7 @@ it('shares file credentials and one refresh across CLI and real MCP stdio, dedup
 });
 it('uses explicit machine credentials without refreshing or sending OAuth/legacy tokens', async () => {
   await store.locked(api, () => store.save(credential(), 'file'));
-  const { client } = await connect({
-    MOTE_AUTH_MODE: 'service',
-    MOTE_SERVICE_API_URL: api,
-    MOTE_SERVICE_CLIENT_ID: 'machine.access',
-    MOTE_SERVICE_CLIENT_SECRET: 'machine-secret',
-  });
+  const { client } = await connect(machine);
   const result = await client.callTool({
     name: 'publish_markdown',
     arguments: { markdown: '# machine' },
@@ -189,6 +199,41 @@ it('uses explicit machine credentials without refreshing or sending OAuth/legacy
   ]);
   expect((await store.load(api))?.accessToken).toBe('old-access');
 });
+it('does not resend a site update or fall back to a new site after an ambiguous 503', async () => {
+  const { client } = await connect(machine);
+  const result = await client.callTool({
+    name: 'publish_html',
+    arguments: { html: '<h1>Update</h1>', siteId: 'a'.repeat(20) },
+  });
+  expect(result.isError).toBe(true);
+  expect(JSON.stringify(result.content)).toContain('outcome unknown');
+  expect(JSON.stringify(result)).not.toContain('machine-secret');
+  expect(await events()).toEqual([{ event: 'deploy', authorized: true }]);
+});
+
+it('keeps the stdio connection open for a full-size HTML payload and its JSON envelope', async () => {
+  const { client } = await connect(machine);
+  const target = {
+    name: 'publish_html',
+    arguments: { siteId: 'a'.repeat(20), html: 'a'.repeat(MAX_SITE_FILE_BYTES) },
+  };
+  const result = await client.callTool(target, undefined, { timeout: 8000 });
+  expect(JSON.stringify(result)).toContain('outcome unknown');
+  const tooBig = await client.callTool({
+    ...target,
+    arguments: { ...target.arguments, html: target.arguments.html + 'a' },
+  });
+  expect(JSON.stringify(tooBig.content)).toContain('BUNDLE_TOO_LARGE');
+  expect(await events()).toEqual([{ event: 'deploy', authorized: true }]);
+}, 15000);
+
+it('rejects a siteId sent outside arguments before publication', async () => {
+  const { client } = await connect(machine);
+  const misplaced = { name: 'publish_html', arguments: { html: 'update' }, siteId: 'a'.repeat(20) };
+  await expect(client.callTool(misplaced)).rejects.toThrow('siteId belongs in arguments');
+  expect(await events()).toEqual([]);
+});
+
 it('surfaces revoked machine credentials without reflected secrets or a fallback', async () => {
   const { client } = await connect({
     MOTE_AUTH_MODE: 'service',
@@ -234,6 +279,9 @@ it.each(['logged-out', 'refresh-pending'])(
     for (const [name, args] of [
       ['publish_markdown', { markdown: '# no auth' }],
       ['publish_markdown_file', { path: '/does-not-exist.md' }],
+      ['publish_html', { html: 'hello' }],
+      ['publish_html_file', { path: '/does-not-exist.html' }],
+      ['publish_site', { path: '/does-not-exist' }],
     ] as const) {
       const result = await client.callTool({ name, arguments: args });
       expect(result.isError).toBe(true);

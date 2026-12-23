@@ -44,9 +44,13 @@ to replay. A successful partial run reports `complete: false`.
    This adds a nullable expected revision to the operation log. Existing rows
    remain valid and do not require a backfill.
    Apply `packages/storage/migrations/0003_retired_previews.sql` next,
-   before enabling this version of the Site publishing API or Admin. Both use
-   the registry of retired preview digests. Update all writers before allowing
-   deletion so an older writer cannot reallocate a retired host.
+   to reserve retired preview digests. Then apply
+   `packages/storage/migrations/0004_site_changes.sql` before running the
+   current Site API and Admin. It adds an indexed change sequence. Existing
+   rows start at zero and files stay in place. Upgrade all writers before
+   enabling remote Site updates and deletions. Old writers cannot track
+   changes while a remote MCP call is still arriving and may reuse a retired
+   preview host. Keep the routes closed to writes during a mixed rollout.
    Whole-site cleanup waits for outstanding deploy operations. If an interrupted
    writer stays pending, reconcile its operation against the deployment and
    confirm the writer has stopped before marking an abandoned upload failed.

@@ -49,6 +49,14 @@ Neither production connection deploys `access-test`. Test resources and the loca
 
 The Workers deploy independently: a temporary mixed-version window is expected, and one successful Build is not acceptance of the pair. Cross-API/CLI/Viewer changes need two-stage compatibility: first support old and new behavior, then remove old behavior only after both Workers and supported clients have migrated. Server deployment may precede the matching CLI release.
 
+## Managed Worker rollout
+
+The checked-in production and access-test targets remain R2-only. Site and Admin have local fixtures only. Dry-run both builds from the repository root with `pnpm --filter @mote/site --filter @mote/admin build`. Record the source revision, bindings, build and actual deployed version separately for API, Viewer, Site and Admin. Remote changes require separate review.
+
+- Follow the [migration sequence](migrations.md#optional-catalog-migration). Check private storage, distinct environment bindings, DNS, TLS, existing aliases and host-only Access cookies. Reserve exact `admin.mote.pub/*` before enabling `*.mote.pub/*`. Keep `mote.pub/api/*` and `mote.pub/*` on API and Viewer. Check both a registered site and a preview. Unknown hosts and alternate Worker endpoints must stay closed.
+- Disable early cache hits and purge old edge entries before enabling revocation. From multiple locations check warmed page, image, Site and preview URLs with GET, HEAD, Range and conditional requests. Expect 404 while disabled and normal reads on restore. Previously downloaded browser copies can persist.
+- Roll back an individual site through its current version pointer in Admin. After revocation is available, roll back Workers only to builds that still check the catalog. Block affected routes if necessary. Reconcile deletions and disabled records after database recovery before resuming traffic.
+
 ## Markdown release checklist
 
 Use this checklist for changes to Markdown syntax or reading interactions. Keep

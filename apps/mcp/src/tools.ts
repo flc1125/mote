@@ -1,13 +1,15 @@
 import {
   buildBundle,
+  buildSiteBundle,
+  publishSite,
   CliError,
   publishBundle,
   resolveConfig,
   prepareAuth,
   defaultCredentialStore,
 } from '@mote/cli';
-import { MAX_MARKDOWN_BYTES } from '@mote/core';
-import type { Bundle, CliConfig, AuthHeaders, PublishClientOptions } from '@mote/cli';
+import { MAX_MARKDOWN_BYTES, SITE_ENTRY, validSiteContent, validateSiteSize } from '@mote/core';
+import type { SiteBundle, Bundle, CliConfig, AuthHeaders, PublishClientOptions } from '@mote/cli';
 
 /**
  * Thin adapter over the CLI's publish pipeline (baseline §43): the MCP
@@ -16,12 +18,16 @@ import type { Bundle, CliConfig, AuthHeaders, PublishClientOptions } from '@mote
  */
 export interface McpDeps {
   buildBundle: typeof buildBundle;
+  buildSiteBundle: typeof buildSiteBundle;
+  publishSite: typeof publishSite;
   publishBundle: typeof publishBundle;
   resolveConfig: typeof resolveConfig;
   prepareAuth: (config: CliConfig) => Promise<AuthHeaders>;
 }
 
 export const realDeps: McpDeps = {
+  buildSiteBundle,
+  publishSite,
   buildBundle,
   publishBundle,
   resolveConfig,
@@ -92,5 +98,41 @@ export async function publishMarkdownFile(
     markdownBytes: bundle.markdownBytes.length,
     assetCount: bundle.assets.length,
     totalBytes: bundle.totalBytes,
+  };
+}
+
+type SiteInput = { html: string } | { path: string; kind: 'file' | 'directory' };
+
+function htmlBundle(html: string): SiteBundle {
+  const bytes = new TextEncoder().encode(html);
+  const size = validateSiteSize([bytes.length]);
+  if (!size.ok) throw new CliError('BUNDLE_TOO_LARGE: ' + size.issues.join(', '));
+  if (!validSiteContent(SITE_ENTRY, bytes)) throw new CliError('Invalid HTML content');
+  const entry = { path: SITE_ENTRY, field: 'file_0' };
+  return {
+    manifest: { version: 1, entry: SITE_ENTRY, files: [entry] },
+    files: [{ ...entry, contentType: 'text/html', bytes }],
+    totalBytes: bytes.length,
+    excluded: [],
+  };
+}
+
+export async function publishSiteInput(
+  input: SiteInput,
+  siteId: string | undefined,
+  deps: McpDeps,
+  report?: (message: string) => Promise<void>,
+) {
+  const options = await publishOptions(deps);
+  const bundle =
+    'html' in input ? htmlBundle(input.html) : await deps.buildSiteBundle(input.path, input.kind);
+  const exclusions = 'Excluded paths: ' + JSON.stringify(bundle.excluded);
+  await report?.(`${bundle.files.length} files, ${bundle.totalBytes} bytes. ${exclusions}`);
+  const result = await deps.publishSite(options, bundle, siteId);
+  const content = [{ type: 'text' as const, text: result.url }];
+  if (bundle.excluded.length) content.push({ type: 'text', text: exclusions });
+  return {
+    content,
+    structuredContent: { ...result },
   };
 }

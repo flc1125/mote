@@ -32,10 +32,11 @@
 
 ## ✨ 特性
 
-- 🔒 **不可变**：每次发布生成全新 URL，已存储的 Markdown 和已上传资产不可更新
-- 🔑 **能力 URL（Capability URL）**：知道链接即可阅读，94 bit 随机 ID 抵抗猜测，页面发送禁止索引指令
+- 🔒 **Markdown 不可变**。每次发布生成全新 URL，已存储的正文和上传图片不可更新。
+- 🌐 **静态站点**。启用 Site 的实例支持发布 HTML、CSS、JavaScript 和静态资源，并在随机分配的固定子域名下持续更新。
+- 🔑 **能力 URL（Capability URL）**：知道链接即可阅读，94 bit 随机文档 ID 抵抗猜测，页面发送禁止索引指令
 - 🖼️ **本地图片**：自动上传、按内容去重，公开 URL 不泄露原始文件名
-- ⚡ **快**：Cloudflare Workers + R2 + CDN 缓存；无数据库，文档内容在服务端渲染
+- ⚡ **服务端渲染**。Markdown 可仅使用 Workers 和 R2，托管模式另用 D1 维护发布目录。
 - 🤖 **Agent 友好**：CLI `--json` 输出，另有远程与本地 MCP server
 
 页面能否持续访问，取决于实例和存储是否正常运行。Viewer 更新可能改变呈现效果，远程图片依赖其来源站点。搜索引擎指令不构成访问控制，也不能保证页面不会被收录。
@@ -83,7 +84,7 @@ https://mote.pub/7Vk3mQ9x2NFaP4Ls
 }
 ```
 
-另有本地 stdio server，额外提供 `publish_markdown_file`（自动上传本地图片）。配置、工具说明与已验证客户端见 [MCP 指南（英文）](docs/mcp.md)。
+[MCP 指南（英文）](docs/mcp.md)介绍了文本工具和本地 stdio 的文件、目录发布工具。
 
 ### Skill
 
@@ -94,6 +95,18 @@ npx skills add flc1125/mote
 ```
 
 Skill 通过驱动 CLI 或 MCP 工具完成发布——详见 [Skill 指南（英文）](docs/skill.md)。
+
+## 🌐 静态站点
+
+使用[源码构建的 CLI](docs/zh-CN/cli.md)，配置已启用 Site 的实例。使用前请核对部署版本和远程 MCP 的工具列表。以下命令在仓库根目录执行。
+
+```bash
+node apps/cli/dist/cli.js ./dist --json
+# 要替换该站点时，将上次返回的 siteId 赋给 SITE_ID。
+node apps/cli/dist/cli.js ./dist --site "$SITE_ID" --json
+```
+
+单个 HTML 文件会成为 `index.html`。如需本地资源，请发布根目录含 `index.html` 的完整构建目录。站点按原样运行脚本，分享前请检查文件。更新时固定链接不变，整包替换，入口和每个路径都计入限额。所有者可在后台管理链接、回滚版本。上传仍通过 CLI 或 MCP。
 
 ## 📝 Markdown 支持
 
@@ -119,8 +132,11 @@ Skill 通过驱动 CLI 或 MCP 工具完成发布——详见 [Skill 指南（�
 | 整个文档包     | ≤ 20 MiB                       |
 | 上传资产数量   | ≤ 50                           |
 | 支持的图片格式 | png / jpeg / webp / gif / avif |
+| Site 单文件    | ≤ 10 MiB                       |
+| Site 整包      | ≤ 20 MiB                       |
+| Site 文件数    | ≤ 200                          |
 
-1 MiB = 1,048,576 字节。CLI 按内容去重后计算资产数量，远程图片不计入。文档包大小为 Markdown 与已上传图片的字节数之和，详见[精确限额](docs/protocol.md#大小与数量限额)。
+1 MiB = 1,048,576 字节。Markdown 发布时，CLI 按内容去重后计算资产数量，远程图片不计入。文档包大小为 Markdown 与已上传图片的字节数之和，详见[精确限额](docs/protocol.md#大小与数量限额)。
 
 不支持上传 SVG 图片或直接嵌入 SVG；Mermaid 图表使用独立净化的静态生成 SVG。
 

@@ -2,13 +2,24 @@ import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { z } from 'zod';
 
 import {
+  PUBLISH_HTML_TOOL_NAME,
+  PUBLISH_HTML_TOOL_DESCRIPTION,
+  publishHtmlInputSchema,
+  publishSiteOutputSchema,
+  siteIdArgument,
   PUBLISH_MARKDOWN_TOOL_DESCRIPTION,
   PUBLISH_MARKDOWN_TOOL_NAME,
   publishMarkdownInputShape,
   publishMarkdownOutputShape,
 } from '@mote/protocol';
 
-import { publishMarkdown, publishMarkdownFile, realDeps, type McpDeps } from './tools.js';
+import {
+  publishSiteInput,
+  publishMarkdown,
+  publishMarkdownFile,
+  realDeps,
+  type McpDeps,
+} from './tools.js';
 
 const SERVER_NAME = 'mote';
 const SERVER_VERSION = '0.0.0';
@@ -23,10 +34,6 @@ function errorResult(error: unknown): {
   };
 }
 
-/**
- * Creates the Mote MCP server (baseline §43). Two tools only, per the
- * agreed spec: publish_markdown and publish_markdown_file.
- */
 export function createMoteMcpServer(deps: McpDeps = realDeps): McpServer {
   const server = new McpServer(
     { name: SERVER_NAME, version: SERVER_VERSION },
@@ -35,7 +42,9 @@ export function createMoteMcpServer(deps: McpDeps = realDeps): McpServer {
         'Mote publishes Markdown as immutable, unguessable web pages. ' +
         'Use publish_markdown for content you have in memory and ' +
         'publish_markdown_file for local Markdown files (local images are ' +
-        'uploaded automatically). Always return the resulting URL to the user.',
+        'uploaded automatically). Use publish_html for HTML text, publish_html_file for a single file, ' +
+        'or publish_site for a complete static directory. Supply siteId only for an explicit whole-site update. ' +
+        'Return the URL to the user and keep it private.',
     },
   );
 
@@ -99,5 +108,64 @@ export function createMoteMcpServer(deps: McpDeps = realDeps): McpServer {
     },
   );
 
+  server.registerTool(
+    PUBLISH_HTML_TOOL_NAME,
+    {
+      description: PUBLISH_HTML_TOOL_DESCRIPTION,
+      inputSchema: publishHtmlInputSchema,
+      outputSchema: publishSiteOutputSchema,
+    },
+    async ({ html, siteId }) => {
+      try {
+        return await publishSiteInput({ html }, siteId, deps);
+      } catch (error) {
+        return errorResult(error);
+      }
+    },
+  );
+
+  for (const [name, kind, description] of [
+    [
+      'publish_html_file',
+      'file',
+      'Publish one local HTML file as index.html. Sibling assets are excluded.',
+    ],
+    [
+      'publish_site',
+      'directory',
+      'Publish an explicit local build directory with index.html and its static files.',
+    ],
+  ] as const) {
+    server.registerTool(
+      name,
+      {
+        description:
+          description + ' Scripts run as supplied. An explicit siteId replaces the whole site.',
+        inputSchema: z.strictObject({
+          path: z
+            .string()
+            .min(1)
+            .describe('Local ' + kind + ' path'),
+          siteId: siteIdArgument,
+        }),
+        outputSchema: publishSiteOutputSchema,
+      },
+      async ({ path, siteId }, extra) => {
+        try {
+          const progressToken = extra._meta?.progressToken;
+          return await publishSiteInput({ path, kind }, siteId, deps, async (message) => {
+            if (progressToken !== undefined) {
+              await extra.sendNotification({
+                method: 'notifications/progress',
+                params: { progressToken, progress: 0, total: 1, message },
+              });
+            }
+          });
+        } catch (error) {
+          return errorResult(error);
+        }
+      },
+    );
+  }
   return server;
 }

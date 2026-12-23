@@ -49,6 +49,14 @@
 
 两个 Worker 独立部署，短暂混合版本窗口属于预期情况；单个 Build 成功不能代表整组验收通过。跨 API/CLI/Viewer 的变更采用两阶段兼容：先同时支持新旧行为，待两个 Worker 与受支持客户端均迁移后再移除旧行为。服务端上线可能早于对应 CLI 版本发布。
 
+## 托管模式上线检查
+
+仓库中 production 和 access-test 目标仍为纯 R2。Site 和 Admin 目前仅有本地模拟配置。在仓库根目录执行 `pnpm --filter @mote/site --filter @mote/admin build` 验证两者构建。分别记录 API、Viewer、Site 和 Admin 的源码修订、绑定、构建结果和实际部署版本。远程变更另行评审。
+
+- 遵循[迁移顺序](migrations.md#可选的目录迁移)。核对私有存储、各环境独立绑定、DNS、TLS、现有别名及 Access Cookie 的主机范围。先保留精确的 `admin.mote.pub/*`，再启用 `*.mote.pub/*`。保留 API 的 `mote.pub/api/*` 和 Viewer 的 `mote.pub/*`。分别验证已登记站点及预览，未知主机和备用 Worker 入口必须拒绝访问。
+- 启用撤回前关闭执行前缓存，清理旧边缘缓存。从多个位置预热并复测正文、图片、站点和预览。停用后 GET、HEAD、Range 及条件请求都应返回 404，恢复后应能正常读取。浏览器已下载的副本仍可能存在。
+- 单站故障可在后台切换当前版本指针。开放撤回后，Worker 只能回退到仍检查目录状态的版本，无法保证时先阻断对应路由。数据库恢复后先核对删除和停用记录，再恢复流量。
+
 ## Markdown 发布检查清单
 
 Markdown 语法或阅读交互变更使用以下清单。版本差异与升级说明集中在

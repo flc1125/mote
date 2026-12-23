@@ -203,6 +203,8 @@ mote ./dist --site "$SITE_ID" --verbose
 - 支持 HTML、CSS、JS/MJS、JSON、PNG、JPEG、WebP、GIF、AVIF 和 WOFF/WOFF2。拒绝软链接、SVG 和其他不支持的文件。单文件最大 10 MiB，单次最多 20 MiB、200 个文件，包含入口。内容相同的不同路径分别计算。
 - 进度显示文件数、总量和排除项。使用 `--json` 时只输出 `siteId`、`url`、`deploymentId` 和 `version`。仅 Markdown 支持 `--no-assets`。
 
+运行 `pnpm --filter @mote/cli build` 后，可把示例中的 `mote` 换成 `node apps/cli/dist/cli.js` 使用当前源码版本。CLI 和 [MCP 站点工具](../mcp.md#publishing-a-site)可以互用上次返回的 `siteId`。预览 ID 和 `deploymentId` 不能用作更新目标。
+
 ## 资产处理方式
 
 CLI 解析 Markdown 的**抽象语法树（AST）**，收集本地图片引用，包括行内（`![a](./a.png)`）、引用式（`![a][img]`）、快捷引用（`![img]`）以及嵌套在链接中的图片。HTML tokenizer 还收集 `img src`、`img srcset` 和 `source srcset`，包括 `picture` 与 `details` 中的图片。

@@ -23,6 +23,21 @@ export interface CatalogDatabase {
   batch(statements: Statement[]): Promise<WriteResult[]>;
 }
 
+// Remote MCP learns its target only after receiving JSON. Capture one indexed
+// value before the stream, then compare just the target's last committed change.
+// Allocate the next value in the same atomic UPDATE that advances its revision.
+const latestChange = "SELECT COALESCE(MAX(site_change), 0) FROM publications WHERE kind='site'";
+export const advanceSiteChange = `site_change=(${latestChange})+1`;
+
+export async function latestSiteChange(db: CatalogDatabase): Promise<number> {
+  const row = await db
+    .prepare(`SELECT (${latestChange}) AS sequence`)
+    .first<{ sequence: number }>();
+  if (!row || !Number.isSafeInteger(row.sequence))
+    throw new Error('Site change sequence unavailable');
+  return row.sequence;
+}
+
 export type Layout = 'legacy' | 'managed';
 type Lookup = { status: 'active'; layout: Layout } | { status: 'missing' } | { status: 'hidden' };
 

@@ -2,7 +2,7 @@
 
 [English](../self-hosting.md)
 
-Mote 使用 Cloudflare 上的两个 Worker 和一个 R2 存储桶，无需管理数据库或服务器。
+默认的 Markdown 部署使用 Cloudflare 上的两个 Worker 和一个私有 R2 存储桶，无需数据库。发布 Site 和启用个人后台另需 D1 目录。
 本指南说明如何部署自己的 `https://<your-domain>` 实例。
 小规模负载可能在免费额度内运行，详见下方[成本](#成本)与渲染容量说明。
 
@@ -170,6 +170,14 @@ CLI（`~/.config/mote/config.json`）：
 URL:   https://<your-domain>/api/mcp
 Header: Authorization: Bearer <你的 token>
 ```
+
+## 可选的托管发布
+
+上述流程保留纯 R2 的 Markdown 部署。仓库里的 Site 和 Admin Wrangler 文件**仅供本地模拟**，没有远程路由。启用前请单独准备并评审配置。
+
+1. 按[目录迁移](migrations.md#可选的目录迁移)操作。各环境使用独立的私有 R2 桶和 D1 库，同一环境的 Worker 绑定相同的 `DOCUMENTS` 和 `CATALOG`。私下为 API 配置 `MOTE_PUBLISHERS`，把已验证的身份映射到空间和不同操作人。静态 token 实例使用 `token` 键。
+2. 对账后将 API 与 Viewer 都切到 `MOTE_STORAGE_MODE=managed`。Site Worker 同样使用该模式。在 API 与 Site 上将 `MOTE_SITE_DOMAIN` 设为不带协议的根主机名，API 的 `VIEWER_BASE_URL` 设为对应的 HTTPS 源地址。泛域名和凭据隔离验证通过后再启用 Site，检查远程 MCP 的工具列表是否包含 `publish_html`。
+3. Admin 需要独立的 Access 应用及 AUD，校验 issuer 和精确主机，指定本人 `MOTE_ADMIN_SUBJECT`、对应的 `MOTE_SPACE_ID` 和至少 32 字节的私有随机密钥 `MOTE_CSRF_SECRET`。`migrating` 模式下后台只读。Admin 源码目前固定使用 `admin.mote.pub` 和 `mote.pub`。自托管时要一并调整并验证主机校验、同源检查和链接生成。Cookie 仅发送给目标主机。参见[上线检查](deployment.md#托管模式上线检查)。
 
 ## 成本
 

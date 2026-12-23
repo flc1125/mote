@@ -1,3 +1,4 @@
+import { MAX_MARKDOWN_BYTES, MAX_SITE_FILE_BYTES, SITE_ID_PATTERN } from '@mote/core';
 import { z } from 'zod';
 
 /**
@@ -10,6 +11,16 @@ import { z } from 'zod';
 export const MCP_PROTOCOL_VERSION = '2025-06-18';
 
 export const MCP_SERVER_INFO = { name: 'mote', version: '0.0.0' } as const;
+
+// A Unicode escape can occupy six bytes for a single ASCII character.
+// Reserve additional space for the RPC envelope on both transports.
+export function mcpMessageLimit(sites: boolean): number {
+  return 6 * (sites ? MAX_SITE_FILE_BYTES : MAX_MARKDOWN_BYTES) + 64 * 1024;
+}
+
+export function misplacedSiteId(params: Record<string, unknown>): boolean {
+  return 'siteId' in params || 'siteID' in params;
+}
 
 export const PUBLISH_MARKDOWN_TOOL_NAME = 'publish_markdown';
 
@@ -63,4 +74,29 @@ export const PUBLISH_MARKDOWN_TOOL_DESCRIPTOR = {
   description: PUBLISH_MARKDOWN_TOOL_DESCRIPTION,
   inputSchema: publishMarkdownInputJsonSchema,
   outputSchema: publishMarkdownOutputJsonSchema,
+} as const;
+
+export const PUBLISH_HTML_TOOL_NAME = 'publish_html';
+export const PUBLISH_HTML_TOOL_DESCRIPTION =
+  'Publish HTML text as index.html on an isolated static site. Scripts run as supplied. ' +
+  'Omit siteId to create a site. An explicit siteId replaces the entire site at its fixed URL.';
+const siteIdentifier = z.string().regex(SITE_ID_PATTERN);
+export const siteIdArgument = siteIdentifier
+  .optional()
+  .describe('Existing site ID for an explicit full replacement. Omit to create.');
+export const publishHtmlInputSchema = z.strictObject({
+  html: z.string().min(1).describe('HTML content, up to 10 MiB of UTF-8. No local files are read.'),
+  siteId: siteIdArgument,
+});
+export const publishSiteOutputSchema = z.strictObject({
+  siteId: siteIdentifier,
+  url: z.string().describe('Fixed site URL'),
+  deploymentId: siteIdentifier,
+  version: z.number().int().positive(),
+});
+export const PUBLISH_HTML_TOOL_DESCRIPTOR = {
+  name: PUBLISH_HTML_TOOL_NAME,
+  description: PUBLISH_HTML_TOOL_DESCRIPTION,
+  inputSchema: z.toJSONSchema(publishHtmlInputSchema),
+  outputSchema: z.toJSONSchema(publishSiteOutputSchema),
 } as const;

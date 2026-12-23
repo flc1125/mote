@@ -56,9 +56,9 @@ Access 发布鉴权链路：CLI/远程 MCP → Cloudflare Access 校验 OAuth �
 ```text
 Markdown is the source of truth.   → R2 只存 Markdown，不存预生成 HTML
 HTML is ephemeral.                 → HTML 仅存在于 Workers Cache
-Documents are immutable.           → 每次发布生成新 Document，无更新/删除接口
+Documents are immutable.           → 每次发布生成新 Document，发布者不能改写正文
 The URL is the capability.         → 知道 URL 即可访问，无登录/ACL
-The CDN is the materialized view.  → 渲染结果由 CDN 长缓存
+The CDN is the materialized view.  → 纯 R2 模式下渲染结果由 CDN 长缓存
 ```
 
 不可变针对存储的 Markdown 和已上传资产；Viewer/Theme 更新可改变呈现效果。
@@ -68,14 +68,16 @@ The CDN is the materialized view.  → 渲染结果由 CDN 长缓存
 
 | Worker        | 路由             | 职责                                                                                        | 访问                                                      |
 | ------------- | ---------------- | ------------------------------------------------------------------------------------------- | --------------------------------------------------------- |
-| `mote-viewer` | `mote.pub/*`     | `GET/HEAD /{document-id}`、`GET/HEAD /{document-id}/a/{asset-id}`、`/robots.txt`、`/health` | 匿名只读，启用 Workers Cache                              |
+| `mote-viewer` | `mote.pub/*`     | `GET/HEAD /{document-id}`、`GET/HEAD /{document-id}/a/{asset-id}`、`/robots.txt`、`/health` | 匿名只读，仅纯 R2 模式启用 Workers Cache                  |
 | `mote-api`    | `mote.pub/api/*` | REST 发布、远程 MCP、身份查询及健康检查                                                     | 部署选择 token / cloudflare-access；健康检查公开；可写 R2 |
 
-两者绑定同一个 R2 Bucket `mote-documents`。
+以上为现有正式目标，两者绑定同一个 R2 Bucket `mote-documents`。扩展到托管模式后，同一环境的四个 Worker 共用私有 `DOCUMENTS` 和 D1 `CATALOG`。Site 处理公开文件，Admin 只处理本人管理操作，二者独立构建和验收。
 
 ## 静态站点
 
 `apps/site` 与 `apps/admin` 目前只提供本地模拟配置。启用 Site 时，API 与 Viewer 均须处于 `managed` 模式。API 和 Site 共用 D1 `CATALOG`、私有 R2 `DOCUMENTS` 和 `MOTE_SITE_DOMAIN`。API 要求 `VIEWER_BASE_URL` 等于该域的 HTTPS 源。仓库现有的纯 R2 目标默认关闭 Site。
+
+CLI 与本地 stdio 共用文件扫描、凭据和 REST 上传逻辑。远程 MCP 只接收文本。`publish_html` 把正文作为唯一的 `index.html`，复用 API 的站点校验和提交路径。两端共用工具参数和返回结构。只有明确给出 `siteId` 才更新，省略时新建。发布操作按实际身份记账，跨工具接手仍须在同一空间重新鉴权。详见 [MCP 协议](protocol.md#mcp-发布)。
 
 API 为每次新建预留站点、部署、预览和操作记录。文件以只创建方式写入 `sites/<site-id>/deployments/<deployment-id>/files/`，最后写入同级的 `manifest.json`。D1 在一次批处理中确认部署、设置当前指针、记录操作并激活站点。提交结果不明时按操作 ID 查询。未激活的内容保持私有。
 
@@ -85,9 +87,11 @@ Site Worker 在 `*.mote.pub/*` 下只为已登记的单层站点和独立预览�
 
 回滚前，Admin 校验目标版本属于本站、已提交、文件数量和体积与记录一致，并逐个核对 SHA-256。回滚保留所有快照，只更新当前指针、站点元数据和审计记录。版本号按历史最高值继续递增。
 
-启用此版 API 和后台前，按顺序应用迁移至 `0003_retired_previews.sql`。删除历史版本时，D1 在同一事务中校验站点、修订号和当前指针，撤销目标预览并登记部署级清理任务。删除整站时先阻断对外访问，等已登记的上传结束，再按站点前缀清理所有快照和未提交的残留文件。两类任务都分批清理并复查前缀。完成后保留防复用的地址摘要和审计记录，单版本删除还保留版本序号。
+`0003_retired_previews.sql` 保留已删除预览的地址摘要。删除历史版本时，D1 在同一事务中校验站点、修订号和当前指针，撤销目标预览并登记部署级清理任务。删除整站时先阻断对外访问，等已登记的上传结束，再按站点前缀清理所有快照和未提交的残留文件。两类任务都分批清理并复查前缀。完成后保留防复用的地址摘要和审计记录，单版本删除还保留版本序号。
 
 每次读取只访问本次选中的快照。切换前打开的页面可能在后续请求中读取新版同名资源。建议构建时在资源名中加入内容哈希，需要固定版本时使用独立预览地址。
+
+此版站点写入端需要 `0004_site_changes.sql`。站点发布、回滚和管理操作在修改修订号的同一条 SQL 中写入递增的变更序号。索引保留已删除记录的序号。远程 MCP 的站点 ID 在 JSON 内，因此启用 Site 后每个通过鉴权的 MCP JSON 请求会在读流前多一次 D1 索引查询。解码后只核对目标的变更序号，阻止慢请求覆盖期间已生效的版本，再用原修订号保护文件写入及指针切换。所有写入端升级完成后才能开放远程更新。
 
 ## 构建、部署与包发布
 
@@ -170,7 +174,7 @@ Light 和 Dark 选择存入 `localStorage["mote-theme"]`；Auto 清除该值并�
 - 原始 HTML 经白名单净化。严格 CSP 仅授权固定第一方脚本的哈希，另有 `Referrer-Policy: no-referrer` 与 noindex 指令。
 - 图片 MIME 以文件头特征字节（Magic Bytes）为准。不支持上传 SVG，因为它可能包含脚本等主动内容；生成的图表 SVG 使用独立净化器。
 - 发布接口：静态 token 或经过 Access 的签名身份；Bundle ≤ 20 MiB（20 × 1,048,576 字节）、上传 Asset ≤ 50 个。Access 模式绑定 issuer/AUD/API 主机，不支持从备用 Worker 域名旁路。
-- CLI 与本地 stdio 共享 Mote 凭据存储、刷新锁与发布管线；Codex 独立保存自己的 OAuth 凭据。远程 MCP 保持无状态，无文档所有权或用户配额新增。
+- CLI 与本地 stdio 共享 Mote 凭据存储、刷新锁与发布管线；Codex 独立保存自己的 OAuth 凭据。远程 MCP 每次独立鉴权。托管模式下，发布身份由服务端映射至空间和操作人，管理权限另行验证。
 
 详见 [发布协议](protocol.md)与[安全模型](security.md)。
 

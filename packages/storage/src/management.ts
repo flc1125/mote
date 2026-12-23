@@ -1,5 +1,5 @@
 import { isDocumentId, isSiteId } from '@mote/core';
-import type { CatalogDatabase } from './catalog.js';
+import { advanceSiteChange, type CatalogDatabase } from './catalog.js';
 
 export type Target = ({ kind?: 'document' } | { kind: 'site'; domain: string }) & {
   id: string;
@@ -58,7 +58,7 @@ export async function mutatePublication(
       ),
     db
       .prepare(
-        `UPDATE publications SET ${assignment ? assignment + ',' : ''} revision=revision+1, updated_at=?
+        `UPDATE publications SET ${assignment ? assignment + ',' : ''} revision=revision+1, updated_at=?${site ? ', ' + advanceSiteChange : ''}
       WHERE id=(SELECT publication_id FROM operations WHERE operation_id=?) AND revision=?`,
       )
       .bind(...values, now, operationId, revision),

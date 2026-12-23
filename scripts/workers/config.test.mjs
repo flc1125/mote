@@ -197,6 +197,37 @@ describe('Worker source configuration allowlist', () => {
       ).toThrow();
     },
   );
+  it.each(['production', 'access-test'])('keeps managed Site resources isolated in %s', (name) => {
+    const target = targetFor(name);
+    const other = targetFor(name === 'production' ? 'access-test' : 'production');
+    const storage = {
+      api: 'managed',
+      viewer: 'managed',
+      sites: true,
+      databaseName: 'isolated',
+      databaseId: '00000000-0000-4000-8000-000000000002',
+    };
+    const config = (override = {}) =>
+      expectedConfig('api', name, { ...target, storage, ...override });
+    expect(config().vars.MOTE_SITE_DOMAIN).toBe(target.hostname);
+    for (const field of ['hostname', 'bucket', 'aud', 'api', 'viewer']) {
+      expect(() => config({ [field]: other[field] }), field).toThrow();
+    }
+    for (const source of [target, other]) {
+      expect(() => config({ api: source.viewer })).toThrow('Worker names');
+      expect(() => config({ viewer: source.api })).toThrow('Worker names');
+    }
+    const routes = targets.publishingRoutes[name];
+    for (const admin of [
+      'admin*.' + target.hostname + '/*',
+      routes.site,
+      routes.admin.replace('/*', '*'),
+      'admin.' + other.hostname + '/*',
+    ]) {
+      expect(() => validatePublishingRoutes(name, { ...routes, admin })).toThrow();
+    }
+  });
+
   it('pins isolated test resources and a distinct Access audience', () => {
     expect(targetFor('access-test')).toEqual({
       storage: { api: 'r2', viewer: 'r2' },

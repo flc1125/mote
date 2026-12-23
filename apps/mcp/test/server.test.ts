@@ -1,6 +1,6 @@
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import type { Bundle } from '@mote/cli';
 
@@ -47,12 +47,15 @@ const okDeps: McpDeps = {
 };
 
 describe('MCP server (protocol level)', () => {
-  it('lists exactly the two publish tools', async () => {
+  it('lists only the five publishing tools', async () => {
     const client = await connect(okDeps);
     const { tools } = await client.listTools();
     expect(tools.map((tool) => tool.name).sort()).toEqual([
+      'publish_html',
+      'publish_html_file',
       'publish_markdown',
       'publish_markdown_file',
+      'publish_site',
     ]);
   });
 
@@ -103,4 +106,73 @@ describe('MCP server (protocol level)', () => {
       expect(first.text).toContain('no publish token');
     }
   });
+});
+
+it('publishes inline HTML with an explicit target and no local reads', async () => {
+  const siteId = 'a'.repeat(20);
+  const data = {
+    siteId,
+    deploymentId: 'b'.repeat(20),
+    version: 2,
+    url: 'https://' + siteId + '.mote.pub',
+  };
+  const upload = vi.fn(async () => data);
+  const client = await connect({
+    ...okDeps,
+    publishSite: upload,
+    buildSiteBundle: async () => {
+      throw new Error('unexpected read');
+    },
+  });
+  const html = '<script>window.msg="好"</script>';
+  const result = await client.callTool({ name: 'publish_html', arguments: { html, siteId } });
+  expect(result.structuredContent).toEqual(data);
+  expect(result.content).toEqual([{ type: 'text', text: data.url }]);
+  expect(upload).toHaveBeenCalledWith(
+    expect.objectContaining({ headers: { Authorization: 'Bearer ' + TOKEN } }),
+    expect.objectContaining({
+      manifest: {
+        version: 1,
+        entry: 'index.html',
+        files: [{ field: 'file_0', path: 'index.html' }],
+      },
+      files: [
+        {
+          path: 'index.html',
+          field: 'file_0',
+          contentType: 'text/html',
+          bytes: new TextEncoder().encode(html),
+        },
+      ],
+    }),
+    siteId,
+  );
+});
+
+it('rejects invalid or mistyped update targets and avoids retrying an uncertain write', async () => {
+  const upload = vi.fn(async () => {
+    throw new Error('outcome unknown');
+  });
+  const client = await connect({ ...okDeps, publishSite: upload });
+  for (const extra of [
+    { siteId: '' },
+    { siteId: 'bad' },
+    { siteID: 'a'.repeat(20) },
+    { path: 'a.html' },
+  ]) {
+    expect(
+      (await client.callTool({ name: 'publish_html', arguments: { html: 'hello', ...extra } }))
+        .isError,
+    ).toBe(true);
+  }
+  const big = await client.callTool({
+    name: 'publish_html',
+    arguments: { html: '好'.repeat(3495254) },
+  });
+  expect(big.isError).toBe(true);
+  expect(JSON.stringify(big.content)).toContain('BUNDLE_TOO_LARGE');
+  expect(upload).not.toHaveBeenCalled();
+  const response = await client.callTool({ name: 'publish_html', arguments: { html: 'hello' } });
+  expect(response.isError).toBe(true);
+  expect(upload).toHaveBeenCalledTimes(1);
 });

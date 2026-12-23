@@ -4,6 +4,15 @@
 
 Use this guide when updating an existing installation affected by a domain or authentication change. For a new setup, start with [first publication](quick-start.md) or [self-hosting](self-hosting.md). Release-specific details remain in the [changelog](../CHANGELOG.md).
 
+## Optional catalog migration
+
+R2-only Markdown deployments can keep their existing configuration. For owner management or Site publishing, rehearse the [cutover order](../scripts/migrations/README.md#cutover-order) with isolated storage. Existing document IDs, links and objects stay in place.
+
+1. Back up D1 and test recovery. Apply `0001_catalog.sql`, `0002_site_versions.sql`, `0003_retired_previews.sql` and `0004_site_changes.sql` in order. The last migration adds an indexed change sequence for Site requests. Upgrade all API and Admin writers before enabling remote Site publishing or version deletion. Older writers cannot record concurrent changes for streamed MCP requests.
+2. Move the Viewer to `migrating` first with early caching disabled, then the API with its publisher mapping. Check legacy pages and images. New managed writes require a D1 commit after the R2 manifest. A failed lookup must deny access.
+3. Inventory the old prefix, confirm ownership and review the import separately. Retire old writers, repeat with a fresh checkpoint and require equal `valid`, `matched` and `unique` counts with zero new inserts and no unresolved errors. Reconcile active and disabled rows. Pause on any discrepancy.
+4. Switch to `managed` only after reconciliation. Verify missing records fail closed and old cache entries cannot bypass revocation. Enable Site writes and owner actions only after the [deployment checks](deployment.md#managed-worker-rollout).
+
 ## Moving to mote.pub
 
 **Historical scope:** v0.5.0 changed the default production origin from `https://mote.flc.io` to `https://mote.pub`. These steps apply to clients still targeting the former default instance. Self-hosted instances keep their own origins.
