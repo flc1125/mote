@@ -2,6 +2,10 @@
   "accountId": "c585cb4fcca22909dbaae2e3072a7a8b",
   "compatibilityDate": "2026-08-15",
   "issuer": "https://flc1125.cloudflareaccess.com",
+  "publishingRoutes": {
+    "production": { "admin": "admin.mote.pub/*", "site": "*.mote.pub/*" },
+    "access-test": { "admin": "admin.mote-test.flc.io/*", "site": "*.mote-test.flc.io/*" }
+  },
   "environments": {
     "production": {
       "hostname": "mote.pub",

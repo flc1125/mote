@@ -12,7 +12,7 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { join, dirname } from 'node:path';
 import { promisify } from 'node:util';
 
 import { Miniflare } from 'miniflare';
@@ -21,10 +21,12 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { MAX_MARKDOWN_BYTES } from '@mote/core';
 
 import apiWorker from '../../api/src/index.js';
+import siteWorker, { type SiteBindings } from '../../site/src/index.js';
 import viewerWorker from '../../viewer/src/index.js';
 
 import { run } from '../src/run.js';
 
+type CatalogDatabase = NonNullable<SiteBindings['CATALOG']>;
 const execFileAsync = promisify(execFile);
 
 const TOKEN = 'e2e-token';
@@ -36,6 +38,7 @@ const SVG = new TextEncoder().encode('<svg xmlns="http://www.w3.org/2000/svg"/>'
 
 let mf: Miniflare;
 let bucket: R2Bucket;
+let db: CatalogDatabase;
 let server: Server;
 let apiUrl: string;
 let workDir: string;
@@ -59,9 +62,21 @@ beforeAll(async () => {
     modules: true,
     script: 'export default {}',
     r2Buckets: ['DOCUMENTS'],
+    d1Databases: ['CATALOG'],
   });
   bucket = (await mf.getR2Bucket('DOCUMENTS')) as unknown as R2Bucket;
 
+  db = (await mf.getD1Database('CATALOG')) as unknown as CatalogDatabase;
+  const schema = await readFile(
+    new URL('../../../packages/storage/migrations/0001_catalog.sql', import.meta.url),
+    'utf8',
+  );
+  await db.batch(
+    schema
+      .split(';')
+      .filter((s) => s.trim())
+      .map((s) => db.prepare(s)),
+  );
   // Serve the API worker over real HTTP so the CLI exercises its actual
   // network path (multipart encoding included).
   const apiEnv = { DOCUMENTS: bucket, MOTE_TOKEN: TOKEN, VIEWER_BASE_URL: VIEWER_BASE };
@@ -76,7 +91,22 @@ beforeAll(async () => {
           headers: nodeHeadersToInit(req.headers),
           body: body.length > 0 ? body : undefined,
         });
-        const response = await apiWorker.fetch(request, apiEnv);
+        const response = await apiWorker.fetch(
+          request,
+          req.url === '/api/v1/sites'
+            ? {
+                ...apiEnv,
+                CATALOG: db,
+                MOTE_STORAGE_MODE: 'managed',
+                MOTE_SITE_DOMAIN: 'mote.pub',
+                VIEWER_BASE_URL: 'https://mote.pub',
+                MOTE_PUBLISHERS: JSON.stringify({
+                  spaceId: 'personal',
+                  actors: { token: 'automation' },
+                }),
+              }
+            : apiEnv,
+        );
         res.writeHead(response.status, Object.fromEntries(response.headers));
         res.end(Buffer.from(await response.arrayBuffer()));
       })().catch((error: unknown) => {
@@ -608,4 +638,59 @@ describe('M4 gate: built binary publishes end to end', () => {
     );
     expect(assetPaths(html)).toHaveLength(1);
   }, 60_000);
+});
+
+describe('static site publication', () => {
+  const publish = async (path: string) => {
+    const result = await runCli([path, '--json', '--api', apiUrl, '--token', TOKEN]);
+    expect(result.code, result.err).toBe(0);
+    expect(result.err).toBe('');
+    const data = JSON.parse(result.out);
+    expect(data).toEqual({
+      siteId: expect.stringMatching(/^[a-z2-7]{20}$/),
+      deploymentId: expect.any(String),
+      version: 1,
+      url: 'https://' + data.siteId + '.mote.pub',
+    });
+    return data.url;
+  };
+  const read = (url: string) =>
+    siteWorker.fetch(new Request(url), {
+      DOCUMENTS: bucket,
+      CATALOG: db,
+      MOTE_STORAGE_MODE: 'managed',
+      MOTE_SITE_DOMAIN: 'mote.pub',
+    });
+  it('keeps a standalone HTML byte-for-byte and never infers sibling assets', async () => {
+    const html = '<h1>你好</h1><script>window.active=1</script>';
+    const dir = dirname(await makeDoc({ 'report.html': html, 'app.js': 'alert(1)' }));
+    const url = await publish(join(dir, 'report.html'));
+    expect(await (await read(url)).text()).toBe(html);
+    expect((await read(url + '/app.js')).status).toBe(404);
+  });
+  it('publishes a directory with modules and a nested page, showing exclusions before upload', async () => {
+    const dir = dirname(
+      await makeDoc({
+        'index.html': '<script type="module" src="/app.mjs"></script>',
+        'docs/index.html': 'docs',
+        'app.mjs': 'export default 1',
+        '.env': 'DO_NOT_UPLOAD',
+        'private.key': 'DO_NOT_UPLOAD',
+      }),
+    );
+    const result = await runCli(['publish', dir, '--api', apiUrl, '--token', TOKEN, '--verbose']);
+    expect(result.code, result.err).toBe(0);
+    expect(result.err).toMatch(/Files.*3/);
+    expect(result.err).toMatch(/Total.*B/);
+    expect(result.err).toContain('.env');
+    expect(result.err).toContain('private.key');
+    expect(result.err).not.toContain('DO_NOT_UPLOAD');
+    expect(result.err.indexOf('private.key')).toBeLessThan(result.err.indexOf('Publishing'));
+    const url = result.out.match(/https:\/\/[a-z2-7]+\.mote\.pub/)?.[0];
+    expect(url).toBeTruthy();
+    expect(await (await read(url + '/docs/')).text()).toBe('docs');
+    expect(await (await read(url + '/app.mjs')).text()).toBe('export default 1');
+    expect((await read(url + '/missing')).status).toBe(404);
+    expect(await publish(dir)).not.toBe(url);
+  });
 });

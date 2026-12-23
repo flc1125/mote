@@ -24,6 +24,19 @@ export function targetFor(environment) {
   return targets.environments[environment];
 }
 
+// Validate the planned routes together, without attaching either local Worker.
+// The exact admin hostname must always take precedence over the site wildcard.
+export function validatePublishingRoutes(
+  environment,
+  routes = targets.publishingRoutes[environment],
+) {
+  const { hostname } = targetFor(environment);
+  assert.deepEqual(
+    routes,
+    { admin: 'admin.' + hostname + '/*', site: '*.' + hostname + '/*' },
+    'Invalid Admin or Site route',
+  );
+}
 export function expectedConfig(component, environment, target = targetFor(environment)) {
   assert(['api', 'viewer'].includes(component), 'Only formal api/viewer Workers are allowed');
   const { storage } = target;
@@ -34,6 +47,13 @@ export function expectedConfig(component, environment, target = targetFor(enviro
       (storage.viewer === 'r2' ? storage.api === 'r2' : storage.api !== 'r2'),
     'Unsafe Viewer cutover',
   );
+  if (storage.sites) {
+    validatePublishingRoutes(environment);
+    assert(
+      storage.sites === true && storage.api === 'managed' && storage.viewer === 'managed',
+      'Sites require managed storage',
+    );
+  }
   const mode = storage[component];
   const useCatalog = mode !== 'r2';
   if (useCatalog) {
@@ -75,6 +95,7 @@ export function expectedConfig(component, environment, target = targetFor(enviro
       : {
           vars: {
             MOTE_STORAGE_MODE: mode,
+            ...(storage.sites ? { MOTE_SITE_DOMAIN: target.hostname } : {}),
             VIEWER_BASE_URL: `https://${target.hostname}`,
             MOTE_AUTH_MODE: 'cloudflare-access',
             MOTE_ACCESS_ISSUER: targets.issuer,
@@ -89,10 +110,11 @@ export function expectedConfig(component, environment, target = targetFor(enviro
 export function validateSourceConfig(raw, component) {
   // Wrangler's TOML parser can return tables with a null prototype.
   const { env: environments, ...base } = globalThis.structuredClone(raw);
-  if (component === 'admin') {
-    // The admin has no deployment target. Accept only the local simulation.
-    const fixture = 'mote-admin-fixture';
-    assert.equal(environments, undefined, 'Unexpected admin environments');
+  if (component === 'admin' || component === 'site') {
+    for (const name of Object.keys(targets.environments)) validatePublishingRoutes(name);
+    const fixture = 'mote-' + component + '-fixture';
+    const isAdmin = component === 'admin';
+    assert.equal(environments, undefined, 'Unexpected local Worker environments');
     assert.deepEqual(
       base,
       {
@@ -104,19 +126,26 @@ export function validateSourceConfig(raw, component) {
         preview_urls: false,
         routes: [],
         cache: { enabled: false },
-        vars: { MOTE_ACCESS_HOSTNAME: 'admin.mote.pub', MOTE_STORAGE_MODE: 'managed' },
+        vars: {
+          ...(isAdmin
+            ? { MOTE_ACCESS_HOSTNAME: 'admin.mote.pub' }
+            : { MOTE_SITE_DOMAIN: 'mote.pub' }),
+          MOTE_STORAGE_MODE: 'managed',
+        },
         r2_buckets: [{ binding: 'DOCUMENTS', bucket_name: fixture, remote: false }],
         d1_databases: [
           {
             binding: 'CATALOG',
             database_name: fixture,
-            database_id: '00000000-0000-4000-8000-000000000002',
+            database_id: isAdmin
+              ? '00000000-0000-4000-8000-000000000002'
+              : '00000000-0000-4000-8000-000000000003',
             migrations_dir: '../../packages/storage/migrations',
             remote: false,
           },
         ],
       },
-      'Local admin configuration drift',
+      'Local Worker configuration drift',
     );
     return;
   }
@@ -143,7 +172,7 @@ export function validateSourceConfig(raw, component) {
 }
 
 export function sourceConfig(component, projectRoot = root) {
-  assert(['api', 'viewer', 'admin'].includes(component), 'Invalid component');
+  assert(['api', 'viewer', 'admin', 'site'].includes(component), 'Invalid component');
   const { experimental_readRawConfig: readRaw } = require('wrangler');
   const parsed = readRaw({ config: join(projectRoot, `apps/${component}/wrangler.toml`) });
   assert(!parsed.redirected, 'Redirected Wrangler configuration is not allowed');

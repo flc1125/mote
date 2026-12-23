@@ -51,6 +51,8 @@ Access 发布鉴权链路：CLI/远程 MCP → Cloudflare Access 校验 OAuth �
 
 ## 核心原则
 
+以下原则适用于 Markdown 发布和渲染。独立 HTML 和目录使用[静态站点](#静态站点)的存储与读取流程。
+
 ```text
 Markdown is the source of truth.   → R2 只存 Markdown，不存预生成 HTML
 HTML is ephemeral.                 → HTML 仅存在于 Workers Cache
@@ -70,6 +72,14 @@ The CDN is the materialized view.  → 渲染结果由 CDN 长缓存
 | `mote-api`    | `mote.pub/api/*` | REST 发布、远程 MCP、身份查询及健康检查                                                     | 部署选择 token / cloudflare-access；健康检查公开；可写 R2 |
 
 两者绑定同一个 R2 Bucket `mote-documents`。
+
+## 静态站点
+
+`apps/site` 与 `apps/admin` 目前只提供本地模拟配置。启用 Site 时，API 与 Viewer 均须处于 `managed` 模式。API 和 Site 共用 D1 `CATALOG`、私有 R2 `DOCUMENTS` 和 `MOTE_SITE_DOMAIN`。API 要求 `VIEWER_BASE_URL` 等于该域的 HTTPS 源。仓库现有的纯 R2 目标默认关闭 Site。
+
+API 为每次新建预留站点、部署、预览和操作记录。文件以只创建方式写入 `sites/<site-id>/deployments/<deployment-id>/files/`，最后写入同级的 `manifest.json`。D1 在一次批处理中确认部署、设置当前指针、记录操作并激活站点。提交结果不明时按操作 ID 查询。未激活的内容保持私有。
+
+Site Worker 在 `*.mote.pub/*` 下只为已登记的单层站点和独立预览提供 GET、HEAD。每次请求检查 D1 状态、部署清单和文件大小，响应使用 `no-store`。保留 `admin.mote.pub/*` 的精确路由，根域 Viewer 与 API 保持原路由。上线前须另行核验泛域名、证书、Access 和 [Cookie 隔离](security.md#静态站点隔离)。
 
 ## 构建、部署与包发布
 

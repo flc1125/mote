@@ -4,6 +4,8 @@ import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import {
   expectedConfig,
+  validatePublishingRoutes,
+  targets,
   offlineWrangler,
   root,
   sourceConfig,
@@ -19,6 +21,34 @@ describe('Worker source configuration allowlist', () => {
     expect(() => sourceConfig(component)).not.toThrow();
   });
 
+  it('allows only an offline site fixture and paired exact Admin and wildcard Site routes', () => {
+    const raw = sourceConfig('site');
+    for (const change of [
+      (c) => (c.cache.enabled = true),
+      (c) => (c.workers_dev = true),
+      (c) => c.routes.push('*.mote.pub/*'),
+      (c) => (c.d1_databases[0].remote = true),
+      (c) => (c.r2_buckets[0].remote = true),
+      (c) => (c.vars.MOTE_SITE_DOMAIN = 'wrong.invalid'),
+    ]) {
+      const bad = globalThis.structuredClone(raw);
+      change(bad);
+      expect(() => validateSourceConfig(bad, 'site')).toThrow();
+    }
+    for (const name of ['production', 'access-test']) {
+      const domain = targetFor(name).hostname;
+      const routes = targets.publishingRoutes[name];
+      expect(routes).toEqual({ admin: 'admin.' + domain + '/*', site: '*.' + domain + '/*' });
+      expect(() => validatePublishingRoutes(name, routes)).not.toThrow();
+      for (const invalid of [
+        { admin: routes.site },
+        { site: '*' + domain + '/*' },
+        { site: '*.other.invalid/*' },
+        { admin: 'admin.' + domain + '/api/*' },
+      ])
+        expect(() => validatePublishingRoutes(name, { ...routes, ...invalid })).toThrow();
+    }
+  });
   it('accepts only an isolated, uncached admin fixture without remote routes', () => {
     const raw = sourceConfig('admin');
     for (const change of [
@@ -129,6 +159,13 @@ describe('Worker source configuration allowlist', () => {
         databaseId: '00000000-0000-4000-8000-000000000001',
       };
       const config = expectedConfig('viewer', 'access-test', { ...t, storage });
+      const withSites = () =>
+        expectedConfig('api', 'access-test', { ...t, storage: { ...storage, sites: true } });
+      if (mode === 'managed') expect(withSites().vars.MOTE_SITE_DOMAIN).toBe(t.hostname);
+      else expect(withSites).toThrow();
+      expect(
+        expectedConfig('api', 'access-test', { ...t, storage }).vars.MOTE_SITE_DOMAIN,
+      ).toBeUndefined();
       expect(config.cache.enabled).toBe(false);
       const original = t.storage;
       try {

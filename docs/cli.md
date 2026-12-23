@@ -2,7 +2,7 @@
 
 [简体中文](zh-CN/cli.md)
 
-The `mote` CLI publishes a local Markdown file to a Mote instance and prints its URL.
+The `mote` CLI publishes a local Markdown file and prints its URL. Builds from this branch also support [static sites](#static-sites) on instances that enable them.
 
 Use an Access-enabled deployment for OAuth/service authentication. See [authentication](authentication.md) for setup, secure storage and mode selection, and the [changelog](../CHANGELOG.md) for version-specific upgrade notes.
 
@@ -140,7 +140,7 @@ These options apply to publishing. Login, status and logout have separate option
 
 | Option          | Description                                                         |
 | --------------- | ------------------------------------------------------------------- |
-| `--json`        | Print a JSON object containing only `id` and `url` on stdout        |
+| `--json`        | Print only the result JSON on stdout (`id` and `url` for Markdown)  |
 | `--token`       | Publish token (overrides `MOTE_TOKEN`)                              |
 | `--auth-mode`   | Select `token`, `oauth` or `service`; no implicit fallback          |
 | `--api`         | API base URL (overrides `MOTE_API_URL`)                             |
@@ -186,6 +186,21 @@ Scripting:
 ```bash
 URL=$(mote report.md --json | jq -r .url)
 ```
+
+## Static sites
+
+Use a CLI built from this source tree and a managed instance with Site publishing enabled. Each invocation creates a fresh site with its own random hostname and version 1. Publishing to an existing site is not available yet.
+
+```bash
+mote report.html
+mote ./dist --verbose
+```
+
+A single `.html` or `.htm` file becomes `index.html`. The CLI uploads just that file. For local styles, scripts or other assets, publish a built directory with `index.html` at its root. Paths are preserved. A request for `/guide/` reads `guide/index.html`. Missing paths return 404.
+
+- Review the directory before publishing. Anyone with the URL can read the files and run the page's JavaScript. The CLI skips hidden files, dependency directories, source maps and common credential filenames. These checks cannot detect secrets embedded in your files.
+- The CLI accepts HTML, CSS, JS/MJS, JSON, PNG, JPEG, WebP, GIF, AVIF and WOFF/WOFF2. It rejects symlinks, SVG and other unsupported files. Each file can be up to 10 MiB. The entire directory can contain up to 20 MiB and 200 files, counting the entry and each path separately.
+- Progress includes the file count, total size and excluded paths. Use `--json` for just `siteId`, `url`, `deploymentId` and `version`. The `--no-assets` option applies only to Markdown.
 
 ## How assets are handled
 
