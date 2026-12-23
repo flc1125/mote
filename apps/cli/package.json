@@ -60,7 +60,7 @@
     "@mote/theme": "workspace:*",
     "esbuild": "^0.28.0",
     "markdown-it": "^15.0.1",
-    "miniflare": "^4.0.0",
+    "miniflare": "^5.0.0",
     "oauth4webapi": "3.8.9"
   },
   "optionalDependencies": {
