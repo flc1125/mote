@@ -37,7 +37,7 @@ mote auth status --api https://mote.pub --json
 
 **历史适用范围：**本节记录 v0.5.0 相关的生产域名切换，不是日常部署步骤。当前上线与恢复流程见[部署操作手册](deployment.md)。
 
-本次切换将生产迁至 `mote.pub`，`access-test` 保留在 `mote-test.flc.io`。目标白名单按环境选择 DNS zone；Worker 名称、生产 R2 数据、Access issuer 和应用 AUD 均保留。
+生产使用 `mote.pub`，`access-test` 迁至 `test.mote.pub`，[验收期间保留旧域名](deployment.md#托管模式上线检查)。目标白名单按环境选择 DNS zone；Worker 名称、生产 R2 数据、Access issuer 和应用 AUD 均保留。
 
 当时的协调切换流程如下：
 

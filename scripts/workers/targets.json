@@ -4,7 +4,10 @@
   "issuer": "https://flc1125.cloudflareaccess.com",
   "publishingRoutes": {
     "production": { "admin": "admin.mote.pub/*", "site": "*.mote.pub/*" },
-    "access-test": { "admin": "admin.mote-test.flc.io/*", "site": "*.mote-test.flc.io/*" }
+    "access-test": {
+      "admin": "admin.test.mote.pub/*",
+      "site": "*.test.mote.pub/*"
+    }
   },
   "publishingWorkers": {
     "production": {
@@ -17,8 +20,8 @@
     "access-test": {
       "admin": "mote-test-admin",
       "site": "mote-test-site",
-      "adminMode": "off",
-      "adminAud": null,
+      "adminMode": "managed",
+      "adminAud": "2be100ff2203fc2faa321141940e9cb2cc0eeeb8482197194a174e01cb82993e",
       "siteEnabled": false
     }
   },
@@ -33,13 +36,23 @@
       "zoneName": "mote.pub"
     },
     "access-test": {
-      "hostname": "mote-test.flc.io",
+      "hostname": "test.mote.pub",
       "api": "mote-test-api",
       "viewer": "mote-test-viewer",
-      "storage": { "api": "r2", "viewer": "r2" },
+      "storage": {
+        "api": "managed",
+        "viewer": "managed",
+        "databaseName": "mote-test-catalog",
+        "databaseId": "e9b18e4b-3145-484d-8b1f-5306a4000efc",
+        "spaceId": "mote-test"
+      },
       "bucket": "mote-test-documents",
       "aud": "d4a8fb385f160677a736f54466c781d99b4806ae6b85d7d752c27ceda51ab859",
-      "zoneName": "flc.io"
+      "zoneName": "mote.pub",
+      "previous": {
+        "hostname": "mote-test.flc.io",
+        "zoneName": "flc.io"
+      }
     }
   }
 }

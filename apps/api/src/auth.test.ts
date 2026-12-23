@@ -455,3 +455,35 @@ it('audits verified user and service claims separately and rejects a revoked ser
   expect((await worker.fetch(revoked, bindings)).status).toBe(401);
   expect(revoked.bodyUsed).toBe(false);
 });
+
+it('limits a domain migration to the two exact HTTPS hosts and the same Access application', async () => {
+  const env = {
+    ...config,
+    MOTE_ACCESS_HOSTNAME: 'test.mote.pub',
+    MOTE_ACCESS_PREVIOUS_HOSTNAME: 'mote-test.flc.io',
+  };
+  const jwt = await sign();
+  const check = (base: string, access: AuthConfig = env, token = jwt) =>
+    verify(
+      new Request(base + '/api/auth/session', { headers: { 'Cf-Access-Jwt-Assertion': token } }),
+      access,
+    );
+  for (const base of ['https://test.mote.pub', 'https://mote-test.flc.io'])
+    expect(await check(base)).toMatchObject({ kind: 'user' });
+  for (const base of [
+    'http://mote-test.flc.io',
+    'https://mote-test.flc.io:8080',
+    'https://mote.pub',
+    'https://admin.test.mote.pub',
+    'https://other.mote-test.flc.io',
+  ])
+    expect(await check(base)).toBeNull();
+  expect(await check('https://mote-test.flc.io', config)).toBeNull();
+  expect(await check('https://mote-test.flc.io', env, await sign({ aud: 'other' }))).toBeNull();
+  expect(
+    await check('https://untrusted.workers.dev', {
+      ...env,
+      MOTE_ACCESS_PREVIOUS_HOSTNAME: 'untrusted.workers.dev',
+    }),
+  ).toBeNull();
+});

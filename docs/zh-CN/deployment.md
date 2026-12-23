@@ -51,16 +51,18 @@
 
 ## 托管模式上线检查
 
-两个环境的 API 和 Viewer 初始均使用纯 R2。Admin 和 Site 默认使用本地模拟配置。在仓库根目录执行 `pnpm --filter @mote/site --filter @mote/admin build`，分别验证本地、测试和生产配置。日志标有 `(simulation)` 时，对应 Worker 尚未启用，构建使用临时绑定。此时准备命令会拒绝生成部署文件。
+生产环境仍使用纯 R2。`access-test` 的 API、Viewer 和 Admin 已切换到 `managed`，共用 `mote-test-catalog` 和 `mote-test-documents`。Admin 和 Site 保留本地开发配置。两个环境都未启用 Site。在仓库根目录执行 `pnpm --filter @mote/site --filter @mote/admin build`，分别验证本地、测试和生产配置。日志标有 `(simulation)` 时，对应 Worker 尚未启用，构建使用临时绑定。此时准备命令会拒绝生成部署文件。
 
-| 环境          | Admin Worker 和路由                            | Site Worker 和路由                        |
-| ------------- | ---------------------------------------------- | ----------------------------------------- |
-| `access-test` | `mote-test-admin` · `admin.mote-test.flc.io/*` | `mote-test-site` · `*.mote-test.flc.io/*` |
-| `production`  | `mote-admin` · `admin.mote.pub/*`              | `mote-site` · `*.mote.pub/*`              |
+| 环境          | Admin Worker 和路由                         | Site Worker 和路由                     |
+| ------------- | ------------------------------------------- | -------------------------------------- |
+| `access-test` | `mote-test-admin` · `admin.test.mote.pub/*` | `mote-test-site` · `*.test.mote.pub/*` |
+| `production`  | `mote-admin` · `admin.mote.pub/*`           | `mote-site` · `*.mote.pub/*`           |
 
-先在 `access-test` 完整演练，生产上线另行评审。各 Worker 独立构建，完成顺序不固定，每一步都要核实线上版本再继续。
+测试环境的 Markdown 和 API 使用 `https://test.mote.pub`，远程 MCP 使用 `https://test.mote.pub/api/mcp`，后台使用 `https://admin.test.mote.pub`。迁移期间，`mote-test.flc.io` 和 `admin.mote-test.flc.io` 继续服务旧客户端。发布端和后台各自的 Access 应用都要保护对应的新旧地址。新链接统一使用新域名。客户端切换地址后重新登录。验收并确认旧入口不再有流量后，再移除测试目标的 `previous`、旧 Wrangler 路由及 `MOTE_ACCESS_PREVIOUS_HOSTNAME`，并同步撤下对应的 Access 目标、路由、自定义域名与 DNS。
 
-1. 核对现有别名、[DNS 代理和路由优先级](https://developers.cloudflare.com/workers/configuration/routing/routes/)。验证后台、站点和预览的 TLS。如果 `flc.io` 采用完整 DNS 接入，测试主机的层级超出 [Universal SSL 的覆盖范围](https://developers.cloudflare.com/ssl/edge-certificates/universal-ssl/limitations/)，接入流量前须核实证书。为后台精确主机配置独立的 Access 应用，只允许本人登录，排除服务身份。实测 API 和后台的 Cookie 仅发送给各自的主机。
+首次部署时先在 `access-test` 完整演练，生产上线另行评审。各 Worker 独立构建，完成顺序不固定，每一步都要核实线上版本再继续。
+
+1. 核对现有别名、[DNS 代理和路由优先级](https://developers.cloudflare.com/workers/configuration/routing/routes/)。验证后台、站点和预览的 TLS。如果 `mote.pub` 采用完整 DNS 接入，`admin.test.mote.pub` 和 `*.test.mote.pub` 的层级超出 [Universal SSL 的覆盖范围](https://developers.cloudflare.com/ssl/edge-certificates/universal-ssl/limitations/)。测试后台使用精确的 [Worker 自定义域名](https://developers.cloudflare.com/workers/configuration/routing/custom-domains/)。启用 Site 前要单独核实泛域名证书。为后台精确主机配置独立的 Access 应用，只允许本人登录，排除服务身份。实测 API 和后台的 Cookie 仅发送给各自的主机。
 2. 每个环境使用独立 D1，按顺序应用 0001 至 0004。一并核对 [targets.json](../../scripts/workers/targets.json) 中对应环境的 `storage.databaseName`、`storage.databaseId`、`storage.spaceId` 以及 API 和 Viewer 的 Wrangler 绑定。遵循[迁移顺序](migrations.md#可选的目录迁移)，先把 Viewer 切到 `migrating`，关闭执行前缓存并验证旧链接。再为 API 私下配置本人及自动化工具的 `MOTE_PUBLISHERS` 映射，切到 `migrating`。
 3. 在 `publishingWorkers` 对应环境填入独立的 `adminAud`，设置 `adminMode: "migrating"`。为后台单独配置并核实运行时密钥 `MOTE_ADMIN_SUBJECT` 和至少 32 字节的随机 `MOTE_CSRF_SECRET`。部署只读后台，确认精确路由及本人登录。Viewer 仍处于迁移模式时[先盘点，另行批准后导入历史文档](../../scripts/migrations/README.md#cutover-order)。停用全部旧写入端，用新检查点复跑，要求完整结束、无异常、`valid = matched = unique` 且 `inserted = 0`。
 4. 对账后将 API 与 Viewer 切到 `managed`。验证缓存撤回后将 `adminMode` 切到 `managed`。确认后台精确路由已生效，再设 `siteEnabled: true` 并部署 Site。确认泛域名、未知主机拒绝访问及 Cookie 隔离后，最后启用 `storage.sites: true` 并同步 API 的 `MOTE_SITE_DOMAIN`。用获准的样本验证 CLI 和 MCP 发布、更新后地址不变、历史预览及回滚。

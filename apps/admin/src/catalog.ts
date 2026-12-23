@@ -30,7 +30,7 @@ function parseCursor(cursor: unknown): [string, number] | null {
 
 export async function searchPublications(
   db: CatalogDatabase,
-  { spaceId, siteDomain }: Pick<Owner, 'siteDomain' | 'spaceId'>,
+  { spaceId, siteDomain, previousViewer }: Pick<Owner, 'siteDomain' | 'spaceId' | 'previousViewer'>,
   filters: Input,
 ) {
   const viewer = 'https://' + siteDomain;
@@ -76,7 +76,7 @@ export async function searchPublications(
       }
       if (url.username || url.password || url.protocol !== 'https:' || url.port)
         return { items: [], next: null };
-      if (url.origin === viewer) {
+      if (url.origin === viewer || url.origin === previousViewer) {
         const id = url.pathname.slice(1).replace(/\/$/, '');
         if (!isDocumentId(id)) return { items: [], next: null };
         terms.push("p.kind='document' AND p.public_id=?");

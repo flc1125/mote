@@ -37,7 +37,7 @@
                       mote-documents
 ```
 
-仓库中的正式目标仍采用纯 R2 模式。可选的[目录迁移](../scripts/migrations/README.md)使用 D1 保存发布索引、访问状态、操作记录和清理任务。旧文档保留原 R2 路径，新文档写入 `managed/documents/`。两者的公开地址格式相同。
+生产环境仍采用纯 R2 模式，测试环境的 API、Viewer 和 Admin 已切换到 `managed`。可选的[目录迁移](../scripts/migrations/README.md)使用 D1 保存发布索引、访问状态、操作记录和清理任务。旧文档保留原 R2 路径，新文档写入 `managed/documents/`。两者的公开地址格式相同。
 
 `apps/admin` 是独立的个人管理 Worker，默认关闭远程部署。后台从同一空间的 D1 索引统一检索 Markdown 和 Site，可按类型、状态和收藏筛选。站点详情按版本号倒序分页，预览在独立主机打开。管理名称和备注仅本人可见。迁移期间后台只读，完成切换后可启用管理写入。
 
