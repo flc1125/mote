@@ -2,6 +2,7 @@ import { beforeAll, afterAll, expect, it, vi } from 'vitest';
 import { sha256Hex } from '@mote/core';
 import {
   createSite,
+  deleteHistoricalVersion,
   resolveSiteDeployment,
   rollbackSite,
   deploymentRoot,
@@ -9,8 +10,10 @@ import {
   updateSite,
   type PreparedSiteFile,
 } from './deployments.js';
+import { resumeSiteCleanup } from './site-cleanup.js';
 import { openTestDatabase } from './test-db.js';
-import type { CatalogDatabase } from './catalog.js';
+import { changeAccess } from './lifecycle.js';
+import { capabilityTombstone, type CatalogDatabase } from './catalog.js';
 
 let fixture: Awaited<ReturnType<typeof openTestDatabase>>;
 beforeAll(async () => {
@@ -379,4 +382,211 @@ it('checks every historical asset before switching and refuses same-length corru
   await bucket.put(deploymentRoot(siteId, deploymentId) + 'files/docs/index.html', 'wrong');
   expect(await rollbackSite(db, bucket, { ...owner, siteId, deploymentId, revision })).toBeNull();
   expect((await current(siteId))?.deploymentId).toBe(latest.deploymentId);
+});
+
+it('protects the live deployment after rollback, retires only v3 and assigns v4 next', async () => {
+  const { db, bucket } = fixture;
+  const { siteId, deploymentId } = await create();
+  const second = await deploy(siteId, 'second');
+  const third = await deploy(siteId, 'third');
+  const foreign = await create();
+  const versions = await history(siteId);
+  const restored = await rollbackSite(db, bucket, { ...owner, siteId, deploymentId, revision: 4 });
+  expect(restored?.version).toBe(1);
+  const input = { ...owner, siteId, revision: 5, deploymentId: third.deploymentId };
+  for (const diff of [
+    { deploymentId },
+    { revision: 4 },
+    { spaceId: 'other' },
+    { domain: 'other.test' },
+    { deploymentId: foreign.deploymentId },
+  ]) {
+    expect(await deleteHistoricalVersion(db, { ...input, ...diff })).toBeNull();
+  }
+  const job = await deleteHistoricalVersion(db, input);
+  expect(job).toMatchObject({ revision: 6 });
+  const retry = { ...input, revision: 6 };
+  const preview = (n: number) => resolveSiteDeployment(db, domain, versions[n]!.preview, true);
+  expect(await preview(2)).toBeNull();
+  expect(await rollbackSite(db, bucket, retry)).toBeNull();
+  expect(await resumeSiteCleanup(db, bucket, job!.jobId, { ...retry, deploymentId })).toBeNull();
+  const failing = {
+    list: bucket.list.bind(bucket),
+    delete: async (keys: string[]) => {
+      await bucket.delete(keys[0]!);
+      throw new Error('interrupted');
+    },
+  };
+  expect(await resumeSiteCleanup(db, failing, job!.jobId, retry)).toEqual({ pending: true });
+  expect((await current(siteId))?.deploymentId).toBe(deploymentId);
+  expect((await preview(1))?.deploymentId).toBe(second.deploymentId);
+  expect(await resumeSiteCleanup(db, bucket, job!.jobId, retry)).toEqual({ pending: false });
+  expect(
+    (await bucket.list({ prefix: deploymentRoot(siteId, third.deploymentId), limit: 1 })).objects,
+  ).toHaveLength(0);
+  expect((await history(siteId))[2]).toMatchObject({
+    state: 'deleted',
+    preview: expect.not.stringContaining(versions[2]!.preview),
+  });
+  expect(await preview(0)).not.toBeNull();
+  expect(await preview(1)).not.toBeNull();
+  expect(await preview(2)).toBeNull();
+  expect(await rollbackSite(db, bucket, retry)).toBeNull();
+  expect((await deploy(siteId, 'fourth')).version).toBe(4);
+});
+
+it('allows exactly one rollback or deletion at a revision, with no losing job', async () => {
+  const { db, bucket } = fixture;
+  for (const wins of ['rollback', 'delete']) {
+    const { siteId, deploymentId } = await create();
+    await deploy(siteId, 'two');
+    const input = { ...owner, siteId, deploymentId, revision: 3 };
+    let job: Awaited<ReturnType<typeof deleteHistoricalVersion>> = null;
+    const rollback = await rollbackSite(
+      db,
+      {
+        async get(key) {
+          if (wins === 'delete' && !job) job = await deleteHistoricalVersion(db, input);
+          return bucket.get(key);
+        },
+      },
+      input,
+    );
+    if (wins === 'rollback') job = await deleteHistoricalVersion(db, input);
+    expect(Boolean(rollback)).toBe(wins === 'rollback');
+    expect(Boolean(job)).toBe(wins === 'delete');
+    expect(
+      await db
+        .prepare(
+          'SELECT count(*) n FROM cleanup_jobs j JOIN operations o ON o.operation_id=j.operation_id JOIN publications p ON p.id=o.publication_id WHERE p.public_id=?',
+        )
+        .bind(siteId)
+        .first(),
+    ).toEqual({ n: wins === 'delete' ? 1 : 0 });
+  }
+});
+
+it('rolls back preview revocation when the cleanup job is skipped', async () => {
+  const { db } = fixture;
+  const { siteId, deploymentId } = await create();
+  await deploy(siteId, 'two');
+  await db
+    .prepare(
+      'CREATE TRIGGER skip_enqueue BEFORE INSERT ON cleanup_jobs BEGIN SELECT RAISE(IGNORE); END',
+    )
+    .run();
+  try {
+    await expect(
+      deleteHistoricalVersion(db, { ...owner, siteId, deploymentId, revision: 3 }),
+    ).rejects.toThrow();
+  } finally {
+    await db.prepare('DROP TRIGGER skip_enqueue').run();
+  }
+  expect((await target(siteId)).revision).toBe(3);
+  expect((await history(siteId))[0]?.state).toBe('committed');
+});
+
+it('waits for a reserved upload, sweeps orphan files in batches and subsumes pending version jobs', async () => {
+  const { db, bucket } = fixture;
+  const { siteId, deploymentId } = await create();
+  await deploy(siteId, 'two');
+  const versionJob = await deleteHistoricalVersion(db, {
+    ...owner,
+    siteId,
+    deploymentId,
+    revision: 3,
+  });
+  const prefix = 'sites/' + siteId + '/';
+  const other = await create();
+  const site = { ...owner, siteId, revision: 5 };
+  let jobId = 0;
+  const paused = {
+    async put(...args: Parameters<typeof bucket.put>) {
+      if (!jobId) {
+        const removed = await changeAccess(
+          db,
+          { ...owner, kind: 'site', id: siteId, revision: 4 },
+          'delete',
+        );
+        jobId = removed!.jobId!;
+        expect(await current(siteId)).toBeNull();
+        const list = vi.fn(bucket.list.bind(bucket));
+        expect(
+          await resumeSiteCleanup(db, { list, delete: bucket.delete.bind(bucket) }, jobId, site),
+        ).toEqual({ pending: true });
+        expect(list).not.toHaveBeenCalled();
+      }
+      return bucket.put(...args);
+    },
+  };
+  expect(
+    await updateSite(db, paused, await target(siteId), crypto.randomUUID(), [
+      await html('in-flight'),
+    ]),
+  ).toBeNull();
+  expect(await resumeSiteCleanup(db, bucket, jobId, { ...site, siteId: other.siteId })).toBeNull();
+  expect(await resumeSiteCleanup(db, bucket, jobId, { ...site, deploymentId })).toBeNull();
+  const page = {
+    list: ({ prefix }: { prefix: string }) => bucket.list({ prefix, limit: 1 }),
+    delete: bucket.delete.bind(bucket),
+  };
+  expect(await resumeSiteCleanup(db, page, jobId, site)).toEqual({ pending: true });
+  expect(await resumeSiteCleanup(db, bucket, jobId, site)).toEqual({ pending: false });
+  expect(await resumeSiteCleanup(db, bucket, jobId, site)).toEqual({ pending: false });
+  expect((await bucket.list({ prefix, limit: 1 })).objects).toEqual([]);
+  expect(await history(siteId)).toEqual([]);
+  expect(await db.prepare('SELECT * FROM sites WHERE site_id=?').bind(siteId).first()).toBeNull();
+  expect(
+    await db
+      .prepare('SELECT state,actor_id,display_name,note,bytes FROM publications WHERE public_id=?')
+      .bind(await capabilityTombstone(siteId))
+      .first(),
+  ).toEqual({ state: 'deleted', actor_id: null, display_name: null, note: null, bytes: 0 });
+  expect(
+    await db.prepare('SELECT state FROM cleanup_jobs WHERE id=?').bind(versionJob!.jobId).first(),
+  ).toEqual({ state: 'done' });
+  expect(await current(other.siteId)).not.toBeNull();
+});
+
+it('reserves retired site and preview IDs against allocation and guards the deleted deployment prefix', async () => {
+  const { db, bucket } = fixture;
+  const { siteId, deploymentId } = await create();
+  const preview = (await history(siteId))[0]!.preview;
+  await deploy(siteId, 'new');
+  const input = { ...owner, siteId, deploymentId, revision: 3 };
+  const job = await deleteHistoricalVersion(db, input);
+  await resumeSiteCleanup(db, bucket, job!.jobId, { ...input, revision: 4 });
+  const spy = vi.spyOn(crypto, 'getRandomValues');
+  const forceId = (id: string) =>
+    spy.mockImplementationOnce((array) => {
+      (array as Uint8Array).set([...id].map((x) => 'abcdefghijklmnopqrstuvwxyz234567'.indexOf(x)));
+      return array;
+    });
+  try {
+    forceId(deploymentId);
+    const put = vi.fn(bucket.put.bind(bucket));
+    expect(
+      await updateSite(db, { put }, await target(siteId), crypto.randomUUID(), [
+        await html('retired'),
+      ]),
+    ).toBeNull();
+    expect(put).not.toHaveBeenCalled();
+    forceId('f'.repeat(20));
+    forceId(preview);
+    await expect(deploy(siteId, 'preview collision')).rejects.toThrow();
+    expect(await resolveSiteDeployment(db, domain, preview, true)).toBeNull();
+    const deletion = await changeAccess(
+      db,
+      { ...owner, id: siteId, kind: 'site', revision: 4 },
+      'delete',
+    );
+    expect(
+      await resumeSiteCleanup(db, bucket, deletion!.jobId!, { ...owner, siteId, revision: 5 }),
+    ).toEqual({ pending: false });
+    forceId(siteId);
+    await expect(create()).rejects.toThrow();
+    expect(await current(siteId)).toBeNull();
+  } finally {
+    spy.mockRestore();
+  }
 });

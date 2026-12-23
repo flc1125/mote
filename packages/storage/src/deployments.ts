@@ -8,10 +8,15 @@ import {
   type SiteBucket,
   type SnapshotReader,
 } from './snapshots.js';
-import type { CatalogDatabase } from './catalog.js';
+import { capabilityTombstone, type CatalogDatabase } from './catalog.js';
+import { mutatePublication } from './management.js';
 import type { PublicationActor } from './documents.js';
 
 export { deploymentRoot, readSnapshotManifest, type PreparedSiteFile } from './snapshots.js';
+
+// Fail the reservation inside the batch on a retired capability. Live names
+// are protected by the existing UNIQUE constraints.
+const freshPreview = '(SELECT ? WHERE NOT EXISTS(SELECT 1 FROM retired_previews WHERE digest=?))';
 
 interface Reservation {
   siteId: string;
@@ -30,20 +35,21 @@ async function reserve(db: CatalogDatabase, job: Reservation, fileCount: number,
     db
       .prepare(
         `INSERT INTO publications (kind,public_id,space_id,actor_id,creation_op,source,layout,state,bytes)
-    VALUES ('site',?,?,?,?,'rest','managed','pending',?)`,
+    SELECT 'site',?,?,?,?,'rest','managed','pending',? WHERE NOT EXISTS (SELECT 1 FROM publications WHERE kind='site' AND public_id=?)`,
       )
-      .bind(siteId, spaceId, actorId, operationId, total),
+      .bind(siteId, spaceId, actorId, operationId, total, await capabilityTombstone(siteId)),
     db.prepare('INSERT INTO sites(site_id,hostname) VALUES(?,?)').bind(siteId, hostname),
     db
       .prepare(
         `INSERT INTO deployments(site_id,deployment_id,actor_id,preview_id,version,manifest_key,file_count,bytes)
-    VALUES (?,?,?,?,1,?,?,?)`,
+    VALUES (?,?,?,${freshPreview},1,?,?,?)`,
       )
       .bind(
         siteId,
         deploymentId,
         actorId,
         previewId,
+        await capabilityTombstone(previewId),
         deploymentRoot(siteId, deploymentId) + 'manifest.json',
         fileCount,
         total,
@@ -218,7 +224,10 @@ async function reserveChange(db: CatalogDatabase, change: SiteChange) {
     SELECT ?,p.id,?,?,?,?,?,'pending',p.revision FROM publications p
     JOIN sites s ON p.kind=s.kind AND s.site_id=p.public_id
     WHERE s.site_id=? AND s.hostname=? AND p.space_id=? AND p.layout='managed'
-      AND p.state='active' AND p.revision=? AND s.current_deployment=?`,
+      AND p.state='active' AND p.revision=? AND s.current_deployment=?
+      AND (?='rollback' OR (
+        NOT EXISTS(SELECT 1 FROM deployments d WHERE d.site_id=s.site_id AND d.deployment_id=?)
+        AND NOT EXISTS(SELECT 1 FROM operations o WHERE o.publication_id=p.id AND o.action='deploy' AND o.next_version=?)))`,
     )
     .bind(
       operationId,
@@ -232,6 +241,9 @@ async function reserveChange(db: CatalogDatabase, change: SiteChange) {
       actor.spaceId,
       revision,
       current,
+      action,
+      deploymentId,
+      deploymentId,
     )
     .run();
   return write.meta.changes === 1;
@@ -281,12 +293,13 @@ async function switchDeployment(
       db
         .prepare(
           `INSERT INTO deployments(site_id,deployment_id,actor_id,preview_id,version,state,manifest_key,file_count,bytes,committed_at)
-      SELECT ?,next_version,actor_id,?,?,'committed',?,?,?,? FROM operations
+      SELECT ?,next_version,actor_id,${freshPreview},?,'committed',?,?,?,? FROM operations
       WHERE operation_id=? AND result='committed'`,
         )
         .bind(
           siteId,
           snapshot.previewId,
+          await capabilityTombstone(snapshot.previewId),
           nextVersion,
           deploymentRoot(siteId, deploymentId) + 'manifest.json',
           snapshot.fileCount,
@@ -384,13 +397,32 @@ export async function updateSite(
     : null;
 }
 
-interface RollbackTarget {
+export interface SiteOwnerTarget {
   domain: string;
   siteId: string;
-  deploymentId: string;
   revision: number;
   spaceId: string;
   actorId: string;
+}
+
+interface RollbackTarget extends SiteOwnerTarget {
+  deploymentId: string;
+}
+
+export async function deleteHistoricalVersion(db: CatalogDatabase, input: RollbackTarget) {
+  const { siteId, deploymentId } = input;
+  if (!isSiteId(siteId) || !isSiteId(deploymentId)) return null;
+  const result = await mutatePublication(
+    db,
+    { ...input, id: siteId, kind: 'site' },
+    'delete-version',
+    ['active', 'disabled'],
+    '',
+    [],
+    deploymentId,
+  );
+  if (!result?.jobId) return null;
+  return { jobId: result.jobId, revision: result.revision };
 }
 
 // Only the Admin handler supplies the authenticated owner and the revision

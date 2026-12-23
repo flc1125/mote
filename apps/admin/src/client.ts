@@ -12,6 +12,8 @@ let active = 'all',
   historyStack = [];
 let editing,
   confirmAction,
+  selectedVersion,
+  returnFocus,
   busy = false,
   generation = 0,
   debounce,
@@ -58,7 +60,7 @@ function action(symbol, label, handler) {
   return button;
 }
 async function api(path, input) {
-  const response = await fetch('/api/documents/' + path, {
+  const response = await fetch('/api/' + path, {
     method: 'POST',
     credentials: 'same-origin',
     cache: 'no-store',
@@ -71,7 +73,7 @@ async function api(path, input) {
       {
         400: '输入无效，请检查后重试。',
         403: '会话已失效，请刷新页面并重新登录。',
-        409: '文档已发生变化，请刷新列表后重试。',
+        409: '内容已发生变化，请关闭窗口，刷新列表后重试。',
       }[response.status] || '操作结果暂时无法确认，请先刷新列表。',
     );
   return response.json();
@@ -89,7 +91,8 @@ function row(item) {
   const doc = node('span', 'docicon');
   doc.append(icon('doc', 22));
   const info = node('div', 'info');
-  const label = item.displayName || item.title || item.filename;
+  const site = item.kind === 'site';
+  const label = item.displayName || item.title || item.filename || item.id;
   const link = node(item.state === 'active' ? 'a' : 'strong', '', label);
   link.title = label;
   if (item.state === 'active') {
@@ -97,15 +100,24 @@ function row(item) {
     link.target = '_blank';
     link.rel = 'noopener noreferrer';
   }
-  info.append(link, node('p', 'address truncate', item.url.slice(8)));
+  info.append(
+    link,
+    node(
+      'p',
+      'address truncate',
+      (site ? 'Site' + (item.version ? ' v' + item.version : '') : 'Markdown') +
+        ' · ' +
+        item.url.slice(8),
+    ),
+  );
   title.append(doc, info);
-  const d = new Date(item.createdAt);
+  const d = new Date(item.updatedAt);
   const date = node(
     'time',
     'date',
     d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate()),
   );
-  date.dateTime = item.createdAt;
+  date.dateTime = item.updatedAt;
   date.append(node('small', '', pad(d.getHours()) + ':' + pad(d.getMinutes())));
   const state = node(
     'span',
@@ -132,7 +144,7 @@ function row(item) {
       tools.append(star);
     }
     tools.append(
-      action('copy', '复制链接', async () => {
+      action('copy', site ? '复制固定链接' : '复制链接', async () => {
         try {
           await navigator.clipboard.writeText(item.url);
           feedback('链接已复制');
@@ -142,7 +154,7 @@ function row(item) {
       }),
     );
   }
-  tools.append(action('more', '管理文档', () => openDetails(item)));
+  tools.append(action('more', site ? '管理站点' : '管理文档', () => openDetails(item)));
   el.append(title, date, node('span', 'bytes', size(item.bytes)), state, tools);
   return el;
 }
@@ -164,7 +176,8 @@ async function load() {
   const state = $('state').value,
     q = $('query').value.trim();
   try {
-    const data = await api('search', {
+    const data = await api('publications/search', {
+      kind: $('kind').value,
       q,
       state,
       cursor,
@@ -179,22 +192,22 @@ async function load() {
     next = data.next;
     $('rows').replaceChildren(...data.items.map(row));
     if (!data.items.length) {
-      if (q || active !== 'all' || state !== 'all')
-        empty('没有匹配的文档', '试试其他关键词或访问状态。', '重置筛选', () => {
+      if (q || active !== 'all' || state !== 'all' || $('kind').value !== 'all')
+        empty('没有匹配的发布记录', '试试其他关键词或访问状态。', '重置筛选', () => {
           $('query').value = '';
-          $('state').value = 'all';
+          $('state').value = $('kind').value = 'all';
           select('all');
         });
-      else empty('还没有文档', '通过 CLI 或 MCP 发布 Markdown 后，链接会显示在这里。');
+      else empty('还没有发布记录', '通过 CLI 或 MCP 发布后，链接会显示在这里。');
     }
     $('count').textContent =
-      '第 ' + (historyStack.length + 1) + ' 页 · ' + data.items.length + ' 篇文档';
+      '第 ' + (historyStack.length + 1) + ' 页 · ' + data.items.length + ' 条记录';
     $('prev').disabled = !historyStack.length;
     $('next').disabled = !next;
   } catch (e) {
     if (token !== generation) return;
     $('count').textContent = '';
-    empty('无法读取文档', e.message, '重新载入', () => location.reload());
+    empty('无法读取发布记录', e.message, '重新载入', () => location.reload());
   } finally {
     if (token === generation) $('rows').removeAttribute('aria-busy');
   }
@@ -218,6 +231,7 @@ $('query').oninput = () => {
 $('query').onkeydown = (e) => {
   if (e.key === 'Enter') reset();
 };
+$('kind').onchange = reset;
 $('state').onchange = () => {
   if ($('state').value === 'deleting') select('all');
   else reset();
@@ -245,15 +259,105 @@ function canDiscardDraft() {
   return window.confirm('管理名称或备注有未保存的修改。要放弃修改并继续吗？');
 }
 
+function versionRow(item, version) {
+  const box = node('div', 'version');
+  const header = node('div', 'between');
+  const buttons = node('div', 'inline');
+  const label = 'v' + version.version;
+  const button = (text, cls, handler) => {
+    const b = node('button', cls, text);
+    b.onclick = handler;
+    buttons.append(b);
+  };
+  header.append(node('strong', '', label + (version.current ? ' · 当前' : '')), buttons);
+  box.append(
+    header,
+    node(
+      'p',
+      'muted',
+      version.fileCount +
+        ' 个文件 · ' +
+        size(version.bytes) +
+        ' · ' +
+        new Date(version.committedAt).toLocaleString(),
+    ),
+  );
+  if (version.state === 'deleting') {
+    box.append(
+      node(
+        'p',
+        'muted',
+        (version.jobState === 'failed' ? '清理中断' : '清理中') +
+          '，预览已失效。已尝试 ' +
+          version.attempts +
+          ' 次。',
+      ),
+    );
+    if (writable)
+      button('继续清理', '', () =>
+        change(
+          item,
+          'retry-version',
+          { deploymentId: version.deploymentId, jobId: version.jobId },
+          label + ' 已删除',
+        ),
+      );
+    return box;
+  }
+  if (version.previewUrl) {
+    const link = node('a', '', '预览');
+    link.href = version.previewUrl;
+    link.target = '_blank';
+    link.rel = 'noopener noreferrer';
+    buttons.append(link);
+  }
+  if (writable && !version.current) {
+    if (item.state === 'active') button('回滚', '', () => confirmChange('rollback', version));
+    button('删除版本', 'danger', () => confirmChange('delete-version', version));
+  }
+  return box;
+}
+let detailToken = 0;
+async function loadVersions(item, token, before = null) {
+  const more = $('moreVersions');
+  more.hidden = true;
+  try {
+    const data = await api('sites/details', { id: item.id, revision: item.revision, before });
+    if (detailToken !== token) return;
+    if (!before) $('versions').replaceChildren();
+    $('versions').append(...data.versions.map((v) => versionRow(item, v)));
+    more.hidden = !data.next;
+    more.onclick = () => loadVersions(item, token, data.next);
+  } catch (e) {
+    if (detailToken !== token) return;
+    if (!before) $('versions').replaceChildren();
+    $('issue').textContent = e.message;
+    load();
+  }
+}
+
 function openDetails(item) {
   if (busy) return;
   editing = item;
+  const token = ++detailToken;
+  const site = item.kind === 'site';
   $('issue').textContent = '';
-  $('heading').textContent = item.state === 'deleting' ? '清理进度' : '管理文档';
-  $('original').textContent = item.title;
+  $('heading').textContent =
+    item.state === 'deleting' ? '清理进度' : site ? '管理站点' : '管理文档';
+  $('original').textContent = site ? item.displayName || item.id : item.title;
   $('address').textContent = item.url;
   $('file').textContent =
-    item.filename + ' · ' + size(item.bytes) + ' · ' + new Date(item.createdAt).toLocaleString();
+    item.state === 'deleting'
+      ? ''
+      : (site ? '当前 v' + item.version + ' · ' + item.fileCount + ' 个文件' : item.filename) +
+        ' · ' +
+        size(item.bytes) +
+        ' · 更新于 ' +
+        new Date(item.updatedAt).toLocaleString();
+  $('name').placeholder = site ? '留空使用站点 ID' : '留空使用公开标题';
+  $('remove').textContent = site ? '永久删除整站' : '永久删除';
+  $('history').hidden = !site;
+  $('versions').textContent = '正在读取版本…';
   $('editor').hidden = item.state === 'deleting';
   $('confirmation').hidden = true;
   $('cleanup').hidden = item.state !== 'deleting';
@@ -270,9 +374,10 @@ function openDetails(item) {
   $('access').textContent = item.state === 'active' ? '停用链接' : '恢复链接';
   if (!dialog.open) dialog.showModal();
   if (item.state !== 'deleting') {
-    api('details', { id: item.id, revision: item.revision })
+    if (site) return loadVersions(item, token);
+    api('documents/details', { id: item.id, revision: item.revision })
       .then((data) => {
-        if (editing === item)
+        if (token === detailToken)
           $('file').textContent +=
             ' · 正文 ' +
             size(data.markdownBytes) +
@@ -282,25 +387,70 @@ function openDetails(item) {
             size(data.assetBytes);
       })
       .catch(() => {
-        if (editing === item) $('file').textContent += ' · 暂时无法获取大小明细';
+        if (token === detailToken) $('file').textContent += ' · 暂时无法获取大小明细';
       });
   }
 }
-function confirmChange(kind) {
+function confirmChange(kind, version) {
   confirmAction = kind;
+  selectedVersion = version;
+  returnFocus = document.activeElement;
+  const site = editing.kind === 'site';
+  const remove = kind === 'delete';
+  const current = 'v' + editing.version;
+  const label = version ? 'v' + version.version : '';
+  const [heading, impact, submit] = {
+    rollback: [
+      '确认回滚',
+      '将当前 ' + current + ' 切换到 ' + label + '。固定链接不变，所有版本都会保留。',
+      '确认回滚',
+    ],
+    'delete-version': [
+      '永久删除 ' + label,
+      '仅删除 ' +
+        label +
+        '（' +
+        size(version?.bytes || 0) +
+        '）的文件和预览，无法再回滚到该版本。当前 ' +
+        current +
+        '、固定链接和其他版本不受影响。',
+      '永久删除版本',
+    ],
+    delete: site
+      ? [
+          '永久删除整站',
+          '固定链接和全部预览将立即失效。当前 ' +
+            current +
+            '、所有历史版本、资源和管理信息将永久清除，无法撤销。',
+          '永久删除整站',
+        ]
+      : [
+          '永久删除文档',
+          '原链接将立即失效。正文、全部图片和管理信息将被永久清除，无法撤销。',
+          '永久删除',
+        ],
+    disable: [
+      '停用链接',
+      site
+        ? '固定链接、所有版本预览和资源都将停止访问。恢复后原链接和版本保持不变。'
+        : '新请求将无法查看正文和图片。你可以随时恢复原链接。',
+      '确认停用',
+    ],
+  }[kind];
   $('issue').textContent = '';
   $('editor').hidden = true;
   $('confirmation').hidden = false;
   $('confirmId').value = '';
-  $('confirmLabel').hidden = kind !== 'delete';
-  $('heading').textContent = kind === 'delete' ? '永久删除文档' : '停用链接';
-  $('impact').textContent =
-    kind === 'delete'
-      ? '原链接将立即失效。正文、全部图片和管理信息将被永久清除，无法撤销。'
-      : '新请求将无法查看正文和图片。你可以随时恢复原链接。';
-  $('confirm').textContent = kind === 'delete' ? '永久删除' : '确认停用';
-  $('confirm').disabled = kind === 'delete';
-  if (kind === 'delete') $('confirmId').focus();
+  $('confirmLabel').hidden = !remove;
+  $('prompt').textContent = site
+    ? '输入站点 ID 确认删除整站 · ' + editing.id
+    : '输入文档 ID 确认删除';
+  $('heading').textContent = heading;
+  $('impact').textContent = impact;
+  $('confirm').textContent = submit;
+  $('confirm').classList.toggle('danger', remove || kind === 'delete-version');
+  $('confirm').disabled = remove;
+  if (remove) $('confirmId').focus();
   else $('cancel').focus();
 }
 async function change(item, action, fields, message) {
@@ -310,9 +460,23 @@ async function change(item, action, fields, message) {
   dialog.setAttribute('aria-busy', 'true');
   dialog.inert = true;
   try {
-    const result = await api('update', { id: item.id, revision: item.revision, action, ...fields });
+    const versionAction = ['rollback', 'delete-version', 'retry-version'].includes(action);
+    const result = versionAction
+      ? await api('sites/' + action, { siteId: item.id, revision: item.revision, ...fields })
+      : await api((item.kind === 'site' ? 'sites' : 'documents') + '/update', {
+          id: item.id,
+          revision: item.revision,
+          action,
+          ...fields,
+        });
     if (dialog.open) dialog.close();
-    feedback(result.pending ? '链接已撤回，请在清理中查看进度。' : message);
+    feedback(
+      result.pending
+        ? versionAction
+          ? '该版本预览已撤回，请在历史版本中继续清理。'
+          : '链接已撤回，请在清理中查看进度。'
+        : message,
+    );
     await load();
   } catch (e) {
     if (dialog.open) {
@@ -341,8 +505,8 @@ $('cancel').onclick = () => {
   $('issue').textContent = '';
   $('editor').hidden = false;
   $('confirmation').hidden = true;
-  $('heading').textContent = '管理文档';
-  $(confirmAction === 'delete' ? 'remove' : 'access').focus();
+  $('heading').textContent = editing.kind === 'site' ? '管理站点' : '管理文档';
+  returnFocus?.focus();
 };
 $('save').onclick = () =>
   change(editing, 'edit', { displayName: $('name').value, note: $('note').value }, '修改已保存');
@@ -358,13 +522,28 @@ $('access').onclick = () =>
     ? confirmChange('disable')
     : change(editing, 'restore', {}, '原链接已恢复');
 $('remove').onclick = () => confirmChange('delete');
-$('confirm').onclick = () =>
-  change(
-    editing,
-    confirmAction,
-    { confirmId: $('confirmId').value },
-    confirmAction === 'delete' ? '文档已删除' : '链接已停用',
-  );
-$('retry').onclick = () => change(editing, 'retry', { jobId: editing.jobId }, '文档已删除');
+const removed = () => (editing.kind === 'site' ? '站点已删除' : '文档已删除');
+$('confirm').onclick = () => {
+  if (selectedVersion) {
+    const { deploymentId, version } = selectedVersion;
+    if (confirmAction === 'rollback')
+      return change(editing, 'rollback', { deploymentId }, '已回滚到 v' + version);
+    return change(
+      editing,
+      'delete-version',
+      { deploymentId, confirmId: deploymentId, confirmSiteId: editing.id },
+      'v' + version + ' 已删除',
+    );
+  }
+  if (confirmAction === 'delete')
+    return change(
+      editing,
+      'delete',
+      { confirmId: $('confirmId').value, scope: editing.kind },
+      removed(),
+    );
+  return change(editing, 'disable', {}, '链接已停用');
+};
+$('retry').onclick = () => change(editing, 'retry', { jobId: editing.jobId }, removed());
 load();
 `;

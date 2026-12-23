@@ -2,14 +2,14 @@ import type { KeyResolver } from '@mote/access';
 import { createOwnerVerifier, type AdminBindings } from './auth.js';
 import {
   documentDetails,
-  documentTarget,
+  publicationTarget,
   InvalidRequest,
   searchPublications,
   updateMetadata,
   type Input,
 } from './catalog.js';
 import { manageAccess } from './lifecycle.js';
-import { rollbackVersion } from './versions.js';
+import { siteVersions, deleteVersion, retryVersion, rollbackVersion } from './versions.js';
 import { page } from './page.js';
 
 const privateHeaders = {
@@ -80,28 +80,38 @@ export function createAdminWorker(keys?: KeyResolver) {
         }
         if (request.method !== 'POST') return json(404);
         if (!(await owner.allowsPost())) return json(403);
-        if (pathname === '/api/documents/search') {
-          return json(
-            200,
-            await searchPublications(env.CATALOG, owner.spaceId, await readInput(request)),
-          );
+        if (pathname === '/api/documents/search' || pathname === '/api/publications/search') {
+          const input = await readInput(request);
+          if (pathname === '/api/documents/search') input.kind = 'document';
+          return json(200, await searchPublications(env.CATALOG, owner.spaceId, input));
+        }
+        if (pathname === '/api/sites/details') {
+          const result = await siteVersions(env, owner, await readInput(request));
+          return result ? json(200, result) : json(409);
         }
         if (pathname === '/api/documents/details') {
           const result = await documentDetails(
             env,
-            documentTarget(owner, await readInput(request)),
+            publicationTarget(owner, await readInput(request)),
           );
           return result ? json(200, result) : json(409);
+        }
+        if (pathname === '/api/sites/delete-version' || pathname === '/api/sites/retry-version') {
+          if (!owner.writable) return json(403);
+          const operation = pathname === '/api/sites/delete-version' ? deleteVersion : retryVersion;
+          const result = await operation(env, owner, await readInput(request));
+          return result ? json(result.pending ? 202 : 200, result) : json(409);
         }
         if (pathname === '/api/sites/rollback') {
           if (!owner.writable) return json(403);
           const result = await rollbackVersion(env, owner, await readInput(request));
           return result ? json(200, result) : json(409);
         }
-        if (pathname !== '/api/documents/update') return json(404);
+        const site = pathname === '/api/sites/update';
+        if (!site && pathname !== '/api/documents/update') return json(404);
         if (!owner.writable) return json(403);
         const input = await readInput(request);
-        const target = documentTarget(owner, input);
+        const target = publicationTarget(owner, input, site);
         const { action } = input;
         const result =
           action === 'edit' || action === 'archive' || action === 'favorite'

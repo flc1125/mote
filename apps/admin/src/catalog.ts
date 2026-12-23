@@ -1,9 +1,10 @@
-import { isDocumentId } from '@mote/core';
+import { isDocumentId, isSiteId } from '@mote/core';
 import { isDocumentManifest } from '@mote/protocol';
-import { documentRoot, editDocument, type CatalogDatabase, type Target } from '@mote/storage';
+import { documentRoot, editPublication, type CatalogDatabase, type Target } from '@mote/storage';
 import type { AdminBindings, Owner } from './auth.js';
 
-const viewer = 'https://mote.pub';
+export const siteDomain = 'mote.pub';
+const viewer = 'https://' + siteDomain;
 const pageSize = 20;
 export class InvalidRequest extends Error {}
 export type Input = Record<string, unknown>;
@@ -30,8 +31,9 @@ function parseCursor(cursor: unknown): [string, number] | null {
 }
 
 export async function searchPublications(db: CatalogDatabase, spaceId: string, filters: Input) {
-  const { q = '', state = 'all', archived = false, favorite = false } = filters;
+  const { kind = 'all', q = '', state = 'all', archived = false, favorite = false } = filters;
   if (
+    (kind !== 'all' && kind !== 'document' && kind !== 'site') ||
     typeof q !== 'string' ||
     q.length > 2048 ||
     typeof state !== 'string' ||
@@ -42,11 +44,15 @@ export async function searchPublications(db: CatalogDatabase, spaceId: string, f
     throw new InvalidRequest();
   const cursor = parseCursor(filters.cursor);
   const terms = [
-    "p.kind='document'",
+    "(p.kind='document' OR (p.layout='managed' AND s.hostname=p.public_id||'.'||? AND (p.state='deleting' OR d.state='committed')))",
     'p.space_id=?',
     "p.state IN ('active','disabled','deleting')",
   ];
-  const args: unknown[] = [spaceId];
+  const args: unknown[] = [siteDomain, spaceId];
+  if (kind !== 'all') {
+    terms.push('p.kind=?');
+    args.push(kind);
+  }
   if (state !== 'deleting' || archived || favorite) {
     terms.push('p.archived=?');
     args.push(Number(archived));
@@ -59,22 +65,35 @@ export async function searchPublications(db: CatalogDatabase, spaceId: string, f
   const text = q.trim();
   if (text) {
     if (/^https?:\/\//i.test(text)) {
-      let id: string;
+      let url: URL;
       try {
-        const url = new URL(text);
-        if (url.origin !== viewer || url.username || url.password) return { items: [], next: null };
-        id = url.pathname.slice(1).replace(/\/$/, '');
+        url = new URL(text);
       } catch {
         return { items: [], next: null };
       }
-      if (!isDocumentId(id)) return { items: [], next: null };
-      terms.push('p.public_id=?');
-      args.push(id);
+      if (url.username || url.password || url.protocol !== 'https:' || url.port)
+        return { items: [], next: null };
+      if (url.origin === viewer) {
+        const id = url.pathname.slice(1).replace(/\/$/, '');
+        if (!isDocumentId(id)) return { items: [], next: null };
+        terms.push("p.kind='document' AND p.public_id=?");
+        args.push(id);
+      } else if (url.hostname.startsWith('v-') && url.hostname.endsWith('.' + siteDomain)) {
+        const preview = url.hostname.slice(2, -siteDomain.length - 1);
+        if (!isSiteId(preview)) return { items: [], next: null };
+        terms.push(
+          "EXISTS(SELECT 1 FROM deployments v WHERE v.site_id=s.site_id AND v.preview_id=? AND v.state='committed')",
+        );
+        args.push(preview);
+      } else {
+        terms.push('s.hostname=?');
+        args.push(url.hostname);
+      }
     } else {
       terms.push(
-        '(instr(lower(p.title),lower(?)) OR instr(lower(p.filename),lower(?)) OR instr(lower(p.display_name),lower(?)) OR instr(p.public_id,?))',
+        '(instr(lower(p.title),lower(?)) OR instr(lower(p.filename),lower(?)) OR instr(lower(p.display_name),lower(?)) OR instr(p.public_id,?) OR s.hostname=?)',
       );
-      args.push(text, text, text, text);
+      args.push(text, text, text, text, text);
     }
   }
   if (cursor) {
@@ -83,24 +102,37 @@ export async function searchPublications(db: CatalogDatabase, spaceId: string, f
   }
   const { results } = await db
     .prepare(
-      `SELECT p.id AS rowId,p.public_id AS id,p.title,p.filename,p.display_name AS displayName,p.note,
+      `SELECT p.id AS rowId,p.kind,d.version,d.file_count AS fileCount,p.public_id AS id,p.title,p.filename,p.display_name AS displayName,p.note,
     p.bytes,p.created_at AS createdAt,p.updated_at AS updatedAt,p.favorite,p.archived,p.state,p.revision,
     j.id AS jobId,j.state AS jobState,j.attempts
-    FROM publications p LEFT JOIN operations o ON o.publication_id=p.id AND o.action='delete' AND p.state='deleting'
+    FROM publications p
+    LEFT JOIN sites s ON s.kind=p.kind AND s.site_id=p.public_id
+    LEFT JOIN deployments d ON d.site_id=s.site_id AND d.deployment_id=s.current_deployment
+    LEFT JOIN operations o ON o.publication_id=p.id AND o.action='delete' AND p.state='deleting'
     LEFT JOIN cleanup_jobs j ON o.operation_id=j.operation_id
     WHERE ${terms.join(' AND ')} ORDER BY p.updated_at DESC,p.id DESC LIMIT ?`,
     )
     .bind(...args, pageSize + 1)
-    .all<{ rowId: number; id: string; updatedAt: string; favorite: number; archived: number }>();
+    .all<{
+      rowId: number;
+      kind: 'site' | 'document';
+      id: string;
+      updatedAt: string;
+      favorite: number;
+      archived: number;
+    }>();
   const last = results[pageSize - 1];
   const next =
     results.length > pageSize && last ? btoa(JSON.stringify([last.updatedAt, last.rowId])) : null;
   const items = results.slice(0, pageSize).map(({ rowId, ...item }) => {
-    if (!Number.isSafeInteger(rowId) || !isDocumentId(item.id))
+    if (
+      !Number.isSafeInteger(rowId) ||
+      !(item.kind === 'site' ? isSiteId(item.id) : isDocumentId(item.id))
+    )
       throw new Error('Bad catalog entry');
     return {
       ...item,
-      url: viewer + '/' + item.id,
+      url: item.kind === 'site' ? 'https://' + item.id + '.' + siteDomain : viewer + '/' + item.id,
       favorite: Boolean(item.favorite),
       archived: Boolean(item.archived),
     };
@@ -108,16 +140,18 @@ export async function searchPublications(db: CatalogDatabase, spaceId: string, f
   return { items, next };
 }
 
-export function documentTarget(owner: Owner, input: Input): Target {
+export function publicationTarget(owner: Owner, input: Input, site = false): Target {
   const { id, revision } = input;
   if (
-    !isDocumentId(id) ||
+    typeof id !== 'string' ||
+    !(site ? isSiteId(id) : isDocumentId(id)) ||
     typeof revision !== 'number' ||
     !Number.isSafeInteger(revision) ||
     revision < 1
   )
     throw new InvalidRequest();
-  return { spaceId: owner.spaceId, actorId: owner.actorId, id, revision };
+  const target = { spaceId: owner.spaceId, actorId: owner.actorId, id, revision };
+  return site ? { ...target, kind: 'site', domain: siteDomain } : target;
 }
 
 export async function updateMetadata(db: CatalogDatabase, target: Target, input: Input) {
@@ -129,10 +163,10 @@ export async function updateMetadata(db: CatalogDatabase, target: Target, input:
     typeof note === 'string' &&
     note.length <= 4000
   ) {
-    return editDocument(db, target, { action, displayName, note });
+    return editPublication(db, target, { action, displayName, note });
   }
   if ((action === 'archive' || action === 'favorite') && typeof value === 'boolean')
-    return editDocument(db, target, { action, value });
+    return editPublication(db, target, { action, value });
   throw new InvalidRequest();
 }
 

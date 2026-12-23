@@ -43,6 +43,14 @@ to replay. A successful partial run reports `complete: false`.
    `packages/storage/migrations/0002_site_versions.sql`.
    This adds a nullable expected revision to the operation log. Existing rows
    remain valid and do not require a backfill.
+   Apply `packages/storage/migrations/0003_retired_previews.sql` next,
+   before enabling this version of the Site publishing API or Admin. Both use
+   the registry of retired preview digests. Update all writers before allowing
+   deletion so an older writer cannot reallocate a retired host.
+   Whole-site cleanup waits for outstanding deploy operations. If an interrupted
+   writer stays pending, reconcile its operation against the deployment and
+   confirm the writer has stopped before marking an abandoned upload failed.
+   Never expire active writes solely by age. Resume cleanup in Admin.
    Review `storage.databaseId`, `storage.databaseName`, `storage.spaceId`,
    `storage.api` and `storage.viewer` in [targets.json](../workers/targets.json)
    together with the corresponding Wrangler bindings. Remote targets require a

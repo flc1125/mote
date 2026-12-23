@@ -181,6 +181,7 @@ kbd {
   padding: 0 6px;
 }
 .toolbar {
+  flex-wrap: wrap;
   border-bottom: 1px solid var(--line);
   margin-bottom: 20px;
 }
@@ -463,6 +464,32 @@ dialog .between {
 #feedback:empty {
   display: none;
 }
+#history {
+  margin-top: 20px;
+}
+#history h3 {
+  font-size: 15px;
+}
+.version {
+  padding: 12px 0;
+  border-bottom: 1px solid var(--line);
+}
+.version .inline {
+  gap: 14px;
+  flex-wrap: wrap;
+}
+.version button, .version a {
+  padding-block: 4px;
+}
+.version a {
+  color: var(--mote-accent);
+}
+.version .muted {
+  margin-top: 4px;
+}
+#moreVersions {
+  margin-top: 12px;
+}
 @media (max-width: 880px) {
   .wrap {
     width: calc(100% - 48px);
@@ -503,6 +530,7 @@ dialog .between {
   }
   .toolbar {
     gap: 6px;
+    padding-bottom: 8px;
     margin-bottom: 0;
   }
   .tabs {
