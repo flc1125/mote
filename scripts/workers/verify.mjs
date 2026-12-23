@@ -11,7 +11,9 @@ sourceConfig(component);
 const app = join(root, 'apps', component);
 const scratch = await mkdtemp(join(tmpdir(), `mote-${component}-dry-run-`));
 try {
-  for (const environment of component === 'admin' ? ['local'] : ['production', 'access-test']) {
+  for (const environment of ['admin', 'site'].includes(component)
+    ? ['local']
+    : ['production', 'access-test']) {
     const output = join(scratch, `${environment}.multipart`);
     offlineWrangler(
       [

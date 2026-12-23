@@ -1,9 +1,12 @@
+import { lstat } from 'node:fs/promises';
+import { resolve } from 'node:path';
 import { parseArgs } from 'node:util';
 
 import packageJson from '../package.json' with { type: 'json' };
 
 import { buildBundle } from './bundle.js';
-import { publishBundle } from './client.js';
+import { buildSiteBundle } from './site-bundle.js';
+import { publishBundle, publishSite } from './client.js';
 import { DEFAULT_API_URL, resolveConfig } from './config.js';
 import { CliError } from './errors.js';
 import { authStatus, defaultCredentialStore, prepareAuth } from './auth/manager.js';
@@ -41,11 +44,13 @@ export interface RunDeps {
   loginImpl?: typeof login;
 }
 
-const USAGE = `mote — Markdown in, URL out.
+const USAGE = `mote — Publish Markdown documents and static sites.
 
 Usage:
   mote <markdown-file> [options]
   mote publish <markdown-file> [options]
+  mote <html-file> [options]        Publish one file as index.html
+  mote <directory> [options]        Publish a directory with a root index.html
   mote login [--api <url>] [login options]
   mote auth login [--no-browser] [--client-id <id>] [--credential-store keyring|file]
   mote auth status [--offline] [--json]
@@ -55,8 +60,8 @@ Options:
   --api <url>                 API origin (overrides environment and configuration)
   --token <token>             Publish token (env: MOTE_TOKEN)
   --auth-mode <mode>          token | oauth | service (env: MOTE_AUTH_MODE)
-  --json                      Machine-readable output (publish: {"id","url"})
-  --no-assets                 Do not upload local images
+  --json                      Machine-readable output (document or site)
+  --no-assets                 Do not upload local images (Markdown only)
   --verbose                   Show progress even when stderr is redirected
   -h, --help                  Show this help
   -v, --version               Show version
@@ -93,14 +98,14 @@ export function formatBytes(bytes: number): string {
   return `${value.toFixed(1)} ${unit}`;
 }
 
-function extractMarkdownFile(positionals: string[]): string {
+function extractPublishInput(positionals: string[]): string {
   const [first, second, ...rest] = positionals;
   if (first === 'publish') {
-    if (second !== undefined && rest.length === 0) return second;
-    throw new CliError('usage: mote publish <markdown-file>');
+    if (second && rest.length === 0) return second;
+    throw new CliError('usage: mote publish <markdown-file | html-file | directory>');
   }
-  if (first !== undefined && second === undefined) return first;
-  throw new CliError('usage: mote <markdown-file> (try --help)');
+  if (first && second === undefined) return first;
+  throw new CliError('usage: mote <markdown-file | html-file | directory> (try --help)');
 }
 
 /**
@@ -289,7 +294,7 @@ export async function run(argv: string[], io: CliIO, deps: RunDeps = {}): Promis
       }
       return 0;
     }
-    const file = extractMarkdownFile(positionals);
+    const file = extractPublishInput(positionals);
     const auth = await prepareAuth(config, store, deps.fetchImpl);
 
     const showProgress = !json && (Boolean(io.stderrIsTTY) || verbose);
@@ -298,6 +303,42 @@ export async function run(argv: string[], io: CliIO, deps: RunDeps = {}): Promis
     };
 
     progress(`Scanning ${terminalText(file)}…`);
+    const options = {
+      apiUrl: config.apiUrl,
+      headers: auth.headers,
+      authMode: auth.mode,
+      fetchImpl: deps.fetchImpl,
+    };
+    const input = await lstat(resolve(file)).catch(() => null);
+    if (input?.isDirectory() || /\.html?$/i.test(file)) {
+      if (values['no-assets']) throw new CliError('--no-assets is only available for Markdown');
+      const site = await buildSiteBundle(file);
+      if (showProgress) {
+        progress(
+          terminalFields([
+            ['Files', String(site.files.length)],
+            ['Total', formatBytes(site.totalBytes)],
+            ['Excluded', String(site.excluded.length)],
+          ]),
+        );
+        for (const path of site.excluded) progress('  ' + terminalText(path));
+        progress('Publishing…');
+      }
+      const result = await publishSite(options, site);
+      if (json) io.stdout(JSON.stringify(result));
+      else
+        io.stdout(
+          'Published:\n' +
+            result.url +
+            '\nSite ID: ' +
+            result.siteId +
+            '\nVersion: ' +
+            result.version +
+            '\nDeployment: ' +
+            result.deploymentId,
+        );
+      return 0;
+    }
     const bundle = await buildBundle(file, { noAssets: values['no-assets'] });
 
     if (showProgress) {
@@ -313,15 +354,7 @@ export async function run(argv: string[], io: CliIO, deps: RunDeps = {}): Promis
       progress('Publishing…');
     }
 
-    const result = await publishBundle(
-      {
-        apiUrl: config.apiUrl,
-        headers: auth.headers,
-        authMode: auth.mode,
-        fetchImpl: deps.fetchImpl,
-      },
-      bundle,
-    );
+    const result = await publishBundle(options, bundle);
 
     if (json) {
       io.stdout(JSON.stringify({ id: result.id, url: result.url }));

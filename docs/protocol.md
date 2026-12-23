@@ -175,6 +175,28 @@ documents/{document-id}/
 | 422  | `INVALID_DOCUMENT`       | document 为空/非 UTF-8、manifest 结构错误、资产缺少对应文件         |
 | 500  | `INTERNAL_ERROR`         | 服务端内部错误                                                      |
 
+## 创建静态站点
+
+`POST /api/v1/sites` 仅用于新建。实例须显式启用 Site 并处于管理模式。服务端在读取正文前验证发布凭据和空间授权，浏览器请求如带 Origin 必须与 API 同源。原 Markdown 接口和返回值保持不变。
+
+使用 `multipart/form-data`。唯一的 `manifest` 文本字段包含以下结构的 JSON，每个路径对应一个按顺序从 `file_0` 开始编号的文件字段。文件名由清单决定。拒绝重复、缺失或额外字段。
+
+```json
+{
+  "version": 1,
+  "entry": "index.html",
+  "files": [
+    { "path": "index.html", "field": "file_0" },
+    { "path": "js/main.mjs", "field": "file_1" }
+  ]
+}
+```
+
+- 必须包含非空的根入口 `index.html`。路径为 NFC 形式的相对路径，最长 900 个 UTF-8 字节。拒绝隐藏路径、空路径段、反斜线、百分号、查询或片段分隔符和控制字符。
+- 文件字段的 Content-Type 须与扩展名匹配。HTML、CSS、JS/MJS 和 JSON 使用 UTF-8，JS 接受 `text/javascript` 或 `application/javascript`。服务端解析 JSON，检查 PNG、JPEG、WebP、GIF、AVIF 的特征字节和 WOFF/WOFF2 文件头。拒绝 SVG。
+- 每个文件最多 10 MiB，最多 200 个文件，合计最多 20 MiB。按最终路径分别计入入口及所有文件的实际字节。清单文本最多 2 MiB，含 multipart 封装的完整请求另限 22 MiB，无 Content-Length 时同样执行。超限返回 413 `BUNDLE_TOO_LARGE`。
+- 清单和部署提交成功后返回 201，JSON 包含 `siteId`、`url`、`deploymentId` 和 `version`，首版为 1。站点地址为 `https://<site-id>.<domain>`。预览使用独立标识 `v-<preview-id>`。新建响应不返回预览标识。结果未知时重试可能创建另一个站点。
+
 ## 公开访问（Viewer）
 
 | 路由                                   | 说明                                                                                                               |

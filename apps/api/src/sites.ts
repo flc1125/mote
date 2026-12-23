@@ -1,0 +1,150 @@
+import {
+  MAX_SITE_BYTES,
+  MAX_SITE_FILES,
+  siteContentType,
+  validSiteContent,
+  validateSiteSize,
+  sha256Hex,
+} from '@mote/core';
+import { ErrorCode, isSiteUpload, type SiteUpload } from '@mote/protocol';
+import {
+  createSite,
+  type CatalogDatabase,
+  type PublicationActor,
+  type PreparedSiteFile,
+} from '@mote/storage';
+import { PublishError } from './publish.js';
+
+// The envelope has its own cap. The file limits are enforced separately on
+// the decoded parts, even for chunked bodies and misleading Content-Length.
+const maxEnvelopeBytes = 2 * 1024 * 1024;
+const maxRequestBytes = MAX_SITE_BYTES + maxEnvelopeBytes;
+
+function tooLarge(): never {
+  throw new PublishError(ErrorCode.BundleTooLarge, 'site exceeds upload limits');
+}
+function malformed(): never {
+  throw new PublishError(ErrorCode.MalformedRequest, 'invalid site multipart form');
+}
+function unsupported(): never {
+  throw new PublishError(ErrorCode.UnsupportedMediaType, 'unsupported site file type or content');
+}
+
+async function parseForm(request: Request) {
+  if (Number(request.headers.get('Content-Length')) > maxRequestBytes) tooLarge();
+  const type = request.headers.get('Content-Type') ?? '';
+  if (type.split(';')[0]?.trim().toLowerCase() !== 'multipart/form-data')
+    throw new PublishError(ErrorCode.UnsupportedMediaType, 'expected multipart/form-data');
+  if (!request.body) malformed();
+  const reader = request.body.getReader();
+  let total = 0;
+  const stream = new ReadableStream<Uint8Array>({
+    async pull(controller) {
+      const { done, value } = await reader.read();
+      if (done) {
+        controller.close();
+        return;
+      }
+      total += value.byteLength;
+      if (total > maxRequestBytes) {
+        controller.error(new Error('Request too large'));
+        await reader.cancel();
+        return;
+      }
+      controller.enqueue(value);
+    },
+    cancel(reason) {
+      return reader.cancel(reason);
+    },
+  });
+  try {
+    return await new Response(stream, { headers: { 'Content-Type': type } }).formData();
+  } catch {
+    if (total > maxRequestBytes) tooLarge();
+    malformed();
+  }
+}
+
+function parseManifest(form: FormData): SiteUpload {
+  const values = form.getAll('manifest');
+  if (values.length !== 1 || typeof values[0] !== 'string') malformed();
+  // Even ASCII path characters can occupy six bytes as JSON Unicode escapes.
+  if (
+    values[0].length > maxEnvelopeBytes ||
+    new TextEncoder().encode(values[0]).byteLength > maxEnvelopeBytes
+  )
+    tooLarge();
+  let manifest: unknown;
+  try {
+    manifest = JSON.parse(values[0]);
+  } catch {
+    malformed();
+  }
+  if (
+    manifest &&
+    typeof manifest === 'object' &&
+    'files' in manifest &&
+    Array.isArray(manifest.files) &&
+    manifest.files.length > MAX_SITE_FILES
+  )
+    tooLarge();
+  if (!isSiteUpload(manifest))
+    throw new PublishError(ErrorCode.InvalidDocument, 'invalid site manifest');
+  return manifest;
+}
+
+async function prepareSite(form: FormData) {
+  const manifest = parseManifest(form);
+  let count = 0;
+  form.forEach(() => count++);
+  if (count !== manifest.files.length + 1) malformed();
+  const parts = manifest.files.map(({ path, field }) => {
+    const matches = form.getAll(field);
+    const file = matches[0];
+    if (matches.length !== 1 || !file || typeof file === 'string') malformed();
+    return { path, file };
+  });
+  if (!validateSiteSize(parts.map((part) => part.file.size)).ok) tooLarge();
+  const files: PreparedSiteFile[] = [];
+  for (const { path, file } of parts) {
+    const contentType = siteContentType(path);
+    const declared = file.type.split(';')[0]?.trim().toLowerCase();
+    if (
+      !contentType ||
+      (declared !== contentType &&
+        !(contentType === 'text/javascript' && declared === 'application/javascript'))
+    )
+      unsupported();
+    const bytes = new Uint8Array(await file.arrayBuffer());
+    if (bytes.length !== file.size) malformed();
+    if (!validSiteContent(path, bytes)) unsupported();
+    files.push({
+      path,
+      bytes,
+      size: bytes.byteLength,
+      contentType,
+      sha256: await sha256Hex(bytes),
+    });
+  }
+  return files;
+}
+
+export async function publishNewSite(
+  request: Request,
+  bucket: R2Bucket,
+  db: CatalogDatabase,
+  actor: PublicationActor,
+  domain: string,
+) {
+  const files = await prepareSite(await parseForm(request));
+  const operationId = crypto.randomUUID();
+  try {
+    return await createSite(db, bucket, actor, domain, operationId, files);
+  } catch {
+    console.error(JSON.stringify({ event: 'site_publish_unconfirmed', operationId }));
+    throw new PublishError(
+      ErrorCode.InternalError,
+      'site publish unconfirmed (operation ' + operationId + ')',
+    );
+  }
+}

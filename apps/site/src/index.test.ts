@@ -1,0 +1,144 @@
+import { env } from 'cloudflare:workers';
+import { beforeAll, expect, it } from 'vitest';
+import { sha256Hex } from '@mote/core';
+import worker from './index.js';
+const db = env.CATALOG;
+const siteId = 'a'.repeat(20);
+const deploymentId = 'b'.repeat(20);
+const previewId = 'c'.repeat(20);
+const host = siteId + '.mote.pub';
+const preview = 'v-' + previewId + '.mote.pub';
+const prefix = 'sites/' + siteId + '/deployments/' + deploymentId + '/';
+const html = '<script type="module" src="/js/main.mjs"></script>';
+const files = [
+  ['index.html', html, 'text/html'],
+  ['js/main.mjs', 'window.demo=true', 'text/javascript'],
+  ['docs/index.html', 'page', 'text/html'],
+  ['docs/你好 1.json', '{}', 'application/json'],
+] as const;
+const read = (path: string, hostname = host, init?: RequestInit) =>
+  worker.fetch(new Request('https://' + hostname + path, init), env);
+
+beforeAll(async () => {
+  const schema = (env as unknown as { TEST_SCHEMA: string }).TEST_SCHEMA;
+  await db.batch(
+    schema
+      .split(';')
+      .filter((s) => s.trim())
+      .map((s) => db.prepare(s)),
+  );
+  await db.batch([
+    db
+      .prepare(
+        "INSERT INTO publications(kind,public_id,space_id,layout,state) VALUES('site',?,'personal','managed','active')",
+      )
+      .bind(siteId),
+    db.prepare('INSERT INTO sites(site_id,hostname) VALUES(?,?)').bind(siteId, host),
+    db
+      .prepare(
+        "INSERT INTO deployments(site_id,deployment_id,actor_id,preview_id,version,state,manifest_key) VALUES(?,?,'actor',?,1,'committed',?)",
+      )
+      .bind(siteId, deploymentId, previewId, prefix + 'manifest.json'),
+    db.prepare('UPDATE sites SET current_deployment=? WHERE site_id=?').bind(deploymentId, siteId),
+  ]);
+  const entries = [];
+  for (const [path, body, contentType] of files) {
+    const data = new TextEncoder().encode(body);
+    entries.push({ path, contentType, size: data.length, sha256: await sha256Hex(data) });
+    await env.DOCUMENTS.put(prefix + 'files/' + path, data, {
+      httpMetadata: { contentType: 'text/plain' },
+    });
+  }
+  await env.DOCUMENTS.put(prefix + 'files/private.js', 'not in manifest');
+  await env.DOCUMENTS.put(
+    prefix + 'manifest.json',
+    JSON.stringify({ version: 1, entry: 'index.html', siteId, deploymentId, files: entries }),
+  );
+});
+
+it.each([host, preview])('serves only committed manifest paths on %s', async (hostname) => {
+  for (const [path, body, contentType] of files) {
+    const url = '/' + encodeURI(path) + '?version=1';
+    const res = await read(url, hostname);
+    expect(res.status).toBe(200);
+    expect(res.headers.get('Content-Type')?.split(';')[0]).toBe(contentType);
+    expect(res.headers.get('Cache-Control')).toBe('no-store');
+    expect(res.headers.get('X-Content-Type-Options')).toBe('nosniff');
+    expect(res.headers.get('Referrer-Policy')).toBe('no-referrer');
+    expect(res.headers.get('X-Robots-Tag')).toContain('noindex');
+    expect(res.headers.get('Set-Cookie')).toBeNull();
+    expect(await res.text()).toBe(body);
+    const head = await read(url, hostname, { method: 'HEAD' });
+    expect(head.status).toBe(200);
+    expect(await head.text()).toBe('');
+  }
+  expect(await (await read('/', hostname)).text()).toBe(html);
+  expect(await (await read('/docs/', hostname)).text()).toBe('page');
+  for (const path of [
+    '/docs',
+    '/missing',
+    '/private.js',
+    '/js%2Fmain.mjs',
+    '/manifest.json',
+    '//index.html',
+    '/api/v1/sites',
+  ]) {
+    expect((await read(path, hostname)).status).toBe(404);
+  }
+  const script = await read('/js/main.mjs', hostname, { headers: { 'Sec-Fetch-Dest': 'worker' } });
+  expect(script.status).toBe(200);
+  expect((await read('/', hostname)).headers.get('Content-Security-Policy') ?? '').not.toContain(
+    "worker-src 'none'",
+  );
+  for (const headers of [
+    { 'Service-Worker': 'script' },
+    { 'Sec-Fetch-Dest': 'serviceworker' },
+  ] as HeadersInit[]) {
+    expect((await read('/js/main.mjs', hostname, { headers })).status).toBe(404);
+  }
+  expect((await read('/', hostname, { method: 'POST' })).status).toBe(404);
+});
+
+it('rejects unregistered, reserved, nested, cross-environment and alternate hosts', async () => {
+  for (const name of [
+    'mote.pub',
+    'www.mote.pub',
+    'api.mote.pub',
+    'admin.mote.pub',
+    'auth.mote.pub',
+    'assets.mote.pub',
+    'x.' + host,
+    'd'.repeat(20) + '.mote.pub',
+    host + ':8000',
+    siteId + '.workers.dev',
+    'v-' + siteId + '.mote.pub',
+    previewId + '.mote.pub',
+    host + '.other.test',
+  ]) {
+    const res = await read('/', name, { headers: { 'X-Forwarded-Host': host } });
+    expect(res.status).toBe(404);
+    expect(await res.text()).toBe('404 Not Found');
+  }
+  expect((await worker.fetch(new Request('http://' + host), env)).status).toBe(404);
+});
+
+it('requires current visibility on both hosts and fails closed when D1 or R2 is missing', async () => {
+  for (const state of ['pending', 'disabled', 'deleting', 'deleted']) {
+    await db.prepare('UPDATE publications SET state=?').bind(state).run();
+    for (const name of [host, preview])
+      expect((await read('/js/main.mjs', name, { headers: { Range: 'bytes=0-3' } })).status).toBe(
+        404,
+      );
+  }
+  await db.prepare("UPDATE publications SET state='active'").run();
+  for (const name of [host, preview]) {
+    const res = await worker.fetch(new Request('https://' + name), { ...env, CATALOG: undefined });
+    expect(res.status).toBe(503);
+    expect(res.headers.get('Cache-Control')).toBe('no-store');
+  }
+  await env.DOCUMENTS.delete(prefix + 'files/index.html');
+  expect((await read('/')).status).toBe(404);
+  expect((await read('/', preview, { method: 'HEAD' })).status).toBe(404);
+  await env.DOCUMENTS.put(prefix + 'manifest.json', '{}');
+  expect((await read('/docs/')).status).toBe(404);
+});

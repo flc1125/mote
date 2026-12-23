@@ -1,8 +1,11 @@
+import { isSiteDomain } from '@mote/core';
+import { publishNewSite } from './sites.js';
 import {
   ERROR_HTTP_STATUS,
   ErrorCode,
   errorResponse,
   PUBLISH_PATH,
+  SITE_PUBLISH_PATH,
   type PublishResponse,
 } from '@mote/protocol';
 
@@ -20,6 +23,7 @@ import {
 // globals out of their type graph (notably NodeJS.ProcessEnv augmentation).
 export interface Env extends AuthConfig, StorageBindings {
   MOTE_PUBLISHERS?: string;
+  MOTE_SITE_DOMAIN?: string;
   DOCUMENTS: Parameters<typeof publishDocument>[1];
   VIEWER_BASE_URL: string;
 }
@@ -75,7 +79,12 @@ async function handleRequest(
     return new Response('{"status":"ok"}', { status: 200, headers: JSON_HEADERS });
   }
 
-  if (pathname !== PUBLISH_PATH && pathname !== '/api/mcp' && pathname !== '/api/auth/session') {
+  if (
+    pathname !== SITE_PUBLISH_PATH &&
+    pathname !== PUBLISH_PATH &&
+    pathname !== '/api/mcp' &&
+    pathname !== '/api/auth/session'
+  ) {
     return errorJson(ErrorCode.MalformedRequest, 'not found');
   }
 
@@ -94,6 +103,21 @@ async function handleRequest(
     const actor = resolvePublisher(publisher, env.MOTE_PUBLISHERS);
     if (!actor) return errorJson(ErrorCode.Unauthorized, 'missing or invalid credentials');
     target = { mode: storage.mode, db: storage.db, actor: { ...actor, actorKind: publisher.kind } };
+  }
+
+  if (pathname === SITE_PUBLISH_PATH) {
+    if (request.method !== 'POST')
+      return new Response(null, { status: 405, headers: { ...JSON_HEADERS, Allow: 'POST' } });
+    const domain = env.MOTE_SITE_DOMAIN;
+    if (
+      target.mode !== 'managed' ||
+      !isSiteDomain(domain) ||
+      env.VIEWER_BASE_URL !== 'https://' + domain
+    ) {
+      return errorJson(ErrorCode.Forbidden, 'site publishing is disabled');
+    }
+    const result = await publishNewSite(request, env.DOCUMENTS, target.db, target.actor, domain);
+    return Response.json(result, { status: 201, headers: JSON_HEADERS });
   }
 
   if (pathname === '/api/auth/session') {

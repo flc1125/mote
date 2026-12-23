@@ -27,6 +27,12 @@ https://mote.example.com/7Vk3mQ9x2NFaP4Ls
 
 归档不改变公开访问。停用可恢复。永久删除需再次输入文档 ID，先撤回访问，再按文档前缀分批清理对象。清理中断可在后台重试。清空后移除管理信息，以 ID 摘要阻止重新分配和回填。应用撤回后不得将 Viewer 退回纯 R2 模式，否则可能绕过状态检查。
 
+### 静态站点隔离
+
+Site 允许发布者提供原始 HTML 和 JavaScript。站点和预览各自使用独立的随机主机名，持有对应链接即可读取。Site Worker 只提供清单中的文件，拒绝 Service Worker 脚本请求，允许普通 Web Worker。Markdown 的净化和脚本策略继续由 Viewer 执行。
+
+站点、后台和发布端属于不同的源，但可能共享父域。启用 Site 前应实测 Access 和应用 Cookie 仅发送给目标主机，禁止用父域 Cookie 授权或信任任意兄弟子域的 Origin。若无法验证凭据隔离，应保持 Site 关闭。发布目录只放可公开的构建产物，文件名排除规则无法识别脚本和配置中的密钥。
+
 ### 适用场景
 
 - 半私密分享（技术方案、设计文档、调研材料、会议记录）
@@ -132,7 +138,7 @@ GET 与 HEAD 的策略一致，HEAD 不必读取正文。
 | 原子发布   | `manifest.json` 最后写入；写入中途失败不会产生半可见文档（Viewer 只认 manifest）            |
 | ID 冲突    | Document ID 撞库时服务端内部重试，不对客户端暴露 409                                        |
 
-CLI 通过 Markdown AST 和 HTML tokenizer 收集图片引用，包括 `img src`、`img srcset` 与 `source srcset`。
+发布 Markdown 时，CLI 通过 Markdown AST 和 HTML tokenizer 收集图片引用，包括 `img src`、`img srcset` 与 `source srcset`。
 已识别的 front matter 和数学源码中的图片语法不参与收集。CLI 只读取实际引用的文件，不扫描目录。
 
 图片必须存在、为普通文件，并通过 MIME 检测。CLI 按 SHA-256 去重，上传前统一验证文档包限额。

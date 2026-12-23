@@ -2,7 +2,7 @@
 
 [English](../cli.md)
 
-`mote` CLI 将本地 Markdown 文件发布到 Mote 实例，并输出文档 URL。
+`mote` CLI 将本地 Markdown 文件发布到 Mote 实例，并输出文档 URL。使用当前源码构建的 CLI 还可以在已启用 Site 的实例上发布[静态站点](#静态站点)。
 
 OAuth/service 鉴权需要启用 Access 的部署。配置、凭据安全存储与模式选择见[鉴权指南](authentication.md)，各版本升级说明见 [Changelog（英文）](../../CHANGELOG.md)。
 
@@ -140,7 +140,7 @@ Waiting for authorization…
 
 | 参数            | 说明                                                   |
 | --------------- | ------------------------------------------------------ |
-| `--json`        | stdout 只输出包含 `id` 和 `url` 的 JSON 对象           |
+| `--json`        | stdout 只输出结果 JSON，Markdown 返回 `id` 和 `url`    |
 | `--token`       | 发布 token，覆盖 `MOTE_TOKEN`                          |
 | `--auth-mode`   | 选择 `token`、`oauth` 或 `service`，不隐式回退         |
 | `--api`         | API 基础地址，覆盖 `MOTE_API_URL`                      |
@@ -182,6 +182,21 @@ stderr 不是终端时默认隐藏进度，可用 `--verbose` 将其写入日志
 ```bash
 URL=$(mote report.md --json | jq -r .url)
 ```
+
+## 静态站点
+
+需要使用当前源码构建的 CLI，并连接已启用 Site 发布的管理模式实例。每次发布都会创建一个随机子域名的新站点，初始版本为 1。当前尚不支持更新已有站点。
+
+```bash
+mote report.html
+mote ./dist --verbose
+```
+
+传入单个 `.html` 或 `.htm` 时，CLI 只上传该文件，作为 `index.html`。页面依赖本地样式、脚本或图片时，请发布构建产物目录，根目录必须有 `index.html`。上传保留相对路径，访问 `/guide/` 会读取 `guide/index.html`，缺失路径返回 404。
+
+- 发布前请检查目录。持有链接的人可以读取站点文件，页面可执行 JavaScript。CLI 默认跳过隐藏文件、依赖目录、源映射和常见凭据文件名，无法识别文件内容中的秘密。
+- 支持 HTML、CSS、JS/MJS、JSON、PNG、JPEG、WebP、GIF、AVIF 和 WOFF/WOFF2。拒绝软链接、SVG 和其他不支持的文件。单文件最大 10 MiB，单次最多 20 MiB、200 个文件，包含入口。内容相同的不同路径分别计算。
+- 进度显示文件数、总量和排除项。使用 `--json` 时只输出 `siteId`、`url`、`deploymentId` 和 `version`。仅 Markdown 支持 `--no-assets`。
 
 ## 资产处理方式
 

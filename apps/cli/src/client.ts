@@ -1,4 +1,5 @@
-import { PUBLISH_PATH } from '@mote/protocol';
+import type { SiteBundle } from './site-bundle.js';
+import { PUBLISH_PATH, SITE_PUBLISH_PATH, isSitePublishResult } from '@mote/protocol';
 
 import type { Bundle } from './bundle.js';
 import { CliError } from './errors.js';
@@ -43,13 +44,69 @@ export async function publishBundle(
       }),
     );
   }
+  const response = await upload(options, PUBLISH_PATH, form);
+  try {
+    const result = (await response.json()) as PublishResponse;
+    const url = new URL(result.url);
+    if (
+      !/^[A-Za-z0-9_-]{16}$/.test(result.id) ||
+      !['https:', 'http:'].includes(url.protocol) ||
+      url.username ||
+      url.password ||
+      url.search ||
+      url.hash
+    )
+      throw new Error();
+    return { id: result.id, url: result.url };
+  } catch {
+    throw new CliError('invalid publish response; outcome unknown, upload was not retried');
+  }
+}
 
+export interface SitePublishResult {
+  siteId: string;
+  url: string;
+  deploymentId: string;
+  version: number;
+}
+
+export async function publishSite(
+  options: PublishClientOptions,
+  bundle: SiteBundle,
+  siteId?: string,
+): Promise<SitePublishResult> {
+  // An explicit target must never fall back to creating another site.
+  if (siteId !== undefined) throw new CliError('Site updates are not supported yet');
+  const form = new FormData();
+  form.append('manifest', JSON.stringify(bundle.manifest));
+  for (const file of bundle.files) {
+    form.append(
+      file.field,
+      new File([file.bytes as Uint8Array<ArrayBuffer>], file.field, { type: file.contentType }),
+    );
+  }
+  const response = await upload(options, SITE_PUBLISH_PATH, form);
+  try {
+    const result: unknown = await response.json();
+    if (!isSitePublishResult(result) || result.version !== 1) throw new Error();
+    const { siteId, url, deploymentId, version } = result;
+    return { siteId, url, deploymentId, version };
+  } catch {
+    throw new CliError('invalid site response; outcome unknown, upload was not retried');
+  }
+}
+
+async function upload(
+  options: PublishClientOptions,
+  path: string,
+  form: FormData,
+): Promise<Response> {
   const fetchImpl = options.fetchImpl ?? fetch;
   const api = apiOrigin(
     options.apiUrl,
     options.authMode === 'oauth' || options.authMode === 'service',
   );
-  const url = `${api}${PUBLISH_PATH}`;
+  const url = `${api}${path}`;
 
   let response: Response;
   try {
@@ -75,20 +132,5 @@ export async function publishBundle(
     throw new CliError(`publish failed: HTTP ${response.status}; upload was not retried`);
   }
 
-  try {
-    const result = (await response.json()) as PublishResponse;
-    const url = new URL(result.url);
-    if (
-      !/^[A-Za-z0-9_-]{16}$/.test(result.id) ||
-      !['https:', 'http:'].includes(url.protocol) ||
-      url.username ||
-      url.password ||
-      url.search ||
-      url.hash
-    )
-      throw new Error();
-    return { id: result.id, url: result.url };
-  } catch {
-    throw new CliError('invalid publish response; outcome unknown, upload was not retried');
-  }
+  return response;
 }

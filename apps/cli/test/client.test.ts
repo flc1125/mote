@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { publishBundle } from '../src/client.js';
+import { publishBundle, publishSite } from '../src/client.js';
 import type { Bundle } from '../src/bundle.js';
 
 const BUNDLE: Bundle = {
@@ -90,5 +90,58 @@ describe('publishBundle', () => {
         BUNDLE,
       ),
     ).rejects.toThrow(/network error/);
+  });
+});
+
+describe('site client', () => {
+  const bundle = {
+    manifest: {
+      version: 1 as const,
+      entry: 'index.html' as const,
+      files: [{ field: 'file_0', path: 'index.html' }],
+    },
+    files: [
+      {
+        field: 'file_0',
+        path: 'index.html',
+        contentType: 'text/html',
+        bytes: new Uint8Array([65]),
+      },
+    ],
+    totalBytes: 1,
+    excluded: [],
+  };
+  const options = { apiUrl: 'https://mote.pub', token: TOKEN };
+  const siteId = 'a'.repeat(20);
+  it('never creates a site when a caller specifies an update target', async () => {
+    let sent = false;
+    const fetchImpl = async () => {
+      sent = true;
+      return new Response('unintended');
+    };
+    await expect(publishSite({ ...options, fetchImpl }, bundle, siteId)).rejects.toThrow(/update/i);
+    expect(sent).toBe(false);
+  });
+  it('rejects malformed or untrusted create responses without repeating the POST', async () => {
+    for (const url of [
+      'http://' + siteId + '.mote.pub',
+      'https://different.mote.pub',
+      'https://' + siteId + '.mote.pub/login',
+      'https://' + siteId + '.mote.pub?x=1',
+    ]) {
+      let posts = 0;
+      const fetchImpl = async (_input: string | URL | Request, init?: RequestInit) => {
+        posts++;
+        expect(init!.redirect).toBe('error');
+        return Response.json(
+          { siteId, url, version: 1, deploymentId: 'b'.repeat(20) },
+          { status: 201 },
+        );
+      };
+      await expect(publishSite({ ...options, fetchImpl }, bundle)).rejects.toThrow(
+        /invalid site response/,
+      );
+      expect(posts).toBe(1);
+    }
   });
 });

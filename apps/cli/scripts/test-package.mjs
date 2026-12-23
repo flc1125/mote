@@ -81,7 +81,8 @@ try {
   const importCheck = join(installDir, 'check-import.mjs');
   await writeFile(
     importCheck,
-    `import { CLI_VERSION } from ${JSON.stringify(expectedName)};\n` +
+    `import { CLI_VERSION, buildSiteBundle, publishSite } from ${JSON.stringify(expectedName)};\n` +
+      `if (typeof buildSiteBundle !== 'function' || typeof publishSite !== 'function') throw new Error('missing site exports');\n` +
       `if (CLI_VERSION !== ${JSON.stringify(expectedVersion)}) throw new Error('version mismatch');\n`,
   );
   await execFileAsync(execPath, [importCheck], { cwd: installDir });
@@ -89,10 +90,12 @@ try {
   const typeCheck = join(installDir, 'check-types.ts');
   await writeFile(
     typeCheck,
-    `import { CLI_VERSION, buildBundle, type Bundle } from ${JSON.stringify(expectedName)};\n` +
+    `import { CLI_VERSION, buildBundle, buildSiteBundle, publishSite, type Bundle, type SiteBundle, type SitePublishResult } from ${JSON.stringify(expectedName)};\n` +
       'const version: string = CLI_VERSION;\n' +
       'const build: (path: string) => Promise<Bundle> = buildBundle;\n' +
-      'void version; void build;\n',
+      'const buildSite: (path: string) => Promise<SiteBundle> = buildSiteBundle;\n' +
+      'const publish: (options: {apiUrl: string}, bundle: SiteBundle) => Promise<SitePublishResult> = publishSite;\n' +
+      'void version; void build; void buildSite; void publish;\n',
   );
   const typeCheckConfig = join(installDir, 'tsconfig.json');
   await writeFile(
