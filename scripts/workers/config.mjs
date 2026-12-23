@@ -89,6 +89,37 @@ export function expectedConfig(component, environment, target = targetFor(enviro
 export function validateSourceConfig(raw, component) {
   // Wrangler's TOML parser can return tables with a null prototype.
   const { env: environments, ...base } = globalThis.structuredClone(raw);
+  if (component === 'admin') {
+    // The admin has no deployment target. Accept only the local simulation.
+    const fixture = 'mote-admin-fixture';
+    assert.equal(environments, undefined, 'Unexpected admin environments');
+    assert.deepEqual(
+      base,
+      {
+        name: fixture,
+        main: 'src/index.ts',
+        compatibility_date: targets.compatibilityDate,
+        account_id: '0'.repeat(32),
+        workers_dev: false,
+        preview_urls: false,
+        routes: [],
+        cache: { enabled: false },
+        vars: { MOTE_ACCESS_HOSTNAME: 'admin.mote.pub', MOTE_STORAGE_MODE: 'managed' },
+        r2_buckets: [{ binding: 'DOCUMENTS', bucket_name: fixture, remote: false }],
+        d1_databases: [
+          {
+            binding: 'CATALOG',
+            database_name: fixture,
+            database_id: '00000000-0000-4000-8000-000000000002',
+            migrations_dir: '../../packages/storage/migrations',
+            remote: false,
+          },
+        ],
+      },
+      'Local admin configuration drift',
+    );
+    return;
+  }
   assert(
     isDeepStrictEqual(base, expectedConfig(component, 'production')),
     'Production configuration drift',
@@ -112,7 +143,7 @@ export function validateSourceConfig(raw, component) {
 }
 
 export function sourceConfig(component, projectRoot = root) {
-  assert(['api', 'viewer'].includes(component), 'Invalid component');
+  assert(['api', 'viewer', 'admin'].includes(component), 'Invalid component');
   const { experimental_readRawConfig: readRaw } = require('wrangler');
   const parsed = readRaw({ config: join(projectRoot, `apps/${component}/wrangler.toml`) });
   assert(!parsed.redirected, 'Redirected Wrangler configuration is not allowed');

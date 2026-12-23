@@ -26,6 +26,7 @@ const ASSET_CACHE_HEADERS: Record<string, string> = {
 };
 
 const NOT_FOUND_HEADERS: Record<string, string> = {
+  'Cache-Control': 'no-store',
   'Content-Type': 'text/plain; charset=utf-8',
   'X-Content-Type-Options': 'nosniff',
   'X-Robots-Tag': 'noindex, nofollow, noarchive',

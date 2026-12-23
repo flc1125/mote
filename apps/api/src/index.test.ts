@@ -56,6 +56,32 @@ describe('GET /api/health', () => {
 });
 
 describe('authentication (§38)', () => {
+  it('denies cross-origin browser writes on REST and MCP before consuming their bodies', async () => {
+    for (const path of ['/api/v1/publish', '/api/mcp']) {
+      for (const origin of [
+        'null',
+        'https://site.mote.pub',
+        'https://mote.pub:8000',
+        'http://mote.pub',
+      ]) {
+        const req = new Request('https://mote.pub' + path, {
+          method: 'POST',
+          headers: { ...authorized(), Origin: origin },
+          body: 'fake',
+        });
+        const res = await apiWorker.fetch(req, {
+          ...env,
+          MOTE_AUTH_MODE: 'token',
+          MOTE_TOKEN: TEST_PUBLISH_TOKEN,
+        });
+        expect(res.status).toBe(403);
+        expect(req.bodyUsed).toBe(false);
+      }
+    }
+    expect(
+      (await publish(buildForm(), { ...authorized(), Origin: 'http://localhost' })).status,
+    ).toBe(201);
+  });
   it('rejects a missing token with 401 UNAUTHORIZED', async () => {
     const response = await publish(buildForm());
     expect(response.status).toBe(401);

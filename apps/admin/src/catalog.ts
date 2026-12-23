@@ -1,0 +1,157 @@
+import { isDocumentId } from '@mote/core';
+import { isDocumentManifest } from '@mote/protocol';
+import { documentRoot, editDocument, type CatalogDatabase, type Target } from '@mote/storage';
+import type { AdminBindings, Owner } from './auth.js';
+
+const viewer = 'https://mote.pub';
+const pageSize = 20;
+export class InvalidRequest extends Error {}
+export type Input = Record<string, unknown>;
+
+function parseCursor(cursor: unknown): [string, number] | null {
+  if (cursor === undefined || cursor === null) return null;
+  try {
+    if (typeof cursor === 'string' && cursor.length <= 256) {
+      const value: unknown = JSON.parse(atob(cursor));
+      if (
+        Array.isArray(value) &&
+        value.length === 2 &&
+        typeof value[0] === 'string' &&
+        Number.isFinite(Date.parse(value[0])) &&
+        Number.isSafeInteger(value[1]) &&
+        value[1] > 0
+      )
+        return [value[0], value[1]];
+    }
+  } catch {
+    /* invalid encoding */
+  }
+  throw new InvalidRequest();
+}
+
+export async function searchPublications(db: CatalogDatabase, spaceId: string, filters: Input) {
+  const { q = '', state = 'all', archived = false, favorite = false } = filters;
+  if (
+    typeof q !== 'string' ||
+    q.length > 2048 ||
+    typeof state !== 'string' ||
+    !['all', 'active', 'disabled', 'deleting'].includes(state) ||
+    typeof archived !== 'boolean' ||
+    typeof favorite !== 'boolean'
+  )
+    throw new InvalidRequest();
+  const cursor = parseCursor(filters.cursor);
+  const terms = [
+    "p.kind='document'",
+    'p.space_id=?',
+    "p.state IN ('active','disabled','deleting')",
+  ];
+  const args: unknown[] = [spaceId];
+  if (state !== 'deleting' || archived || favorite) {
+    terms.push('p.archived=?');
+    args.push(Number(archived));
+  }
+  if (favorite) terms.push('p.favorite=1');
+  if (state !== 'all') {
+    terms.push('p.state=?');
+    args.push(state);
+  }
+  const text = q.trim();
+  if (text) {
+    if (/^https?:\/\//i.test(text)) {
+      let id: string;
+      try {
+        const url = new URL(text);
+        if (url.origin !== viewer || url.username || url.password) return { items: [], next: null };
+        id = url.pathname.slice(1).replace(/\/$/, '');
+      } catch {
+        return { items: [], next: null };
+      }
+      if (!isDocumentId(id)) return { items: [], next: null };
+      terms.push('p.public_id=?');
+      args.push(id);
+    } else {
+      terms.push(
+        '(instr(lower(p.title),lower(?)) OR instr(lower(p.filename),lower(?)) OR instr(lower(p.display_name),lower(?)) OR instr(p.public_id,?))',
+      );
+      args.push(text, text, text, text);
+    }
+  }
+  if (cursor) {
+    terms.push('(p.updated_at,p.id)<(?,?)');
+    args.push(...cursor);
+  }
+  const { results } = await db
+    .prepare(
+      `SELECT p.id AS rowId,p.public_id AS id,p.title,p.filename,p.display_name AS displayName,p.note,
+    p.bytes,p.created_at AS createdAt,p.updated_at AS updatedAt,p.favorite,p.archived,p.state,p.revision,
+    j.id AS jobId,j.state AS jobState,j.attempts
+    FROM publications p LEFT JOIN operations o ON o.publication_id=p.id AND o.action='delete' AND p.state='deleting'
+    LEFT JOIN cleanup_jobs j ON o.operation_id=j.operation_id
+    WHERE ${terms.join(' AND ')} ORDER BY p.updated_at DESC,p.id DESC LIMIT ?`,
+    )
+    .bind(...args, pageSize + 1)
+    .all<{ rowId: number; id: string; updatedAt: string; favorite: number; archived: number }>();
+  const last = results[pageSize - 1];
+  const next =
+    results.length > pageSize && last ? btoa(JSON.stringify([last.updatedAt, last.rowId])) : null;
+  const items = results.slice(0, pageSize).map(({ rowId, ...item }) => {
+    if (!Number.isSafeInteger(rowId) || !isDocumentId(item.id))
+      throw new Error('Bad catalog entry');
+    return {
+      ...item,
+      url: viewer + '/' + item.id,
+      favorite: Boolean(item.favorite),
+      archived: Boolean(item.archived),
+    };
+  });
+  return { items, next };
+}
+
+export function documentTarget(owner: Owner, input: Input): Target {
+  const { id, revision } = input;
+  if (
+    !isDocumentId(id) ||
+    typeof revision !== 'number' ||
+    !Number.isSafeInteger(revision) ||
+    revision < 1
+  )
+    throw new InvalidRequest();
+  return { spaceId: owner.spaceId, actorId: owner.actorId, id, revision };
+}
+
+export async function updateMetadata(db: CatalogDatabase, target: Target, input: Input) {
+  const { action, displayName, note, value } = input;
+  if (
+    action === 'edit' &&
+    typeof displayName === 'string' &&
+    displayName.length <= 160 &&
+    typeof note === 'string' &&
+    note.length <= 4000
+  ) {
+    return editDocument(db, target, { action, displayName, note });
+  }
+  if ((action === 'archive' || action === 'favorite') && typeof value === 'boolean')
+    return editDocument(db, target, { action, value });
+  throw new InvalidRequest();
+}
+
+export async function documentDetails(env: AdminBindings, { id, spaceId, revision }: Target) {
+  const row = await env.CATALOG.prepare(
+    `SELECT layout FROM publications WHERE kind='document'
+    AND public_id=? AND space_id=? AND revision=? AND state IN ('active','disabled')`,
+  )
+    .bind(id, spaceId, revision)
+    .first<{ layout: string }>();
+  if (!row) return null;
+  if (row.layout !== 'legacy' && row.layout !== 'managed') throw new Error('Unknown layout');
+  const file = await env.DOCUMENTS.get(documentRoot(row.layout, id) + '/manifest.json');
+  const manifest = await file?.json<unknown>();
+  if (!isDocumentManifest(manifest) || manifest.id !== id)
+    throw new Error('Missing or invalid manifest');
+  return {
+    markdownBytes: manifest.source.size,
+    assetBytes: manifest.assets.reduce((sum, a) => sum + a.size, 0),
+    assetCount: manifest.assets.length,
+  };
+}

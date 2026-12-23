@@ -1,0 +1,27 @@
+{
+  "name": "@mote/admin",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "main": "./src/index.ts",
+  "types": "./src/index.ts",
+  "scripts": {
+    "build": "node ../../scripts/workers/verify.mjs admin",
+    "typecheck": "tsc -p tsconfig.json",
+    "test": "vitest run",
+    "dev": "wrangler dev --local",
+    "cf-typegen": "wrangler types"
+  },
+  "dependencies": {
+    "@mote/access": "workspace:*",
+    "@mote/core": "workspace:*",
+    "@mote/protocol": "workspace:*",
+    "@mote/storage": "workspace:*",
+    "@mote/theme": "workspace:*"
+  },
+  "devDependencies": {
+    "@cloudflare/vitest-plugin": "^1.10.3",
+    "jose": "6.3.0",
+    "wrangler": "^4.128.0"
+  }
+}

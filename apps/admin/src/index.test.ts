@@ -1,0 +1,419 @@
+import { env } from 'cloudflare:workers';
+import { createLocalJWKSet, exportJWK, generateKeyPair, SignJWT, type JWTPayload } from 'jose';
+import { beforeAll, beforeEach, expect, it, vi } from 'vitest';
+import api from '../../api/src/index.js';
+import viewer from '../../viewer/src/index.js';
+import { createAdminWorker } from './index.js';
+
+const origin = 'https://admin.mote.pub';
+const issuer = 'https://fixture.cloudflareaccess.com';
+const id = '7Vk3mQ9x2NFaP4Ls';
+const db = env.CATALOG;
+const bindings = {
+  DOCUMENTS: env.DOCUMENTS,
+  CATALOG: db,
+  MOTE_ACCESS_HOSTNAME: 'admin.mote.pub',
+  MOTE_ACCESS_ISSUER: issuer,
+  MOTE_ACCESS_AUD: 'admin-aud',
+  MOTE_ADMIN_SUBJECT: 'owner-1',
+  MOTE_SPACE_ID: 'personal',
+  MOTE_CSRF_SECRET: 'test-only-key-for-admin-csrf-session-12345',
+  MOTE_STORAGE_MODE: 'managed',
+};
+let keys: ReturnType<typeof createLocalJWKSet>;
+let pair: Awaited<ReturnType<typeof generateKeyPair>>;
+let jwt: string;
+let csrf: string;
+const worker = createAdminWorker(() => keys);
+async function sign(overrides: JWTPayload = {}) {
+  const now = Math.floor(Date.now() / 1000);
+  return new SignJWT({
+    iss: issuer,
+    sub: 'owner-1',
+    type: 'app',
+    aud: ['admin-aud'],
+    iat: now,
+    exp: now + 600,
+    ...overrides,
+  })
+    .setProtectedHeader({ alg: 'RS256', kid: 'fake' })
+    .sign(pair.privateKey);
+}
+function req(path: string, body?: unknown, headers: Record<string, string> = {}) {
+  return new Request(origin + path, {
+    method: body === undefined ? 'GET' : 'POST',
+    headers: {
+      'Cf-Access-Jwt-Assertion': jwt,
+      Origin: origin,
+      'Content-Type': 'application/json',
+      'X-Mote-CSRF': csrf,
+      ...headers,
+    },
+    body: body === undefined ? undefined : JSON.stringify(body),
+  });
+}
+const send = (body: unknown, path = '/api/documents/update') =>
+  worker.fetch(req(path, body), bindings);
+const search = async (body: unknown = {}) => {
+  const res = await send(body, '/api/documents/search');
+  expect(res.status).toBe(200);
+  return res.json<{
+    items: {
+      id: string;
+      title: string;
+      url: string;
+      displayName: string;
+      revision: number;
+      jobId: number | null;
+    }[];
+    next: string | null;
+  }>();
+};
+async function seed(docId: string, space = 'personal', state = 'active', layout = 'legacy') {
+  await db
+    .prepare(
+      `INSERT INTO publications(kind,public_id,space_id,layout,state,title,filename,bytes,updated_at)
+    VALUES ('document',?,?,?,?,'中文 Quarterly','weekly.md',1024,'2026-01-01T00:00:00.000Z')`,
+    )
+    .bind(docId, space, layout, state)
+    .run();
+}
+beforeAll(async () => {
+  pair = await generateKeyPair('RS256', { extractable: true });
+  keys = createLocalJWKSet({
+    keys: [{ ...(await exportJWK(pair.publicKey)), kid: 'fake', alg: 'RS256' }],
+  });
+  jwt = await sign();
+  const { TEST_SCHEMA } = env as unknown as { TEST_SCHEMA: string };
+  await db.batch(
+    TEST_SCHEMA.split(';')
+      .filter((s) => s.trim())
+      .map((s) => db.prepare(s)),
+  );
+});
+beforeEach(async () => {
+  await db.batch(
+    ['cleanup_jobs', 'operations', 'publications'].map((name) => db.prepare('DELETE FROM ' + name)),
+  );
+  await seed(id);
+  const html = await (await worker.fetch(req('/'), bindings)).text();
+  csrf = html.match(/name="csrf" content="([^"]+)"/)?.[1] ?? '';
+});
+
+it('only serves a private, non-embeddable shell to the verified owner', async () => {
+  const res = await worker.fetch(req('/'), bindings);
+  expect(res.status).toBe(200);
+  expect(csrf).toBeTruthy();
+  expect(res.headers.get('Cache-Control')).toBe('no-store');
+  expect(res.headers.get('Referrer-Policy')).toBe('no-referrer');
+  expect(res.headers.get('Content-Security-Policy')).toContain("frame-ancestors 'none'");
+  const html = await res.text();
+  for (const secret of [jwt, id, bindings.MOTE_CSRF_SECRET, 'owner-1'])
+    expect(html).not.toContain(secret);
+  expect(html).toContain('文档库');
+});
+
+it('denies anonymous, invalid, expired, non-owner, service and publishing credentials before body or D1', async () => {
+  const prepare = vi.fn();
+  const denied = { ...bindings, CATALOG: { prepare } as unknown as D1Database };
+  for (const token of [
+    '',
+    jwt + 'x',
+    await sign({ iss: 'https://other.cloudflareaccess.com' }),
+    await sign({ aud: 'api-aud' }),
+    await sign({ aud: ['admin-aud', 'api-aud'] }),
+    await sign({ exp: 1 }),
+    await sign({ sub: 'someone-else' }),
+    await sign({ sub: '', common_name: 'abc.access' }),
+    await sign({ common_name: 'abc.access' }),
+  ]) {
+    const request = req(
+      '/api/documents/search',
+      {},
+      {
+        'Cf-Access-Jwt-Assertion': token,
+        Authorization: 'Bearer example',
+        'Cf-Access-Authenticated-User-Email': 'owner@example.invalid',
+      },
+    );
+    const res = await worker.fetch(request, denied);
+    expect(res.status).toBe(403);
+    expect(res.headers.get('cache-control')).toBe('no-store');
+    expect(request.bodyUsed).toBe(false);
+  }
+  expect(prepare).not.toHaveBeenCalled();
+  for (const url of [
+    'https://mote.pub',
+    'https://admin.mote.pub:8000',
+    'http://admin.mote.pub',
+    'https://evil.mote.pub',
+  ]) {
+    expect(
+      (
+        await worker.fetch(
+          new Request(url, { headers: { 'Cf-Access-Jwt-Assertion': jwt } }),
+          bindings,
+        )
+      ).status,
+    ).toBe(403);
+  }
+  for (const field of [
+    'MOTE_SPACE_ID',
+    'MOTE_ADMIN_SUBJECT',
+    'MOTE_ACCESS_AUD',
+    'MOTE_CSRF_SECRET',
+  ]) {
+    expect((await worker.fetch(req('/'), { ...bindings, [field]: '' })).status).toBe(403);
+  }
+});
+
+it('scopes all searches and resolves full links locally without fetching', async () => {
+  await seed('2'.repeat(16), 'other');
+  await seed('3'.repeat(16), 'personal', 'pending');
+  const fetchSpy = vi.spyOn(globalThis, 'fetch');
+  try {
+    for (const q of [
+      '',
+      id,
+      '中文',
+      'quarterly',
+      'WEEKLY.md',
+      'https://mote.pub/' + id + '?source=link#heading',
+    ]) {
+      expect((await search({ q })).items).toMatchObject([{ id, url: 'https://mote.pub/' + id }]);
+    }
+    for (const q of [
+      'https://wrong.invalid/' + id,
+      'https://mote.pub/' + id.toLowerCase(),
+      '%',
+      '_',
+      "' OR 1=1 --",
+    ])
+      expect((await search({ q })).items).toEqual([]);
+    expect(fetchSpy).not.toHaveBeenCalled();
+  } finally {
+    fetchSpy.mockRestore();
+  }
+});
+it('uses a stable tie breaker and rejects invalid cursors', async () => {
+  for (const char of '23456789ABCDEFGHJKLMNPQRST') await seed(char.repeat(16));
+  const first = await search();
+  expect(first.items).toHaveLength(20);
+  const next = await search({ cursor: first.next });
+  expect(next.next).toBeNull();
+  expect(new Set([...first.items, ...next.items].map((row) => row.id)).size).toBe(27);
+  expect((await send({ cursor: 'invalid' }, '/api/documents/search')).status).toBe(400);
+});
+it('checks exact origin and session CSRF before reading input and locks writes during migration', async () => {
+  const invalidHeaders: Record<string, string>[] = [
+    { Origin: 'https://site.mote.pub' },
+    { Origin: 'null' },
+    { Origin: '' },
+    { 'X-Mote-CSRF': '' },
+    { 'Cf-Access-Jwt-Assertion': await sign({ jti: 'different-session' }) },
+  ];
+  for (const headers of invalidHeaders) {
+    const request = req('/api/documents/update', { action: 'archive', id, revision: 1 }, headers);
+    expect((await worker.fetch(request, bindings)).status).toBe(403);
+    expect(request.bodyUsed).toBe(false);
+  }
+  const request = req('/api/documents/update', { action: 'archive', id, revision: 1 });
+  expect(
+    (await worker.fetch(request, { ...bindings, MOTE_STORAGE_MODE: 'migrating' })).status,
+  ).toBe(403);
+  expect(request.bodyUsed).toBe(false);
+});
+
+it('keeps edits private, preserves public content and detects stale revisions', async () => {
+  const key = 'documents/' + id + '/document.md';
+  await env.DOCUMENTS.put(key, '# Original');
+  const edit = {
+    action: 'edit',
+    id,
+    revision: 1,
+    displayName: '团队周报',
+    note: '<script>fake</script>',
+  };
+  expect((await send(edit)).status).toBe(200);
+  expect((await send(edit)).status).toBe(409);
+  expect((await search({ q: '周报' })).items).toMatchObject([
+    {
+      id,
+      displayName: edit.displayName,
+      title: '中文 Quarterly',
+      note: edit.note,
+      url: 'https://mote.pub/' + id,
+      revision: 2,
+    },
+  ]);
+  expect((await send({ id, revision: 2, action: 'favorite', value: true })).status).toBe(200);
+  expect((await search({ favorite: true })).items).toHaveLength(1);
+  expect((await send({ id, revision: 3, action: 'archive', value: true })).status).toBe(200);
+  expect((await search()).items).toEqual([]);
+  expect((await search({ archived: true })).items).toMatchObject([
+    { id, state: 'active', archived: true },
+  ]);
+  expect((await send({ id, revision: 4, action: 'archive', value: false })).status).toBe(200);
+  expect(await (await env.DOCUMENTS.get(key))!.text()).toBe('# Original');
+  expect(await db.prepare('SELECT COUNT(*) AS n FROM operations').first()).toEqual({ n: 4 });
+});
+
+it('requires confirmation, protects other spaces and retries only the authorized cleanup', async () => {
+  const other = '9'.repeat(16);
+  await seed(other, 'other');
+  for (const confirmId of [undefined, '', other]) {
+    expect((await send({ action: 'delete', id, revision: 1, confirmId })).status).toBe(400);
+  }
+  expect((await send({ action: 'delete', id: other, revision: 1, confirmId: other })).status).toBe(
+    409,
+  );
+  expect((await send({ action: 'disable', id, revision: 1 })).status).toBe(200);
+  expect((await search({ state: 'disabled' })).items).toHaveLength(1);
+  expect((await send({ action: 'restore', id, revision: 2 })).status).toBe(200);
+  const key = 'documents/' + id + '/document.md';
+  await env.DOCUMENTS.put(key, '# original');
+  const losing = {
+    ...bindings,
+    DOCUMENTS: {
+      list: async () => {
+        throw new Error('R2 unavailable');
+      },
+    } as unknown as R2Bucket,
+  };
+  const deletion = { action: 'delete', id, revision: 3, confirmId: id };
+  const res = await worker.fetch(req('/api/documents/update', deletion), losing);
+  expect(res.status).toBe(202);
+  expect(await res.json()).toMatchObject({ pending: true });
+  expect((await send(deletion)).status).toBe(409);
+  const { items } = await search({ state: 'deleting' });
+  expect(items).toMatchObject([
+    {
+      id,
+      state: 'deleting',
+      jobState: 'failed',
+      attempts: 1,
+      revision: 4,
+      jobId: expect.any(Number),
+    },
+  ]);
+  const jobId = items[0]!.jobId;
+  expect((await send({ action: 'retry', id: other, revision: 4, jobId })).status).toBe(409);
+  expect(await env.DOCUMENTS.head(key)).not.toBeNull();
+  expect((await send({ action: 'retry', id, revision: 4, jobId })).status).toBe(200);
+  expect(await env.DOCUMENTS.head(key)).toBeNull();
+  expect((await search()).items).toHaveLength(0);
+  expect((await send({ action: 'restore', id, revision: 5 })).status).toBe(409);
+});
+
+it('reads sizes from the scoped manifest without exposing references or trusting client keys', async () => {
+  const other = '9'.repeat(16);
+  await seed(other, 'other');
+  const details = (id: string) =>
+    send({ id, revision: 1, layout: 'managed' }, '/api/documents/details');
+  const manifest = {
+    version: 1,
+    id,
+    createdAt: '2026-10-01T00:00:00.000Z',
+    source: { name: 'weekly.md', size: 1000, sha256: 'a'.repeat(64) },
+    assets: [
+      {
+        id: 'Aq8K3pLm92Xq',
+        size: 24,
+        contentType: 'image/png',
+        references: ['./hidden.png'],
+        sha256: 'b'.repeat(64),
+      },
+    ],
+  };
+  const key = 'documents/' + id + '/manifest.json';
+  await env.DOCUMENTS.put(key, JSON.stringify(manifest));
+  expect(await (await details(id)).json()).toEqual({
+    markdownBytes: 1000,
+    assetBytes: 24,
+    assetCount: 1,
+  });
+  expect((await details(other)).status).toBe(409);
+  await env.DOCUMENTS.put(key, JSON.stringify({ ...manifest, id: other }));
+  expect((await details(id)).status).toBe(503);
+});
+
+it('permits read-only migration, rejects invalid configurations and never uploads', async () => {
+  const readOnly = { ...bindings, MOTE_STORAGE_MODE: 'migrating' };
+  const shell = await worker.fetch(req('/'), readOnly);
+  expect(await shell.text()).toContain('data-writable="false"');
+  const list = await worker.fetch(req('/api/documents/search', {}), readOnly);
+  expect(list.status).toBe(200);
+  expect(list.headers.get('Access-Control-Allow-Origin')).toBeNull();
+  expect(list.headers.get('Cache-Control')).toBe('no-store');
+  expect((await worker.fetch(req('/'), { ...bindings, MOTE_STORAGE_MODE: 'r2' })).status).toBe(403);
+  for (const field of ['CATALOG', 'DOCUMENTS']) {
+    expect((await worker.fetch(req('/'), { ...bindings, [field]: undefined })).status).toBe(503);
+  }
+  expect((await send({}, '/api/v1/publish')).status).toBe(404);
+  expect((await worker.fetch(req('/api/documents/update'), bindings)).status).toBe(404);
+  const request = req('/api/documents/search', {}, { Origin: 'https://site.mote.pub' });
+  expect((await worker.fetch(request, bindings)).status).toBe(403);
+  expect(request.bodyUsed).toBe(false);
+});
+it('rejects malformed writes without touching the catalog', async () => {
+  for (const value of [
+    [],
+    null,
+    'text',
+    { action: 'archive', id, revision: 1, value: 1 },
+    { action: 'edit', id, revision: 1, displayName: 'x', note: 'x'.repeat(4001) },
+    { action: 'edit', id, revision: 1, displayName: 'x', note: 'x'.repeat(32768) },
+    { action: 'retry', id, revision: 1, jobId: -1 },
+    { action: 'delete', id: '../documents', revision: 1, confirmId: '../documents' },
+    { action: 'disable', id, revision: 1.5 },
+  ]) {
+    const response = await send(value);
+    expect(response.status).toBe(400);
+    expect(response.headers.get('Cache-Control')).toBe('no-store');
+  }
+  expect((await search()).items).toMatchObject([{ id, revision: 1 }]);
+});
+
+it('manages an automation publication through the public viewer without changing its contents', async () => {
+  const form = new FormData();
+  form.append(
+    'document',
+    new File(['# Automation report'], 'report.md', { type: 'text/markdown' }),
+  );
+  form.append('manifest', JSON.stringify({ version: 1, entry: 'report.md', assets: [] }));
+  const response = await api.fetch(
+    new Request('https://mote.pub/api/v1/publish', {
+      method: 'POST',
+      headers: { Authorization: 'Bearer fixture-only' },
+      body: form,
+    }),
+    {
+      CATALOG: db,
+      DOCUMENTS: env.DOCUMENTS,
+      MOTE_STORAGE_MODE: 'managed',
+      VIEWER_BASE_URL: 'https://mote.pub',
+      MOTE_TOKEN: 'fixture-only',
+      MOTE_PUBLISHERS: JSON.stringify({ spaceId: 'personal', actors: { token: 'automation' } }),
+    },
+  );
+  expect(response.status).toBe(201);
+  const { id: published, url } = await response.json<{ id: string; url: string }>();
+  const read = () => viewer.fetch(new Request(url), bindings);
+  const original = await (await read()).text();
+  expect(original).toContain('Automation report');
+  const { items } = await search({ q: url });
+  expect(items).toMatchObject([{ id: published, title: 'Automation report', revision: 2 }]);
+  const update = (revision: number, action: string, fields: Record<string, unknown> = {}) =>
+    send({ id: published, revision, action, ...fields });
+  expect((await update(2, 'edit', { displayName: 'internal', note: 'private' })).status).toBe(200);
+  expect(await (await read()).text()).toBe(original);
+  expect((await update(3, 'disable')).status).toBe(200);
+  expect((await read()).status).toBe(404);
+  expect((await update(4, 'restore')).status).toBe(200);
+  expect(await (await read()).text()).toBe(original);
+  expect((await update(5, 'delete', { confirmId: published })).status).toBe(200);
+  expect((await read()).status).toBe(404);
+  expect(
+    (await env.DOCUMENTS.list({ prefix: 'managed/documents/' + published + '/' })).objects,
+  ).toHaveLength(0);
+});

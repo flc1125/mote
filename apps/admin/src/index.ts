@@ -1,0 +1,112 @@
+import type { KeyResolver } from '@mote/access';
+import { createOwnerVerifier, type AdminBindings } from './auth.js';
+import {
+  documentDetails,
+  documentTarget,
+  InvalidRequest,
+  searchPublications,
+  updateMetadata,
+  type Input,
+} from './catalog.js';
+import { manageAccess } from './lifecycle.js';
+import { page } from './page.js';
+
+const privateHeaders = {
+  'Cache-Control': 'no-store',
+  'Referrer-Policy': 'no-referrer',
+  'X-Frame-Options': 'DENY',
+  'Cross-Origin-Resource-Policy': 'same-origin',
+  'Cross-Origin-Opener-Policy': 'same-origin',
+  'X-Content-Type-Options': 'nosniff',
+  'X-Robots-Tag': 'noindex, nofollow, noarchive',
+  'Content-Security-Policy': "default-src 'none'; frame-ancestors 'none'; base-uri 'none'",
+};
+function json(status: number, value: unknown = { error: status }) {
+  return Response.json(value, { status, headers: privateHeaders });
+}
+
+async function readInput(request: Request): Promise<Input> {
+  if (
+    request.headers.get('Content-Type')?.split(';')[0]?.trim().toLowerCase() !==
+      'application/json' ||
+    !request.body
+  )
+    throw new InvalidRequest();
+  const reader = request.body.getReader();
+  const buffer = new Uint8Array(32768);
+  let length = 0;
+  while (true) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    if (length + value.length > buffer.length) {
+      await reader.cancel();
+      throw new InvalidRequest();
+    }
+    buffer.set(value, length);
+    length += value.length;
+  }
+  try {
+    const input: unknown = JSON.parse(
+      new TextDecoder('utf-8', { fatal: true, ignoreBOM: false }).decode(
+        buffer.subarray(0, length),
+      ),
+    );
+    if (input && typeof input === 'object' && !Array.isArray(input)) return input as Input;
+  } catch {
+    /* invalid input */
+  }
+  throw new InvalidRequest();
+}
+
+export function createAdminWorker(keys?: KeyResolver) {
+  const verify = createOwnerVerifier(keys);
+  return {
+    async fetch(request: Request, env: AdminBindings): Promise<Response> {
+      try {
+        const owner = await verify(request, env);
+        if (!owner) return json(403);
+        if (!env.CATALOG || !env.DOCUMENTS) return json(503);
+        const { pathname } = new URL(request.url);
+        if (pathname === '/' && request.method === 'GET') {
+          const nonce = crypto.randomUUID();
+          return new Response(page(nonce, await owner.csrf(), owner.writable), {
+            headers: {
+              ...privateHeaders,
+              'Content-Type': 'text/html; charset=utf-8',
+              'Content-Security-Policy': `default-src 'none'; script-src 'nonce-${nonce}'; style-src 'nonce-${nonce}'; img-src data:; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'`,
+            },
+          });
+        }
+        if (request.method !== 'POST') return json(404);
+        if (!(await owner.allowsPost())) return json(403);
+        if (pathname === '/api/documents/search') {
+          return json(
+            200,
+            await searchPublications(env.CATALOG, owner.spaceId, await readInput(request)),
+          );
+        }
+        if (pathname === '/api/documents/details') {
+          const result = await documentDetails(
+            env,
+            documentTarget(owner, await readInput(request)),
+          );
+          return result ? json(200, result) : json(409);
+        }
+        if (pathname !== '/api/documents/update') return json(404);
+        if (!owner.writable) return json(403);
+        const input = await readInput(request);
+        const target = documentTarget(owner, input);
+        const { action } = input;
+        const result =
+          action === 'edit' || action === 'archive' || action === 'favorite'
+            ? await updateMetadata(env.CATALOG, target, input)
+            : await manageAccess(env, target, input);
+        if (!result) return json(409);
+        return json('pending' in result && result.pending ? 202 : 200, result);
+      } catch (error) {
+        return json(error instanceof InvalidRequest ? 400 : 503);
+      }
+    },
+  } satisfies ExportedHandler<AdminBindings>;
+}
+export default createAdminWorker();

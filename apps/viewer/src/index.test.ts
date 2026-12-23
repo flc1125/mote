@@ -1,3 +1,4 @@
+import { changeAccess, editDocument, resumeCleanup } from '@mote/storage';
 import { env, exports } from 'cloudflare:workers';
 import { beforeAll, describe, expect, it, vi } from 'vitest';
 
@@ -437,6 +438,101 @@ describe('public homepage and branding', () => {
 
 describe('catalog visibility', () => {
   const db = (env as unknown as { TEST_CATALOG: D1Database }).TEST_CATALOG;
+  it('rechecks warmed documents, images and request variants through archive, withdrawal and deletion', async () => {
+    const db = (env as unknown as { TEST_LIFECYCLE: D1Database }).TEST_LIFECYCLE;
+    const schema = (env as unknown as { TEST_SCHEMA: string }).TEST_SCHEMA;
+    await db.batch(
+      schema
+        .split(';')
+        .filter((s) => s.trim())
+        .map((s) => db.prepare(s)),
+    );
+    await seedBundle();
+    const target = { spaceId: 'personal', actorId: 'owner', id: ID, revision: 1 };
+    await db
+      .prepare(
+        "INSERT INTO publications(kind,public_id,space_id,layout,state) VALUES('document',?,'personal','legacy','active')",
+      )
+      .bind(ID)
+      .run();
+    // Model the pre-Worker cache switch with the Viewer allowlist and a real
+    // local cache. Leave the original R2-mode entries hot throughout cutover.
+    const { TEST_EARLY_CACHE: earlyCache } = env as unknown as {
+      TEST_EARLY_CACHE: Record<string, boolean>;
+    };
+    const cache = await caches.open('viewer-cutover');
+    const fetchThroughCache = async (request: Request, mode: string) => {
+      if (earlyCache[mode]) {
+        const hit = await cache.match(request);
+        if (hit) return hit;
+      }
+      return viewer.fetch(request, {
+        DOCUMENTS: env.DOCUMENTS,
+        MOTE_STORAGE_MODE: mode,
+        CATALOG: db,
+      });
+    };
+    const urls = ['', '/a/' + ASSET_ID].map((path) => 'https://example.com/' + ID + path);
+    for (const url of urls) {
+      const original = await fetchThroughCache(new Request(url), 'r2');
+      expect(original.status).toBe(200);
+      original.headers.set('X-Test-Cache', 'warm');
+      await cache.put(new Request(url), original);
+      const hit = await fetchThroughCache(new Request(url), 'r2');
+      expect(hit.headers.get('X-Test-Cache')).toBe('warm');
+      await hit.arrayBuffer();
+    }
+    const check = async (status: number, mode = 'managed') => {
+      for (const path of ['', '/a/' + ASSET_ID]) {
+        for (const method of ['GET', 'HEAD']) {
+          for (const [index, headers] of (
+            [
+              {},
+              { 'If-None-Match': '*' },
+              { 'If-Modified-Since': 'Tue, 22 Dec 2037 12:00:00 GMT' },
+              { Range: 'bytes=0-1' },
+            ] as HeadersInit[]
+          ).entries()) {
+            const url = 'https://example.com/' + ID + path + (index ? '?cached=1' : '');
+            const res = await fetchThroughCache(new Request(url, { method, headers }), mode);
+            expect(res.headers.has('X-Test-Cache')).toBe(false);
+            expect(res.status).toBe(status);
+            expect(res.headers.get('Cache-Control')).toBe('no-store');
+            expect(res.headers.get('Cloudflare-CDN-Cache-Control')).toBeNull();
+            if (status === 404) expect(await res.text()).toBe('404 Not Found');
+            else await res.arrayBuffer();
+          }
+        }
+      }
+    };
+    await check(200);
+    await editDocument(db, target, { action: 'archive', value: true });
+    await check(200);
+    target.revision++;
+    await changeAccess(db, target, 'disable');
+    await check(404);
+    target.revision++;
+    await changeAccess(db, target, 'restore');
+    await check(200);
+    target.revision++;
+    const deletion = await changeAccess(db, target, 'delete');
+    await check(404);
+    target.revision++;
+    await resumeCleanup(db, env.DOCUMENTS, deletion!.jobId!, target);
+    await seedBundle();
+    await check(404, 'migrating');
+    for (const url of urls) {
+      const stale = await cache.match(new Request(url));
+      expect(stale?.headers.get('X-Test-Cache')).toBe('warm');
+      await stale?.arrayBuffer();
+    }
+    const malformed = await viewer.fetch(new Request('https://example.com/bad'), {
+      DOCUMENTS: env.DOCUMENTS,
+      MOTE_STORAGE_MODE: 'managed',
+      CATALOG: db,
+    });
+    expect(malformed.headers.get('Cache-Control')).toBe('no-store');
+  });
   it.each(['GET', 'HEAD'])('gates both Markdown and assets on %s', async (method) => {
     await seedBundle();
     await db

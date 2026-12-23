@@ -1,3 +1,10 @@
+import { sha256Hex } from '@mote/core';
+
+// Keep the capability itself out of completed deletions, while still reserving its ID.
+export async function documentTombstone(id: string) {
+  return 'deleted:' + (await sha256Hex(new TextEncoder().encode(id)));
+}
+
 // Structural types keep Worker globals out of the Node CLI and MCP adapters.
 interface WriteResult {
   meta: { changes: number };
@@ -6,6 +13,7 @@ interface Statement {
   bind(...values: unknown[]): Statement;
   first<T>(): Promise<T | null>;
   run(): Promise<WriteResult>;
+  all<T>(): Promise<{ results: T[] }>;
 }
 
 export interface CatalogDatabase {
@@ -20,8 +28,11 @@ export function createCatalog(db: Pick<CatalogDatabase, 'prepare'>) {
   return {
     async lookupPublication(kind: 'document' | 'site', id: string): Promise<Lookup> {
       const row = await db
-        .prepare('SELECT state, layout FROM publications WHERE kind = ? AND public_id = ?')
-        .bind(kind, id)
+        .prepare(
+          `SELECT state, layout FROM publications WHERE kind = ? AND public_id IN (?,?)
+          ORDER BY state='deleted' DESC LIMIT 1`,
+        )
+        .bind(kind, id, kind === 'document' ? await documentTombstone(id) : id)
         .first<{ state: string; layout: Layout }>();
       if (row === null) return { status: 'missing' };
       if (row.state !== 'active') return { status: 'hidden' };
