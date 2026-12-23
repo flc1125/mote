@@ -4,6 +4,7 @@ import { parseArgs } from 'node:util';
 
 import packageJson from '../package.json' with { type: 'json' };
 
+import { isSiteId } from '@mote/core';
 import { buildBundle } from './bundle.js';
 import { buildSiteBundle } from './site-bundle.js';
 import { publishBundle, publishSite } from './client.js';
@@ -61,6 +62,7 @@ Options:
   --token <token>             Publish token (env: MOTE_TOKEN)
   --auth-mode <mode>          token | oauth | service (env: MOTE_AUTH_MODE)
   --json                      Machine-readable output (document or site)
+  --site <site-id>            Replace an existing site with this HTML file or directory
   --no-assets                 Do not upload local images (Markdown only)
   --verbose                   Show progress even when stderr is redirected
   -h, --help                  Show this help
@@ -129,6 +131,7 @@ export async function run(argv: string[], io: CliIO, deps: RunDeps = {}): Promis
         offline: { type: 'boolean', default: false },
         json: { type: 'boolean', default: false },
         verbose: { type: 'boolean', default: false },
+        site: { type: 'string', multiple: true },
         'no-assets': { type: 'boolean', default: false },
         help: { type: 'boolean', short: 'h', default: false },
         version: { type: 'boolean', short: 'v', default: false },
@@ -144,6 +147,15 @@ export async function run(argv: string[], io: CliIO, deps: RunDeps = {}): Promis
       return 0;
     }
 
+    const siteId = values.site?.[0];
+    if (
+      values.site &&
+      (values.site.length !== 1 ||
+        !isSiteId(siteId) ||
+        positionals[0] === 'auth' ||
+        positionals[0] === 'login')
+    )
+      throw new CliError('--site requires one valid site ID and a publish command');
     const json = values.json;
     const verbose = values.verbose && !json;
 
@@ -295,6 +307,10 @@ export async function run(argv: string[], io: CliIO, deps: RunDeps = {}): Promis
       return 0;
     }
     const file = extractPublishInput(positionals);
+    const input = await lstat(resolve(file)).catch(() => null);
+    const isSite = input?.isDirectory() || /\.html?$/i.test(file);
+    if (siteId !== undefined && !isSite)
+      throw new CliError('--site requires an HTML file or site directory');
     const auth = await prepareAuth(config, store, deps.fetchImpl);
 
     const showProgress = !json && (Boolean(io.stderrIsTTY) || verbose);
@@ -309,8 +325,7 @@ export async function run(argv: string[], io: CliIO, deps: RunDeps = {}): Promis
       authMode: auth.mode,
       fetchImpl: deps.fetchImpl,
     };
-    const input = await lstat(resolve(file)).catch(() => null);
-    if (input?.isDirectory() || /\.html?$/i.test(file)) {
+    if (isSite) {
       if (values['no-assets']) throw new CliError('--no-assets is only available for Markdown');
       const site = await buildSiteBundle(file);
       if (showProgress) {
@@ -324,7 +339,7 @@ export async function run(argv: string[], io: CliIO, deps: RunDeps = {}): Promis
         for (const path of site.excluded) progress('  ' + terminalText(path));
         progress('Publishing…');
       }
-      const result = await publishSite(options, site);
+      const result = await publishSite(options, site, siteId);
       if (json) io.stdout(JSON.stringify(result));
       else
         io.stdout(

@@ -1,15 +1,18 @@
-import { readFile } from 'node:fs/promises';
+import { testSchema } from '../test-schema.js';
 import { Miniflare } from 'miniflare';
 import type { LegacyBucket } from './backfill.js';
 import type { CatalogDatabase } from './catalog.js';
 
 interface TestBucket extends LegacyBucket {
-  put(key: string, value: string | Uint8Array): Promise<unknown>;
+  put(
+    key: string,
+    value: string | Uint8Array,
+    options?: { onlyIf: { etagDoesNotMatch: string } },
+  ): Promise<unknown>;
   delete(key: string | string[]): Promise<void>;
 }
 
 export async function openTestDatabase() {
-  const sql = await readFile(new URL('../migrations/0001_catalog.sql', import.meta.url), 'utf8');
   const mf = new Miniflare({
     modules: true,
     script: 'export default {}',
@@ -21,7 +24,7 @@ export async function openTestDatabase() {
     DOCUMENTS: TestBucket;
   }>();
   await db.batch(
-    sql
+    testSchema
       .split(';')
       .filter((s) => s.trim())
       .map((s) => db.prepare(s)),

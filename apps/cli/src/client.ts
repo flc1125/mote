@@ -1,5 +1,11 @@
 import type { SiteBundle } from './site-bundle.js';
-import { PUBLISH_PATH, SITE_PUBLISH_PATH, isSitePublishResult } from '@mote/protocol';
+import { isSiteId } from '@mote/core';
+import {
+  PUBLISH_PATH,
+  SITE_PUBLISH_PATH,
+  siteDeploymentPath,
+  isSitePublishResult,
+} from '@mote/protocol';
 
 import type { Bundle } from './bundle.js';
 import { CliError } from './errors.js';
@@ -76,7 +82,7 @@ export async function publishSite(
   siteId?: string,
 ): Promise<SitePublishResult> {
   // An explicit target must never fall back to creating another site.
-  if (siteId !== undefined) throw new CliError('Site updates are not supported yet');
+  if (siteId !== undefined && !isSiteId(siteId)) throw new CliError('Invalid site ID');
   const form = new FormData();
   form.append('manifest', JSON.stringify(bundle.manifest));
   for (const file of bundle.files) {
@@ -85,12 +91,17 @@ export async function publishSite(
       new File([file.bytes as Uint8Array<ArrayBuffer>], file.field, { type: file.contentType }),
     );
   }
-  const response = await upload(options, SITE_PUBLISH_PATH, form);
+  const path = siteId === undefined ? SITE_PUBLISH_PATH : siteDeploymentPath(siteId);
+  const response = await upload(options, path, form);
   try {
     const result: unknown = await response.json();
-    if (!isSitePublishResult(result) || result.version !== 1) throw new Error();
-    const { siteId, url, deploymentId, version } = result;
-    return { siteId, url, deploymentId, version };
+    if (
+      !isSitePublishResult(result) ||
+      (siteId === undefined ? result.version !== 1 : result.siteId !== siteId || result.version < 2)
+    )
+      throw new Error();
+    const { url, deploymentId, version } = result;
+    return { siteId: result.siteId, url, deploymentId, version };
   } catch {
     throw new CliError('invalid site response; outcome unknown, upload was not retried');
   }
@@ -129,6 +140,11 @@ async function upload(
           ? 'UNAUTHORIZED: run mote auth login; upload was not retried'
           : 'UNAUTHORIZED: check the configured publishing credentials',
       );
+    if (path !== PUBLISH_PATH && (response.status === 408 || response.status >= 500)) {
+      throw new CliError(
+        `HTTP ${response.status}, site publication outcome unknown. Upload was not retried.`,
+      );
+    }
     throw new CliError(`publish failed: HTTP ${response.status}; upload was not retried`);
   }
 

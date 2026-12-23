@@ -9,6 +9,8 @@ import {
 import { ErrorCode, isSiteUpload, type SiteUpload } from '@mote/protocol';
 import {
   createSite,
+  siteUpdateTarget,
+  updateSite,
   type CatalogDatabase,
   type PublicationActor,
   type PreparedSiteFile,
@@ -129,18 +131,27 @@ async function prepareSite(form: FormData) {
   return files;
 }
 
-export async function publishNewSite(
+export async function publishSiteRequest(
   request: Request,
   bucket: R2Bucket,
   db: CatalogDatabase,
   actor: PublicationActor,
   domain: string,
+  siteId?: string,
 ) {
+  // Pin the revision before reading the upload. Concurrent requests based on
+  // the same revision must never silently replace one another.
+  const target = siteId === undefined ? null : await siteUpdateTarget(db, actor, domain, siteId);
+  if (siteId !== undefined && !target) throw new PublishError(ErrorCode.NotFound, 'site not found');
   const files = await prepareSite(await parseForm(request));
   const operationId = crypto.randomUUID();
   try {
-    return await createSite(db, bucket, actor, domain, operationId, files);
-  } catch {
+    if (!target) return await createSite(db, bucket, actor, domain, operationId, files);
+    const published = await updateSite(db, bucket, target, operationId, files);
+    if (!published) throw new PublishError(ErrorCode.Conflict, 'site changed during upload');
+    return published;
+  } catch (error) {
+    if (error instanceof PublishError) throw error;
     console.error(JSON.stringify({ event: 'site_publish_unconfirmed', operationId }));
     throw new PublishError(
       ErrorCode.InternalError,

@@ -1,11 +1,12 @@
 import { isSiteDomain } from '@mote/core';
-import { publishNewSite } from './sites.js';
+import { publishSiteRequest } from './sites.js';
 import {
   ERROR_HTTP_STATUS,
   ErrorCode,
   errorResponse,
   PUBLISH_PATH,
   SITE_PUBLISH_PATH,
+  deploymentSiteId,
   type PublishResponse,
 } from '@mote/protocol';
 
@@ -79,8 +80,10 @@ async function handleRequest(
     return new Response('{"status":"ok"}', { status: 200, headers: JSON_HEADERS });
   }
 
+  const siteId = deploymentSiteId(pathname);
+  const siteRequest = pathname === SITE_PUBLISH_PATH || siteId !== undefined;
   if (
-    pathname !== SITE_PUBLISH_PATH &&
+    !siteRequest &&
     pathname !== PUBLISH_PATH &&
     pathname !== '/api/mcp' &&
     pathname !== '/api/auth/session'
@@ -105,7 +108,7 @@ async function handleRequest(
     target = { mode: storage.mode, db: storage.db, actor: { ...actor, actorKind: publisher.kind } };
   }
 
-  if (pathname === SITE_PUBLISH_PATH) {
+  if (siteRequest) {
     if (request.method !== 'POST')
       return new Response(null, { status: 405, headers: { ...JSON_HEADERS, Allow: 'POST' } });
     const domain = env.MOTE_SITE_DOMAIN;
@@ -116,7 +119,14 @@ async function handleRequest(
     ) {
       return errorJson(ErrorCode.Forbidden, 'site publishing is disabled');
     }
-    const result = await publishNewSite(request, env.DOCUMENTS, target.db, target.actor, domain);
+    const result = await publishSiteRequest(
+      request,
+      env.DOCUMENTS,
+      target.db,
+      target.actor,
+      domain,
+      siteId,
+    );
     return Response.json(result, { status: 201, headers: JSON_HEADERS });
   }
 

@@ -18,6 +18,7 @@ import { promisify } from 'node:util';
 import { Miniflare } from 'miniflare';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
+import { testSchema } from '../../../packages/storage/test-schema.js';
 import { MAX_MARKDOWN_BYTES } from '@mote/core';
 
 import apiWorker from '../../api/src/index.js';
@@ -67,12 +68,8 @@ beforeAll(async () => {
   bucket = (await mf.getR2Bucket('DOCUMENTS')) as unknown as R2Bucket;
 
   db = (await mf.getD1Database('CATALOG')) as unknown as CatalogDatabase;
-  const schema = await readFile(
-    new URL('../../../packages/storage/migrations/0001_catalog.sql', import.meta.url),
-    'utf8',
-  );
   await db.batch(
-    schema
+    testSchema
       .split(';')
       .filter((s) => s.trim())
       .map((s) => db.prepare(s)),
@@ -93,7 +90,7 @@ beforeAll(async () => {
         });
         const response = await apiWorker.fetch(
           request,
-          req.url === '/api/v1/sites'
+          req.url?.startsWith('/api/v1/sites')
             ? {
                 ...apiEnv,
                 CATALOG: db,
@@ -661,6 +658,32 @@ describe('static site publication', () => {
       MOTE_STORAGE_MODE: 'managed',
       MOTE_SITE_DOMAIN: 'mote.pub',
     });
+  it('replaces a directory with a single HTML and back on the same host', async () => {
+    const folder = dirname(await makeDoc({ 'index.html': 'v1', 'old.js': 'one' }));
+    const url = await publish(folder);
+    const id = new URL(url).hostname.split('.')[0]!;
+    const single = dirname(await makeDoc({ 'next.html': 'v2' }));
+    for (const [input, version] of [
+      [join(single, 'next.html'), 2],
+      [folder, 3],
+    ] as const) {
+      const response = await runCli([
+        'publish',
+        input,
+        '--site',
+        id,
+        '--api',
+        apiUrl,
+        '--token',
+        TOKEN,
+        '--json',
+      ]);
+      expect(response.code, response.err).toBe(0);
+      expect(JSON.parse(response.out)).toMatchObject({ url, siteId: id, version });
+      expect(await (await read(url)).text()).toBe(version === 2 ? 'v2' : 'v1');
+      expect((await read(url + '/old.js')).status).toBe(version === 2 ? 404 : 200);
+    }
+  });
   it('keeps a standalone HTML byte-for-byte and never infers sibling assets', async () => {
     const html = '<h1>你好</h1><script>window.active=1</script>';
     const dir = dirname(await makeDoc({ 'report.html': html, 'app.js': 'alert(1)' }));

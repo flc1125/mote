@@ -39,6 +39,10 @@ to replay. A successful partial run reports `complete: false`.
 
 1. Prepare a dedicated D1 database per environment using the
    [catalog migration](../../packages/storage/migrations/0001_catalog.sql).
+   Before enabling site updates or rollbacks, also apply
+   `packages/storage/migrations/0002_site_versions.sql`.
+   This adds a nullable expected revision to the operation log. Existing rows
+   remain valid and do not require a backfill.
    Review `storage.databaseId`, `storage.databaseName`, `storage.spaceId`,
    `storage.api` and `storage.viewer` in [targets.json](../workers/targets.json)
    together with the corresponding Wrangler bindings. Remote targets require a

@@ -1,6 +1,8 @@
 import { env } from 'cloudflare:workers';
 import { createLocalJWKSet, exportJWK, generateKeyPair, SignJWT, type JWTPayload } from 'jose';
 import { beforeAll, beforeEach, expect, it, vi } from 'vitest';
+import { createSite, siteUpdateTarget, updateSite } from '@mote/storage';
+import { sha256Hex } from '@mote/core';
 import api from '../../api/src/index.js';
 import viewer from '../../viewer/src/index.js';
 import { createAdminWorker } from './index.js';
@@ -92,9 +94,12 @@ beforeAll(async () => {
   );
 });
 beforeEach(async () => {
-  await db.batch(
-    ['cleanup_jobs', 'operations', 'publications'].map((name) => db.prepare('DELETE FROM ' + name)),
-  );
+  await db.batch([
+    db.prepare('UPDATE sites SET current_deployment=NULL'),
+    ...['cleanup_jobs', 'operations', 'deployments', 'sites', 'publications'].map((name) =>
+      db.prepare('DELETE FROM ' + name),
+    ),
+  ]);
   await seed(id);
   const html = await (await worker.fetch(req('/'), bindings)).text();
   csrf = html.match(/name="csrf" content="([^"]+)"/)?.[1] ?? '';
@@ -416,4 +421,69 @@ it('manages an automation publication through the public viewer without changing
   expect(
     (await env.DOCUMENTS.list({ prefix: 'managed/documents/' + published + '/' })).objects,
   ).toHaveLength(0);
+});
+
+it('allows only the authenticated owner with a session-bound same-origin request to roll back a site', async () => {
+  const actor = { spaceId: 'personal', actorId: 'builder', actorKind: 'service' } as const;
+  const path = '/api/sites/rollback';
+  const bucket = bindings.DOCUMENTS;
+  async function files(text: string) {
+    const bytes = new TextEncoder().encode(text);
+    return [
+      {
+        path: 'index.html',
+        bytes,
+        contentType: 'text/html' as const,
+        size: bytes.length,
+        sha256: await sha256Hex(bytes),
+      },
+    ];
+  }
+  const { siteId, deploymentId } = await createSite(
+    db,
+    bucket,
+    actor,
+    'mote.pub',
+    crypto.randomUUID(),
+    await files('old'),
+  );
+  const target = await siteUpdateTarget(db, actor, 'mote.pub', siteId);
+  await updateSite(db, bucket, target!, crypto.randomUUID(), await files('new'));
+  const input = { siteId, deploymentId, revision: target!.revision + 1 };
+  const restricted: Record<string, string>[] = [
+    { 'Cf-Access-Jwt-Assertion': '', Authorization: 'Bearer token' },
+    { 'Cf-Access-Jwt-Assertion': await sign({ sub: 'user-2' }) },
+    { 'Cf-Access-Jwt-Assertion': await sign({ sub: '', common_name: 'service.access' }) },
+    { 'Cf-Access-Jwt-Assertion': await sign({ aud: 'api-aud' }) },
+    { Origin: 'https://' + siteId + '.mote.pub' },
+    { 'X-Mote-CSRF': '' },
+  ];
+  for (const headers of restricted) {
+    const request = req(path, input, headers);
+    expect((await worker.fetch(request, bindings)).status).toBe(403);
+    expect(request.bodyUsed).toBe(false);
+  }
+  expect(
+    (await worker.fetch(req(path, input), { ...bindings, MOTE_STORAGE_MODE: 'migrating' })).status,
+  ).toBe(403);
+  expect((await worker.fetch(req(path), bindings)).status).toBe(404);
+  for (const diff of [
+    { siteId: 'bad' },
+    { deploymentId: 'bad' },
+    { revision: '1' },
+    { revision: 0 },
+  ]) {
+    expect((await send({ ...input, ...diff }, path)).status).toBe(400);
+  }
+  expect((await send({ ...input, revision: input.revision - 1 }, path)).status).toBe(409);
+  const res = await send(input, path);
+  expect(res.status).toBe(200);
+  expect(res.headers.get('Cache-Control')).toBe('no-store');
+  expect(await res.json()).toMatchObject({
+    siteId,
+    deploymentId,
+    version: 1,
+    revision: input.revision + 1,
+  });
+  expect((await send(input, path)).status).toBe(409);
 });

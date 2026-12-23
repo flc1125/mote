@@ -197,6 +197,14 @@ documents/{document-id}/
 - 每个文件最多 10 MiB，最多 200 个文件，合计最多 20 MiB。按最终路径分别计入入口及所有文件的实际字节。清单文本最多 2 MiB，含 multipart 封装的完整请求另限 22 MiB，无 Content-Length 时同样执行。超限返回 413 `BUNDLE_TOO_LARGE`。
 - 清单和部署提交成功后返回 201，JSON 包含 `siteId`、`url`、`deploymentId` 和 `version`，首版为 1。站点地址为 `https://<site-id>.<domain>`。预览使用独立标识 `v-<preview-id>`。新建响应不返回预览标识。结果未知时重试可能创建另一个站点。
 
+## 更新静态站点
+
+`POST /api/v1/sites/<site-id>/deployments` 使用和新建相同的 multipart 字段与限额。每次提交完整目录或单文件。成功返回 201 和相同的 `siteId`、`url`，以及新的 `deploymentId` 和递增的 `version`。限额只计算本次快照。
+
+- 身份和空间来自服务端凭据映射。同一空间内其他已授权凭据可继续发布，操作记录保留实际发布者。未授权身份返回 401。未启用 Site 或 Origin 不符时返回 403。
+- 目标不存在、已停用、属于其他空间或环境时统一返回 404 `NOT_FOUND`。未通过授权前不读取上传内容。显式更新失败不会创建其他站点。
+- 上传前读取站点修订号。更新或回滚先行生效时，落后的操作返回 409 `CONFLICT`。客户端收到冲突或超时应先核对版本，避免重复发布。
+
 ## 公开访问（Viewer）
 
 | 路由                                   | 说明                                                                                                               |

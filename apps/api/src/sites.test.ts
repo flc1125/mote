@@ -1,6 +1,6 @@
 import { expect, it, vi } from 'vitest';
 import { isSiteManifest, isSitePublishResult, type SitePublishResult } from '@mote/protocol';
-import worker from './index.js';
+import worker, { createApiWorker } from './index.js';
 import { managedEnv } from './test-catalog.js';
 import { TEST_PUBLISH_TOKEN } from './test-token.js';
 
@@ -311,3 +311,162 @@ it('never overwrites a snapshot key, even when an object already exists before a
   expect(res.status).toBe(500);
   expect(await (await env.DOCUMENTS.get(key))!.text()).toBe('original');
 });
+
+function update(siteId: string, body = form(), authorization = token) {
+  return new Request(endpoint + '/' + siteId + '/deployments', {
+    method: 'POST',
+    headers: { Authorization: authorization },
+    body,
+  });
+}
+
+async function seedSite(env: Awaited<ReturnType<typeof config>>) {
+  const result = await worker.fetch(request(form()), env);
+  expect(result.status).toBe(201);
+  return result.json<SitePublishResult>();
+}
+
+it('lets a different authorized service update an existing site in the same space and audits both actors', async () => {
+  const env = await config();
+  const first = await seedSite(env);
+  const other = createApiWorker(async () => ({ kind: 'service', subject: 'pipeline' }));
+  const bindings = {
+    ...env,
+    MOTE_PUBLISHERS: JSON.stringify({
+      spaceId: 'personal',
+      actors: { 'service:pipeline': 'builder' },
+    }),
+  };
+  const second = await other.fetch(
+    update(first.siteId, form([['index.html', 'new', 'text/html']]), ''),
+    bindings,
+  );
+  expect(second.status).toBe(201);
+  const result = await second.json<SitePublishResult>();
+  expect(result).toEqual({ ...first, deploymentId: expect.any(String), version: 2 });
+  expect(result.deploymentId).not.toBe(first.deploymentId);
+  const record = await env.CATALOG.prepare(
+    `SELECT p.actor_id creator,p.revision,p.bytes,d.actor_id publisher,o.actor_kind,o.actor_id,o.previous_version,o.next_version,o.result,o.expected_revision
+    FROM publications p JOIN sites s ON s.site_id=p.public_id JOIN deployments d ON d.site_id=s.site_id AND d.deployment_id=s.current_deployment
+    JOIN operations o ON o.publication_id=p.id AND o.next_version=d.deployment_id WHERE p.public_id=?`,
+  )
+    .bind(first.siteId)
+    .first();
+  expect(record).toMatchObject({
+    creator: 'automation',
+    publisher: 'builder',
+    actor_kind: 'service',
+    actor_id: 'builder',
+    revision: 3,
+    expected_revision: 2,
+    bytes: 3,
+    previous_version: first.deploymentId,
+    next_version: result.deploymentId,
+    result: 'committed',
+  });
+  const revoked = update(first.siteId);
+  expect((await other.fetch(revoked, env)).status).toBe(401);
+  expect(revoked.bodyUsed).toBe(false);
+});
+
+it('rejects unavailable, unauthorized or foreign sites before reading the body without creating another site', async () => {
+  const env = await config();
+  const site = await seedSite(env);
+  const count = () => env.CATALOG.prepare('SELECT count(*) n FROM operations').first();
+  const start = await count();
+  const otherSpace = JSON.stringify({ spaceId: 'other', actors: { token: 'automation' } });
+  for (const [target, diff, credential, status] of [
+    [site.siteId, {}, '', 401],
+    [site.siteId, {}, 'Bearer revoked', 401],
+    [site.siteId, { MOTE_PUBLISHERS: '{}' }, token, 401],
+    [site.siteId, { MOTE_PUBLISHERS: otherSpace }, token, 404],
+    [
+      site.siteId,
+      { MOTE_SITE_DOMAIN: 'test.invalid', VIEWER_BASE_URL: 'https://test.invalid' },
+      token,
+      404,
+    ],
+    [site.siteId, { MOTE_STORAGE_MODE: 'migrating' }, token, 403],
+    ['x'.repeat(20), {}, token, 404],
+    ['invalid', {}, token, 400],
+  ] as const) {
+    const req = update(target, form(), credential);
+    expect((await worker.fetch(req, { ...env, ...diff })).status).toBe(status);
+    expect(req.bodyUsed).toBe(false);
+  }
+  const cross = update(site.siteId);
+  cross.headers.set('Origin', site.url);
+  expect((await worker.fetch(cross, env)).status).toBe(403);
+  expect(cross.bodyUsed).toBe(false);
+  for (const state of ['disabled', 'deleting', 'deleted', 'pending']) {
+    await env.CATALOG.prepare('UPDATE publications SET state=? WHERE public_id=?')
+      .bind(state, site.siteId)
+      .run();
+    const req = update(site.siteId);
+    expect((await worker.fetch(req, env)).status).toBe(404);
+    expect(req.bodyUsed).toBe(false);
+  }
+  expect(await count()).toEqual(start);
+});
+
+it('rejects invalid and oversized updates and detects a revision change while uploading', async () => {
+  const env = await config();
+  const first = await seedSite(env);
+  const read = () =>
+    env.CATALOG.prepare('SELECT current_deployment FROM sites WHERE site_id=?')
+      .bind(first.siteId)
+      .first();
+  for (const [body, status] of [
+    [form([entry, ['bad.js', 'x', 'image/png']]), 415],
+    [
+      form([
+        entry,
+        ...Array.from({ length: 200 }, (_, i): Upload => [i + '.js', 'same', 'text/javascript']),
+      ]),
+      413,
+    ],
+    [form([['index.html', new Uint8Array(10485761), 'text/html']]), 413],
+  ] as const) {
+    expect((await worker.fetch(update(first.siteId, body), env)).status).toBe(status);
+    expect(await read()).toEqual({ current_deployment: first.deploymentId });
+  }
+  const bucket = {
+    put: async (key: string, data: Uint8Array | string, options: R2PutOptions) => {
+      const result = await env.DOCUMENTS.put(key, data, options);
+      if (key.endsWith('/manifest.json'))
+        await env.CATALOG.prepare('UPDATE publications SET revision=revision+1 WHERE public_id=?')
+          .bind(first.siteId)
+          .run();
+      return result;
+    },
+  } as unknown as R2Bucket;
+  const conflict = await worker.fetch(update(first.siteId), { ...env, DOCUMENTS: bucket });
+  expect(conflict.status).toBe(409);
+  expect(await conflict.json()).toMatchObject({ error: { code: 'CONFLICT' } });
+  expect(await read()).toEqual({ current_deployment: first.deploymentId });
+  expect((await worker.fetch(update(first.siteId), env)).status).toBe(201);
+});
+
+it('applies the full 20 MiB allowance to each update and preserves the pointer on a one-byte overflow', async () => {
+  const env = await config();
+  const { siteId } = await seedSite(env);
+  const max = new Uint8Array(10485760).fill(65);
+  const snapshot: Upload[] = [
+    ['index.html', max, 'text/html'],
+    ['second.html', max, 'text/html'],
+  ];
+  const full = await worker.fetch(update(siteId, form(snapshot)), env);
+  expect(full.status).toBe(201);
+  const result = await full.json<SitePublishResult>();
+  expect(result.version).toBe(2);
+  const over = await worker.fetch(
+    update(siteId, form([...snapshot, ['extra.js', 'x', 'text/javascript']])),
+    env,
+  );
+  expect(over.status).toBe(413);
+  expect(
+    await env.CATALOG.prepare('SELECT current_deployment FROM sites WHERE site_id=?')
+      .bind(siteId)
+      .first(),
+  ).toEqual({ current_deployment: result.deploymentId });
+}, 30000);
