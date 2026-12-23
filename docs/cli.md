@@ -207,6 +207,8 @@ A single `.html` or `.htm` file becomes `index.html`. The CLI uploads just that 
 - The CLI accepts HTML, CSS, JS/MJS, JSON, PNG, JPEG, WebP, GIF, AVIF and WOFF/WOFF2. It rejects symlinks, SVG and other unsupported files. Each file can be up to 10 MiB. The entire directory can contain up to 20 MiB and 200 files, counting the entry and each path separately.
 - Progress includes the file count, total size and excluded paths. Use `--json` for just `siteId`, `url`, `deploymentId` and `version`. The `--no-assets` option applies only to Markdown.
 
+Build with `pnpm --filter @mote/cli build` and substitute `node apps/cli/dist/cli.js` for `mote` to run the checked-out version. A [Site MCP tool](mcp.md#publishing-a-site) can use the CLI's `siteId` and vice versa. A preview ID or `deploymentId` cannot identify the target site.
+
 ## How assets are handled
 
 The CLI parses the Markdown **abstract syntax tree (AST)** and collects local image references — inline (`![a](./a.png)`), reference-style (`![a][img]`), shortcut (`![img]`), and images nested in links. An HTML tokenizer also collects `img src`, `img srcset` and `source srcset`, including images inside `picture` and `details`.

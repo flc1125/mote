@@ -1,4 +1,4 @@
-import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, rm, writeFile, truncate } from 'node:fs/promises';
 import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
@@ -9,6 +9,10 @@ import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
 import { Miniflare } from 'miniflare';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
+import { run, type SitePublishResult } from '@mote/cli';
+import { MAX_SITE_BYTES, MAX_SITE_FILES, MAX_SITE_FILE_BYTES } from '@mote/core';
+import { testSchema } from '../../../packages/storage/test-schema.js';
+import siteWorker, { type SiteBindings } from '../../site/src/index.js';
 import apiWorker from '../../api/src/index.js';
 import viewerWorker from '../../viewer/src/index.js';
 
@@ -22,6 +26,8 @@ const PNG = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 1, 2
 
 let mf: Miniflare;
 let bucket: R2Bucket;
+let db: NonNullable<SiteBindings['CATALOG']>;
+let siteRequests = 0;
 let server: Server;
 let apiUrl: string;
 let workDir: string;
@@ -47,9 +53,17 @@ beforeAll(async () => {
     modules: true,
     script: 'export default {}',
     r2Buckets: ['DOCUMENTS'],
+    d1Databases: ['CATALOG'],
   });
   bucket = (await mf.getR2Bucket('DOCUMENTS')) as unknown as R2Bucket;
 
+  db = (await mf.getD1Database('CATALOG')) as unknown as typeof db;
+  await db.batch(
+    testSchema
+      .split(';')
+      .filter((s) => s.trim())
+      .map((s) => db.prepare(s)),
+  );
   // Serve the API worker over real HTTP so the MCP tools exercise the CLI's
   // actual network path (multipart encoding included).
   const apiEnv = { DOCUMENTS: bucket, MOTE_TOKEN: TOKEN, VIEWER_BASE_URL: VIEWER_BASE };
@@ -64,7 +78,26 @@ beforeAll(async () => {
           headers: nodeHeadersToInit(req.headers),
           body: body.length > 0 ? body : undefined,
         });
-        const response = await apiWorker.fetch(request, apiEnv);
+        const managed = req.url?.startsWith('/api/v1/sites') || req.url === '/api/mcp';
+        const cli = req.headers.authorization === 'Bearer cli-test-token';
+        if (managed) siteRequests++;
+        const response = await apiWorker.fetch(
+          request,
+          managed
+            ? {
+                ...apiEnv,
+                MOTE_TOKEN: cli ? 'cli-test-token' : TOKEN,
+                VIEWER_BASE_URL: 'https://mote.pub',
+                CATALOG: db,
+                MOTE_SITE_DOMAIN: 'mote.pub',
+                MOTE_STORAGE_MODE: 'managed',
+                MOTE_PUBLISHERS: JSON.stringify({
+                  spaceId: 'personal',
+                  actors: { token: cli ? 'cli' : 'agent' },
+                }),
+              }
+            : apiEnv,
+        );
         res.writeHead(response.status, Object.fromEntries(response.headers));
         res.end(Buffer.from(await response.arrayBuffer()));
       })().catch((error: unknown) => {
@@ -134,3 +167,123 @@ describe('MCP integration (publish -> view)', () => {
     expect(new Uint8Array(await asset.arrayBuffer())).toEqual(PNG);
   });
 });
+
+async function cli(path: string, siteId?: string) {
+  let out = '',
+    err = '';
+  const result = await run(
+    [
+      path,
+      '--api',
+      apiUrl,
+      '--token',
+      'cli-test-token',
+      '--json',
+      ...(siteId ? ['--site', siteId] : []),
+    ],
+    {
+      stdout: (t) => {
+        out += t;
+      },
+      stderr: (t) => {
+        err += t;
+      },
+    },
+    { env: {}, configPath: join(workDir, 'empty.json') },
+  );
+  expect(result, err).toBe(0);
+  return JSON.parse(out) as SitePublishResult;
+}
+const readSite = (url: string) =>
+  siteWorker.fetch(new Request(url), {
+    DOCUMENTS: bucket,
+    CATALOG: db,
+    MOTE_STORAGE_MODE: 'managed',
+    MOTE_SITE_DOMAIN: 'mote.pub',
+  });
+it('updates a CLI site from local and remote MCP, then updates an MCP site from CLI', async () => {
+  const dir = await mkdtemp(join(workDir, 'site-'));
+  const file = join(dir, 'index.html');
+  await writeFile(file, '<h1>first</h1>');
+  await writeFile(join(dir, 'app.js'), 'window.answer=42;');
+  await writeFile(join(dir, '.env'), 'excluded-fixture');
+  const { siteId, url } = await cli(file);
+  const progress: string[] = [];
+  const local = await client.callTool(
+    { name: 'publish_site', arguments: { path: dir, siteId } },
+    undefined,
+    {
+      onprogress: (event) => {
+        progress.push(event.message ?? '');
+      },
+    },
+  );
+  expect(progress).toEqual(['2 files, 31 bytes. Excluded paths: [".env"]']);
+  expect(local.structuredContent).toMatchObject({ siteId, url, version: 2 });
+  expect(local.content).toEqual([
+    { type: 'text', text: url },
+    { type: 'text', text: 'Excluded paths: [".env"]' },
+  ]);
+  expect((await readSite(url + '/.env')).status).toBe(404);
+  expect(await (await readSite(url + '/app.js')).text()).toBe('window.answer=42;');
+  const remote = await fetch(apiUrl + '/api/mcp', {
+    method: 'POST',
+    headers: { Authorization: 'Bearer ' + TOKEN, 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      jsonrpc: '2.0',
+      id: 1,
+      method: 'tools/call',
+      params: { name: 'publish_html', arguments: { html: '<script>42</script>', siteId } },
+    }),
+  });
+  expect(await remote.json()).toMatchObject({
+    result: { structuredContent: { siteId, url, version: 3 } },
+  });
+  expect((await readSite(url + '/app.js')).status).toBe(404);
+  expect(await (await readSite(url)).text()).toBe('<script>42</script>');
+  const created = (await client.callTool({ name: 'publish_html_file', arguments: { path: file } }))
+    .structuredContent as unknown as SitePublishResult;
+  expect(created.version).toBe(1);
+  expect(created.siteId).not.toBe(siteId);
+  expect(await cli(dir, created.siteId)).toMatchObject({
+    siteId: created.siteId,
+    url: created.url,
+    version: 2,
+  });
+  expect(await (await readSite(created.url + '/app.js')).text()).toBe('window.answer=42;');
+  const actors = await db
+    .prepare('SELECT actor_id id FROM deployments WHERE site_id=? ORDER BY version')
+    .bind(siteId)
+    .all();
+  expect(actors.results).toEqual([{ id: 'cli' }, { id: 'agent' }, { id: 'agent' }]);
+});
+
+it('keeps file and directory selection distinct and enforces all site limits before upload', async () => {
+  const before = siteRequests;
+  const dir = await mkdtemp(join(workDir, 'limits-')),
+    file = join(dir, 'index.html');
+  await writeFile(file, 'ok');
+  for (const [name, path] of [
+    ['publish_html_file', dir],
+    ['publish_site', file],
+  ] as const) {
+    expect((await client.callTool({ name, arguments: { path } })).isError).toBe(true);
+  }
+  async function tooBig() {
+    const result = await client.callTool({ name: 'publish_site', arguments: { path: dir } });
+    expect(result.isError).toBe(true);
+    expect(JSON.stringify(result.content)).toContain('BUNDLE_TOO_LARGE');
+  }
+  await truncate(file, MAX_SITE_FILE_BYTES + 1);
+  await tooBig();
+  await writeFile(file, 'a'.repeat(MAX_SITE_FILE_BYTES));
+  const other = join(dir, 'a.js');
+  await writeFile(other, 'a'.repeat(MAX_SITE_BYTES - MAX_SITE_FILE_BYTES));
+  await writeFile(join(dir, 'z.js'), 'a');
+  await tooBig();
+  await writeFile(file, 'ok');
+  await writeFile(other, 'ok');
+  for (let i = 3; i <= MAX_SITE_FILES; i++) await writeFile(join(dir, i + '.js'), 'a');
+  await tooBig();
+  expect(siteRequests).toBe(before);
+}, 15000);

@@ -23,7 +23,7 @@ export interface SiteBundle {
 
 function checkSizes(sizes: number[]) {
   const result = validateSiteSize(sizes);
-  if (!result.ok) throw new CliError(result.issues.join(', '));
+  if (!result.ok) throw new CliError('BUNDLE_TOO_LARGE: ' + result.issues.join(', '));
 }
 
 // Recheck the inode at open and cap the read even if a build is still writing.
@@ -55,12 +55,17 @@ async function readStableFile(filename: string, stat: Awaited<ReturnType<typeof 
   }
 }
 
-export async function buildSiteBundle(input: string): Promise<SiteBundle> {
+export async function buildSiteBundle(
+  input: string,
+  expected?: 'file' | 'directory',
+): Promise<SiteBundle> {
   if (!input) throw new CliError('An explicit site path is required');
   const root = resolve(input);
   const source = await lstat(root);
   if (source.isSymbolicLink()) throw new CliError('Site input cannot be a symbolic link');
   const directory = source.isDirectory();
+  if (expected === 'file' && directory) throw new CliError('Expected a single HTML file');
+  if (expected === 'directory' && !directory) throw new CliError('Expected a site directory');
   if (
     !directory &&
     (!source.isFile() ||
@@ -97,7 +102,7 @@ export async function buildSiteBundle(input: string): Promise<SiteBundle> {
     }
     if (!stat.isFile()) throw new CliError('Not a regular site file: ' + relative);
     if (files.length >= MAX_SITE_FILES)
-      throw new CliError('Site exceeds ' + MAX_SITE_FILES + ' files');
+      throw new CliError('BUNDLE_TOO_LARGE: Site exceeds ' + MAX_SITE_FILES + ' files');
     const contentType = siteContentType(path);
     if (!contentType) throw new CliError('Unsupported site file: ' + relative);
     sizes.push(stat.size);

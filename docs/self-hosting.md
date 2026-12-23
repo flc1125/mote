@@ -2,7 +2,7 @@
 
 [简体中文](zh-CN/self-hosting.md)
 
-Mote runs on Cloudflare with two Workers and one R2 bucket. There is no database or server to manage.
+The default Markdown setup uses two Cloudflare Workers and one private R2 bucket. It needs no database. Site publishing and owner management require the optional D1 catalog.
 This guide explains how to deploy an instance at `https://<your-domain>`.
 Small workloads may fit the free tier; see [costs](#costs) and rendering capacity below.
 
@@ -171,6 +171,14 @@ Remote MCP (`publish_markdown` tool):
 URL:   https://<your-domain>/api/mcp
 Header: Authorization: Bearer <your-token>
 ```
+
+## Optional managed publishing
+
+The steps above keep Markdown on R2. The checked-in Site and Admin Wrangler files are **local fixtures** with no remote routes. Prepare independent, reviewed configuration before enabling either Worker.
+
+1. Follow the [catalog migration](migrations.md#optional-catalog-migration). Each environment needs its own private R2 bucket and D1 database. Bind the same `DOCUMENTS` and `CATALOG` to the Workers in that environment. Set the API's private `MOTE_PUBLISHERS` mapping from verified identities to a space and distinct actor IDs. A static-token instance uses the `token` key.
+2. After reconciliation, API and Viewer both need `MOTE_STORAGE_MODE=managed`. For Sites, set the same mode on the Site Worker. Use the bare root hostname for `MOTE_SITE_DOMAIN` on API and Site, and its exact HTTPS origin for `VIEWER_BASE_URL` on API. Verify `publish_html` in remote MCP discovery. Keep Site disabled until the wildcard and credential isolation checks pass.
+3. Admin requires its own Access application, audience, issuer verification, exact host, owner `MOTE_ADMIN_SUBJECT`, matching `MOTE_SPACE_ID` and a private random `MOTE_CSRF_SECRET` of at least 32 bytes. In `migrating` mode management is read-only. Admin currently pins `admin.mote.pub` and `mote.pub` in source. Forks must adapt host checks, origins and link generation together and test them before use. Keep cookies host-only. See the [rollout checks](deployment.md#managed-worker-rollout).
 
 ## Costs
 

@@ -33,12 +33,12 @@ function withRepository(test) {
   try {
     execFileSync('git', ['init', '-q', root]);
     // Select real contract sections by Markdown structure, without stripping tags or links.
-    for (const [file, heading] of [
+    for (const [file, ...headings] of [
       ['README.md', '📏 Limits'],
       ['README.zh-CN.md', '📏 限制'],
-      ['docs/protocol.md', '大小与数量限额'],
+      ['docs/protocol.md', '大小与数量限额', '创建静态站点'],
     ]) {
-      write(file, contractSection(file, heading));
+      write(file, headings.map((heading) => contractSection(file, heading)).join('\n'));
     }
     write('CHANGELOG.md', readSource('CHANGELOG.md'));
     write('apps/cli/package.json', readSource('apps/cli/package.json'));

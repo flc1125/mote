@@ -1,9 +1,7 @@
+import { MAX_SITE_FILE_BYTES, MAX_SITE_BYTES, MAX_SITE_FILES } from './limits.js';
 import { detectImageMimeType } from './mime.js';
 import { validationFail, validationOk, type ValidationResult } from './validate.js';
 
-export const MAX_SITE_FILE_BYTES = 10 * 1024 * 1024;
-export const MAX_SITE_BYTES = 20 * 1024 * 1024;
-export const MAX_SITE_FILES = 200;
 export const SITE_ENTRY = 'index.html';
 
 export function validateSiteSize(sizes: readonly number[]): ValidationResult {
@@ -20,6 +18,7 @@ export function validateSiteSize(sizes: readonly number[]): ValidationResult {
   return validationOk();
 }
 
+export const SITE_ID_PATTERN = /^[a-z2-7]{20}$/;
 const alphabet = 'abcdefghijklmnopqrstuvwxyz234567';
 export function generateSiteId(): string {
   return Array.from(crypto.getRandomValues(new Uint8Array(20)), (b) =>
@@ -27,7 +26,7 @@ export function generateSiteId(): string {
   ).join('');
 }
 export function isSiteId(value: unknown): value is string {
-  return typeof value === 'string' && /^[a-z2-7]{20}$/.test(value);
+  return typeof value === 'string' && SITE_ID_PATTERN.test(value);
 }
 
 // Apply exclusions to every component, including directories with private data.

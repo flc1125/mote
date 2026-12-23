@@ -4,6 +4,15 @@
 
 更新受域名或鉴权变更影响的已有安装时，参阅本指南。新用户从[首次发布](quick-start.md)或[自托管](self-hosting.md)开始。各版本的具体变更保留在 [Changelog（英文）](../../CHANGELOG.md)。
 
+## 可选的目录迁移
+
+仅用 R2 的 Markdown 部署可保持原配置。启用个人后台或 Site 前，使用隔离存储演练[切换顺序](../../scripts/migrations/README.md#cutover-order)。原文档 ID、链接和对象位置保持不变。
+
+1. 备份 D1 并演练恢复。顺序应用 `0001_catalog.sql`、`0002_site_versions.sql`、`0003_retired_previews.sql` 和 `0004_site_changes.sql`。最后一份迁移增加站点变更序号及索引。旧写入端无法记录 MCP 接收请求期间的并发变更。所有 API 和后台写入端升级后再开放远程 Site 发布和版本删除。
+2. 先将 Viewer 切到 `migrating` 并关闭执行前缓存，再配置发布身份映射并切换 API。核验旧正文及图片。新托管内容写完 R2 清单后还需提交 D1。查询出错时拒绝放行。
+3. 先盘点旧前缀、确认归属，单独评审导入。停用全部旧写入端后从新检查点重跑，要求 `valid`、`matched`、`unique` 一致，新增为零，无未解决错误。核对生效和停用记录，有差异就暂停切换。
+4. 对账完成再切换到 `managed`。验证缺少记录时拒绝读取，旧缓存不能绕过撤回。通过[部署检查](deployment.md#托管模式上线检查)后再开放 Site 写入和后台操作。
+
 ## 迁移到 mote.pub
 
 **历史适用范围：**v0.5.0 将默认生产源地址从 `https://mote.flc.io` 改为 `https://mote.pub`。以下步骤适用于仍指向旧默认实例的客户端；自托管实例继续使用自己的源地址。

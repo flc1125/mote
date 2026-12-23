@@ -108,25 +108,16 @@ async function handleRequest(
     target = { mode: storage.mode, db: storage.db, actor: { ...actor, actorKind: publisher.kind } };
   }
 
+  const domain = env.MOTE_SITE_DOMAIN;
+  const sites =
+    target.mode === 'managed' && isSiteDomain(domain) && env.VIEWER_BASE_URL === 'https://' + domain
+      ? { db: target.db, actor: target.actor, domain, bucket: env.DOCUMENTS }
+      : undefined;
   if (siteRequest) {
     if (request.method !== 'POST')
       return new Response(null, { status: 405, headers: { ...JSON_HEADERS, Allow: 'POST' } });
-    const domain = env.MOTE_SITE_DOMAIN;
-    if (
-      target.mode !== 'managed' ||
-      !isSiteDomain(domain) ||
-      env.VIEWER_BASE_URL !== 'https://' + domain
-    ) {
-      return errorJson(ErrorCode.Forbidden, 'site publishing is disabled');
-    }
-    const result = await publishSiteRequest(
-      request,
-      env.DOCUMENTS,
-      target.db,
-      target.actor,
-      domain,
-      siteId,
-    );
+    if (!sites) return errorJson(ErrorCode.Forbidden, 'site publishing is disabled');
+    const result = await publishSiteRequest(request, sites, siteId);
     return Response.json(result, { status: 201, headers: JSON_HEADERS });
   }
 
@@ -145,7 +136,7 @@ async function handleRequest(
 
   // Stateless remote MCP endpoint (plan 002), protected by the same boundary.
   if (pathname === '/api/mcp') {
-    return handleMcp(request, env, target);
+    return handleMcp(request, env, target, sites);
   }
 
   return errorJson(ErrorCode.MalformedRequest, 'not found');

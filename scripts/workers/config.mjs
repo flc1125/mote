@@ -40,6 +40,19 @@ export function validatePublishingRoutes(
 export function expectedConfig(component, environment, target = targetFor(environment)) {
   assert(['api', 'viewer'].includes(component), 'Only formal api/viewer Workers are allowed');
   const { storage } = target;
+  const other = targetFor(environment === 'production' ? 'access-test' : 'production');
+  const names = [target.api, target.viewer, other.api, other.viewer];
+  assert(
+    names.every((name) => typeof name === 'string' && name.trim()) &&
+      new Set(names).size === names.length,
+    'Worker names must be distinct across roles and environments',
+  );
+  for (const field of ['hostname', 'bucket', 'aud']) {
+    assert(
+      target[field] && target[field] !== other[field],
+      'Environments must use distinct ' + field,
+    );
+  }
   const modes = ['r2', 'migrating', 'managed'];
   assert(modes.includes(storage.api) && modes.includes(storage.viewer), 'Unknown storage mode');
   assert(
@@ -58,9 +71,9 @@ export function expectedConfig(component, environment, target = targetFor(enviro
   const useCatalog = mode !== 'r2';
   if (useCatalog) {
     assert(storage.databaseName && storage.databaseId, 'Explicit D1 binding required');
-    const other = targetFor(environment === 'production' ? 'access-test' : 'production').storage;
     assert(
-      storage.databaseId !== other.databaseId && storage.databaseName !== other.databaseName,
+      storage.databaseId !== other.storage.databaseId &&
+        storage.databaseName !== other.storage.databaseName,
       'D1 environments must be isolated',
     );
   }

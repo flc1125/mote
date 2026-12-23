@@ -32,10 +32,11 @@
 
 ## ✨ Features
 
-- 🔒 **Immutable** — every publish creates a new URL; stored Markdown and uploaded assets cannot be updated
-- 🔑 **Capability URL** — anyone with the URL can read it; a 94-bit random ID resists guessing, and pages request no indexing
+- 🔒 **Immutable Markdown** — each publish creates a new URL for the document and its uploaded images
+- 🌐 **Static sites** — on enabled instances, publish HTML, CSS, JavaScript and assets to a random subdomain and update it in place
+- 🔑 **Capability URL** — anyone with the URL can read it; a 94-bit random document ID resists guessing, and pages request no indexing
 - 🖼️ **Local images** — referenced images are uploaded automatically, deduplicated, and served from opaque URLs
-- ⚡ **Fast** — Cloudflare Workers + R2 + CDN cache; no database, server-rendered documents
+- ⚡ **Server rendering** — Markdown runs on Workers and R2 alone. Managed publishing adds a D1 catalog.
 - 🤖 **Agent-ready** — CLI `--json` output, plus remote and local MCP servers
 
 Pages remain available only while the instance and its storage operate. Viewer updates can change presentation; remote images depend on their hosts. Search-engine directives are not access control and do not guarantee exclusion from search results.
@@ -83,7 +84,7 @@ Point your agent at the remote MCP endpoint — on Access-enabled instances it a
 }
 ```
 
-A local stdio server is also available, adding `publish_markdown_file` with automatic local-image upload. Setup, tools, and verified clients: [docs/mcp.md](docs/mcp.md).
+The [MCP guide](docs/mcp.md) covers text tools and the local stdio tools for files and directories.
 
 ### Skill
 
@@ -94,6 +95,18 @@ npx skills add flc1125/mote
 ```
 
 The skill drives the CLI or MCP tools — details: [docs/skill.md](docs/skill.md).
+
+## 🌐 Static sites
+
+Use the [source CLI](docs/cli.md) with a configured, Site-enabled instance. Check your deployed version and the remote MCP tool list before use. These examples assume a built CLI at the repository root.
+
+```bash
+node apps/cli/dist/cli.js ./dist --json
+# Set SITE_ID to the returned siteId when replacing this site.
+node apps/cli/dist/cli.js ./dist --site "$SITE_ID" --json
+```
+
+A single HTML file becomes `index.html`. To include local resources, publish the entire build directory with a root `index.html`. Scripts run as supplied. Review the files before sharing. Each update replaces the whole snapshot at the same URL, counting every path including the entry. The owner can manage links and roll back versions in Admin. Uploads stay in the CLI or MCP.
 
 ## 📝 Markdown support
 
@@ -119,8 +132,11 @@ Run your own instance on Cloudflare: [docs/self-hosting.md](docs/self-hosting.md
 | Whole bundle    | ≤ 20 MiB                       |
 | Uploaded assets | ≤ 50                           |
 | Image formats   | png / jpeg / webp / gif / avif |
+| Site file       | ≤ 10 MiB                       |
+| Site snapshot   | ≤ 20 MiB                       |
+| Files per site  | ≤ 200                          |
 
-1 MiB = 1,048,576 bytes. The CLI counts assets after content deduplication; remote images are not included. The bundle limit is Markdown plus uploaded image bytes. See [exact limits](docs/protocol.md#大小与数量限额).
+1 MiB = 1,048,576 bytes. For Markdown, the CLI counts assets after content deduplication; remote images are not included. The bundle limit is Markdown plus uploaded image bytes. See [exact limits](docs/protocol.md#大小与数量限额).
 
 Uploaded SVG images and raw HTML SVG are not supported. Static Mermaid diagrams
 use separately sanitized, generated SVG.

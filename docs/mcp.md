@@ -1,16 +1,51 @@
 # Mote MCP Guide
 
-Mote offers remote and local MCP integrations. Both publish Markdown and return a URL.
+Mote offers remote and local MCP integrations. Both publish Markdown. Site-enabled instances can also accept standalone HTML.
 Local MCP reuses the CLI publishing pipeline. Remote MCP reuses the API Worker's validation and storage pipeline.
 
 |          | Remote MCP                                            | Local MCP (stdio)                                            |
 | -------- | ----------------------------------------------------- | ------------------------------------------------------------ |
 | Endpoint | `POST https://mote.pub/api/mcp`                       | `mote-mcp` process (stdio)                                   |
-| Tool     | `publish_markdown`                                    | `publish_markdown`, `publish_markdown_file`                  |
+| Markdown | `publish_markdown`                                    | `publish_markdown`, `publish_markdown_file`                  |
+| Site     | `publish_html` when enabled                           | `publish_html`, `publish_html_file`, `publish_site`          |
 | Auth     | OAuth for Access; static Bearer for token deployments | Mote CLI OAuth store, explicit service mode, or static token |
 | Verified | Codex 0.153.4 app-server on macOS                     | Actual stdio process on macOS                                |
 
 Production `mote.pub` uses Access. Client/platform verification is listed above; [authentication](authentication.md) covers setup, credential storage and validation limits.
+
+## Publishing a site
+
+Check `tools/list` on the target instance. The remote API advertises `publish_html` only with managed storage and a matching Site domain. The local server built from this checkout registers all five tools. Its Site calls also require an enabled API. The client verification above covers the original Markdown workflow.
+
+| Tool                        | Input                       | Resulting snapshot                           |
+| --------------------------- | --------------------------- | -------------------------------------------- |
+| `publish_html`              | `html` string               | Just `index.html`, with scripts enabled      |
+| `publish_html_file` (local) | `path` to one HTML file     | Just `index.html`, without sibling files     |
+| `publish_site` (local)      | `path` to a build directory | All supported files with a root `index.html` |
+
+Each Site tool accepts an optional `siteId`. Omit it to create a site. For example, send these arguments to `publish_html`.
+
+```json
+{ "html": "<!doctype html><h1>First version</h1>" }
+```
+
+For local paths, clients requesting progress receive file count, total bytes and excluded relative paths before upload. The first text result is the URL. When files were skipped, a second text item lists their relative paths. Read `{ siteId, url, deploymentId, version }` from `structuredContent`. Treat URLs and identifiers as private. For an update, put `siteId` inside `params.arguments` alongside `html` or `path`. Putting it beside `arguments` is invalid. This complete request uses the local server and a build directory. Replace the placeholder with the ID from the first result.
+
+```json
+{
+  "jsonrpc": "2.0",
+  "id": 2,
+  "method": "tools/call",
+  "params": {
+    "name": "publish_site",
+    "arguments": { "path": "/absolute/path/to/dist", "siteId": "<returned siteId>" }
+  }
+}
+```
+
+Updates preserve the fixed URL and replace **every file**. Publishing just HTML to an existing site drops all other paths from the live version. Different authorized publishers in the same space can continue a deployment. Publishing grants no list, rollback or deletion rights. Check the current version after a conflict or unknown outcome. Never retry by dropping the ID.
+
+Limits per snapshot are 10 MiB per file, 20 MiB total and 200 files including the entry. Count UTF-8 bytes after JSON decoding. Remote calls never read local paths. See the [wire protocol](protocol.md#mcp-发布) for transport and tool errors.
 
 ## Remote MCP
 
@@ -137,4 +172,4 @@ Returns `{ id, url, markdownBytes, assetCount, totalBytes }`.
 
 - **OAuth login required** — CLI/stdio: run `mote auth login --api <your-instance-origin> --auth-mode oauth` interactively for the same origin; Codex remote: use `codex mcp login mote`. Do not copy credentials between them.
 - **Service configuration invalid** — set the service API origin, Client ID and Client Secret, and explicitly select service mode. Never fall back to OAuth.
-- **Unknown publish outcome** — do not automatically repeat the call. The document may have been stored; follow [Unknown publication outcome](cli.md#unknown-publication-outcome).
+- **Unknown publish outcome** — do not automatically repeat the call. A document, site or version may already exist. See [Unknown publication outcome](cli.md#unknown-publication-outcome).

@@ -1,8 +1,9 @@
 import { env, exports } from 'cloudflare:workers';
 import { describe, expect, it } from 'vitest';
 
-import { isDocumentId } from '@mote/core';
+import { MAX_SITE_FILE_BYTES, isDocumentId } from '@mote/core';
 import { isDocumentManifest } from '@mote/protocol';
+import { rollbackSite } from '@mote/storage';
 
 import api from './index.js';
 import { managedEnv } from './test-catalog.js';
@@ -48,7 +49,7 @@ describe('POST /api/mcp — protocol', () => {
     expect(await response.text()).toBe('');
   });
 
-  it('lists exactly the publish_markdown tool', async () => {
+  it('lists only publish_markdown in R2-only mode', async () => {
     const response = await mcpPost(rpc('tools/list'));
     const result = await resultOf(response);
 
@@ -186,3 +187,271 @@ it('registers remote MCP in the same private catalog before returning a URL', as
   });
   expect(await env.DOCUMENTS.head(`documents/${id}/manifest.json`)).toBeNull();
 });
+
+async function siteMcp() {
+  const bindings = {
+    ...(await managedEnv()),
+    MOTE_STORAGE_MODE: 'managed',
+    MOTE_SITE_DOMAIN: 'mote.pub',
+    VIEWER_BASE_URL: 'https://mote.pub',
+  };
+  const request = (body: unknown, overrides = {}, headers = {}) =>
+    api.fetch(
+      new Request(MCP_URL, {
+        method: 'POST',
+        headers: {
+          Authorization: 'Bearer ' + TEST_PUBLISH_TOKEN,
+          'Content-Type': 'application/json',
+          ...headers,
+        },
+        body:
+          typeof body === 'string' || body instanceof ReadableStream ? body : JSON.stringify(body),
+      }),
+      { ...bindings, ...overrides },
+    );
+  const call = (args: unknown, overrides = {}) =>
+    request(rpc('tools/call', { name: 'publish_html', arguments: args }), overrides);
+  return { request, call, db: bindings.CATALOG };
+}
+
+it('advertises only text tools on managed Site instances and denies invalid targets without publishing', async () => {
+  const { request, call, db } = await siteMcp();
+  const tools = (await resultOf(await request(rpc('tools/list')))).tools as { name: string }[];
+  expect(tools.map((t) => t.name)).toEqual(['publish_markdown', 'publish_html']);
+  expect(tools[1]).toMatchObject({
+    inputSchema: { required: ['html'], additionalProperties: false },
+    outputSchema: {
+      required: expect.arrayContaining(['siteId', 'deploymentId', 'url', 'version']),
+    },
+  });
+  for (const overrides of [
+    { MOTE_SITE_DOMAIN: 'other.test' },
+    { MOTE_STORAGE_MODE: 'migrating' },
+    { MOTE_STORAGE_MODE: 'r2' },
+    { MOTE_SITE_DOMAIN: undefined },
+  ]) {
+    expect((await resultOf(await request(rpc('tools/list'), overrides))).tools).toHaveLength(1);
+    expect(await (await call({ html: 'ok' }, overrides)).json()).toMatchObject({
+      error: { code: -32602 },
+    });
+  }
+  for (const name of [
+    'publish_site',
+    'publish_html_file',
+    'publish_markdown_file',
+    'delete_site',
+    'rollback_site',
+  ]) {
+    expect(
+      await (await request(rpc('tools/call', { name, arguments: { path: 'x' } }))).json(),
+    ).toMatchObject({ error: { code: -32602 } });
+  }
+  for (const args of [
+    {},
+    { path: 'local.html' },
+    { html: 'hello', path: 'local.html' },
+    { html: 'x', siteID: 'a'.repeat(20) },
+    { html: 'x', siteId: '' },
+    { html: 'x', siteId: 'bad' },
+    { html: '' },
+  ]) {
+    expect(await (await call(args)).json()).toMatchObject({ error: { code: -32602 } });
+  }
+  const misplaced = await request(
+    rpc('tools/call', {
+      name: 'publish_html',
+      siteId: 'a'.repeat(20),
+      arguments: { html: 'update' },
+    }),
+  );
+  expect(await misplaced.json()).toMatchObject({ error: { code: -32602 } });
+  const missing = await resultOf(await call({ html: '<html>', siteId: 'a'.repeat(20) }));
+  expect(missing.isError).toBe(true);
+  expect(JSON.stringify(missing.content)).toContain('NOT_FOUND');
+  expect(await db.prepare("SELECT count(*) n FROM publications WHERE kind='site'").first()).toEqual(
+    { n: 0 },
+  );
+});
+
+it('publishes escaped HTML once, honors the UTF-8 limit and preserves the site on errors', async () => {
+  const { request, call, db } = await siteMcp();
+  const input = '<script>const x = "你好";</script>';
+  const html = input + '"'.repeat(MAX_SITE_FILE_BYTES - new TextEncoder().encode(input).length);
+  const response = await request(
+    JSON.stringify(rpc('tools/call', { name: 'publish_html', arguments: { html } })).replace(
+      '你好',
+      '\\u4f60\\u597d',
+    ),
+  );
+  expect(response.headers.get('Cache-Control')).toBe('no-store');
+  const first = await resultOf(response);
+  const { siteId, deploymentId, url } = first.structuredContent as {
+    siteId: string;
+    deploymentId: string;
+    url: string;
+  };
+  expect(first).toMatchObject({
+    content: [{ type: 'text', text: 'https://' + siteId + '.mote.pub' }],
+    structuredContent: { version: 1 },
+  });
+  const file = await env.DOCUMENTS.get(
+    'sites/' + siteId + '/deployments/' + deploymentId + '/files/index.html',
+  );
+  expect(file?.size).toBe(MAX_SITE_FILE_BYTES);
+  expect((await file!.text()).startsWith(input)).toBe(true);
+  expect(
+    await db
+      .prepare('SELECT source,actor_id,revision FROM publications WHERE public_id=?')
+      .bind(siteId)
+      .first(),
+  ).toEqual({ source: 'mcp-http', actor_id: 'automation', revision: 2 });
+  for (const [text, code] of [
+    ['中'.repeat(Math.floor(MAX_SITE_FILE_BYTES / 3)) + 'ab', 'BUNDLE_TOO_LARGE'],
+    ['a\0b', 'UNSUPPORTED_MEDIA_TYPE'],
+  ] as const) {
+    const failed = await resultOf(await call({ html: text, siteId }));
+    expect(failed.isError).toBe(true);
+    expect(JSON.stringify(failed.content)).toContain(code);
+    expect(failed.structuredContent).toBeUndefined();
+  }
+  const foreign = await resultOf(
+    await call(
+      { html: 'other', siteId },
+      { MOTE_PUBLISHERS: JSON.stringify({ spaceId: 'elsewhere', actors: { token: 'other' } }) },
+    ),
+  );
+  expect(foreign.isError).toBe(true);
+  expect(
+    await db
+      .prepare('SELECT current_deployment id FROM sites WHERE site_id=?')
+      .bind(siteId)
+      .first(),
+  ).toEqual({ id: deploymentId });
+  const second = await resultOf(await call({ html: 'new', siteId }));
+  expect(second.structuredContent).toMatchObject({ url, siteId, version: 2 });
+  expect((second.structuredContent as { deploymentId: string }).deploymentId).not.toBe(
+    deploymentId,
+  );
+}, 15000);
+it('bounds the MCP transport only after authentication', async () => {
+  const { request } = await siteMcp();
+  const body = rpc('tools/list');
+  const headers = { 'Content-Length': String(70 * 1024 * 1024) };
+  expect((await request(body, {}, headers)).status).toBe(413);
+  expect((await request(body, {}, { ...headers, Authorization: 'Bearer wrong' })).status).toBe(401);
+});
+
+it('stops oversized JSON streams without a Content-Length and leaves unauthenticated bodies unread', async () => {
+  const chunk = new Uint8Array(1024 * 1024).fill(32);
+  for (const authorized of [false, true]) {
+    let sent = 0;
+    const request = new Request(MCP_URL, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: 'Bearer ' + (authorized ? TEST_PUBLISH_TOKEN : 'wrong'),
+      },
+      body: new ReadableStream({
+        pull(controller) {
+          if (sent++ < 18) controller.enqueue(chunk);
+          else controller.close();
+        },
+      }),
+    });
+    expect(request.headers.has('Content-Length')).toBe(false);
+    const response = await api.fetch(request, env);
+    expect(response.status).toBe(authorized ? 413 : 401);
+    expect(request.bodyUsed).toBe(authorized);
+    expect(sent).toBeLessThan(18);
+  }
+});
+
+it('protects the target from a stale MCP stream without conflicting with other sites', async () => {
+  const { request, call, db } = await siteMcp();
+  const first = (await resultOf(await call({ html: 'initial' }))).structuredContent as {
+    siteId: string;
+    deploymentId: string;
+  };
+  const { siteId } = first;
+  const send = (during: () => Promise<void>) => {
+    const text = JSON.stringify(
+      rpc('tools/call', { name: 'publish_html', arguments: { siteId, html: 'slow' } }),
+    );
+    const bytes = new TextEncoder().encode(text);
+    const stream = new ReadableStream(
+      {
+        async pull(controller) {
+          controller.enqueue(bytes.slice(0, -6));
+          await during();
+          controller.enqueue(bytes.slice(-6));
+          controller.close();
+        },
+      },
+      { highWaterMark: 0 },
+    );
+    return request(stream);
+  };
+  let winningId: string | undefined;
+  const stale = await send(async () => {
+    const winner = (await resultOf(await call({ siteId, html: 'winner' }))).structuredContent as {
+      deploymentId: string;
+    };
+    winningId = winner.deploymentId;
+  });
+  expect(await stale.json()).toMatchObject({
+    id: 1,
+    result: { isError: true, content: [{ text: expect.stringContaining('CONFLICT') }] },
+  });
+  expect(
+    await db
+      .prepare('SELECT current_deployment id FROM sites WHERE site_id=?')
+      .bind(siteId)
+      .first(),
+  ).toEqual({ id: winningId });
+  const rolledBack = await send(async () => {
+    const result = await rollbackSite(db, env.DOCUMENTS, {
+      siteId,
+      deploymentId: first.deploymentId,
+      revision: 3,
+      spaceId: 'personal',
+      domain: 'mote.pub',
+      actorId: 'owner',
+    });
+    expect(result?.version).toBe(1);
+  });
+  expect(await rolledBack.json()).toMatchObject({
+    result: { isError: true, content: [{ text: expect.stringContaining('CONFLICT') }] },
+  });
+  const separate = await send(async () => {
+    const other = await resultOf(await call({ html: 'unrelated' }));
+    expect(other.structuredContent).toMatchObject({ version: 1 });
+  });
+  expect(await separate.json()).toMatchObject({
+    result: { structuredContent: { siteId, version: 3 } },
+  });
+});
+
+it.each(['sequence', 'target'])(
+  'preserves the RPC id and sanitizes a failed %s lookup',
+  async (phase) => {
+    const { call, db } = await siteMcp();
+    const response = await call(
+      { html: 'update', siteId: 'a'.repeat(20) },
+      {
+        CATALOG: {
+          prepare(sql: string) {
+            if (phase === 'target' && sql.includes('MAX(site_change)')) return db.prepare(sql);
+            throw new Error('private fixture value');
+          },
+        },
+      },
+    );
+    expect(response.status).toBe(200);
+    const body = await response.json();
+    expect(body).toMatchObject({
+      id: 1,
+      result: { isError: true, content: [{ text: expect.stringContaining('INTERNAL_ERROR') }] },
+    });
+    expect(JSON.stringify(body)).not.toContain('private fixture value');
+  },
+);

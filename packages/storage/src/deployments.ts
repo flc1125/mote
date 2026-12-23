@@ -8,7 +8,7 @@ import {
   type SiteBucket,
   type SnapshotReader,
 } from './snapshots.js';
-import { capabilityTombstone, type CatalogDatabase } from './catalog.js';
+import { advanceSiteChange, capabilityTombstone, type CatalogDatabase } from './catalog.js';
 import { mutatePublication } from './management.js';
 import type { PublicationActor } from './documents.js';
 
@@ -25,6 +25,7 @@ interface Reservation {
   hostname: string;
   operationId: string;
   actor: PublicationActor;
+  source: 'rest' | 'mcp-http';
 }
 
 async function reserve(db: CatalogDatabase, job: Reservation, fileCount: number, total: number) {
@@ -35,9 +36,17 @@ async function reserve(db: CatalogDatabase, job: Reservation, fileCount: number,
     db
       .prepare(
         `INSERT INTO publications (kind,public_id,space_id,actor_id,creation_op,source,layout,state,bytes)
-    SELECT 'site',?,?,?,?,'rest','managed','pending',? WHERE NOT EXISTS (SELECT 1 FROM publications WHERE kind='site' AND public_id=?)`,
+    SELECT 'site',?,?,?,?,?,'managed','pending',? WHERE NOT EXISTS (SELECT 1 FROM publications WHERE kind='site' AND public_id=?)`,
       )
-      .bind(siteId, spaceId, actorId, operationId, total, await capabilityTombstone(siteId)),
+      .bind(
+        siteId,
+        spaceId,
+        actorId,
+        operationId,
+        job.source,
+        total,
+        await capabilityTombstone(siteId),
+      ),
     db.prepare('INSERT INTO sites(site_id,hostname) VALUES(?,?)').bind(siteId, hostname),
     db
       .prepare(
@@ -94,7 +103,7 @@ async function commit(db: CatalogDatabase, job: Reservation) {
       .bind(now, operationId, siteId, deploymentId),
     db
       .prepare(
-        `UPDATE publications SET state='active',revision=revision+1,updated_at=?
+        `UPDATE publications SET state='active',revision=revision+1,updated_at=?,${advanceSiteChange}
      WHERE kind='site' AND public_id=? AND space_id=? AND creation_op=? AND revision=1 AND state='pending'
      AND id IN (SELECT publication_id FROM operations WHERE operation_id=? AND result='committed')`,
       )
@@ -124,11 +133,20 @@ export async function createSite(
   domain: string,
   operationId: string,
   files: PreparedSiteFile[],
+  source: Reservation['source'] = 'rest',
 ): Promise<SitePublishResult> {
   const siteId = generateSiteId();
   const deploymentId = generateSiteId();
   const hostname = siteId + '.' + domain;
-  const job = { siteId, deploymentId, previewId: generateSiteId(), hostname, operationId, actor };
+  const job = {
+    siteId,
+    deploymentId,
+    previewId: generateSiteId(),
+    hostname,
+    operationId,
+    actor,
+    source,
+  };
   await reserve(
     db,
     job,
@@ -179,6 +197,7 @@ interface SiteTarget {
   hostname: string;
   revision: number;
   current: string;
+  lastChange: number;
   nextVersion: number;
   actor: PublicationActor;
 }
@@ -195,7 +214,7 @@ export async function siteUpdateTarget(
   // live pointer back must never cause a version number to be reused.
   const row = await db
     .prepare(
-      `SELECT p.revision,s.current_deployment AS current,
+      `SELECT p.revision,p.site_change AS lastChange,s.current_deployment AS current,
     (SELECT max(version)+1 FROM deployments WHERE site_id=s.site_id) AS nextVersion
     FROM publications p JOIN sites s ON p.kind=s.kind AND s.site_id=p.public_id
     JOIN deployments d ON d.site_id=s.site_id AND d.deployment_id=s.current_deployment
@@ -203,7 +222,7 @@ export async function siteUpdateTarget(
     AND p.state='active' AND d.state='committed'`,
     )
     .bind(siteId, hostname, actor.spaceId)
-    .first<{ revision: number; current: string; nextVersion: number }>();
+    .first<Pick<SiteTarget, 'revision' | 'current' | 'nextVersion' | 'lastChange'>>();
   return row ? { ...row, siteId, hostname, actor } : null;
 }
 
@@ -317,7 +336,7 @@ async function switchDeployment(
       .bind(deploymentId, siteId, current, operationId),
     db
       .prepare(
-        `UPDATE publications SET revision=revision+1, updated_at=?,
+        `UPDATE publications SET revision=revision+1, updated_at=?, ${advanceSiteChange},
        bytes=(SELECT bytes FROM deployments WHERE site_id=? AND deployment_id=?)
        WHERE id=(SELECT publication_id FROM operations WHERE operation_id=? AND result='committed')
        AND revision=?`,

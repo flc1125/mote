@@ -1,14 +1,8 @@
-import {
-  MAX_MARKDOWN_BYTES,
-  MAX_ASSET_BYTES,
-  MAX_BUNDLE_BYTES,
-  MAX_ASSET_COUNT,
-} from '../../packages/core/src/limits.ts';
+import * as defaults from '../../packages/core/src/limits.ts';
 import { stableTagVersion } from '../release/lib.mjs';
 import { repositoryLink } from './documents.mjs';
 
 const MiB = 1024 * 1024;
-const defaults = { MAX_MARKDOWN_BYTES, MAX_ASSET_BYTES, MAX_BUNDLE_BYTES, MAX_ASSET_COUNT };
 
 export function checkContracts(read, documents, limits = defaults) {
   const errors = [];
@@ -42,20 +36,42 @@ export function checkContracts(read, documents, limits = defaults) {
 
   // Canonical upload tables: values come from core, not another copy of the limits.
   const tables = {
-    'README.md': ['Markdown', 'Single image', 'Whole bundle', 'Uploaded assets'],
-    'README.zh-CN.md': ['Markdown', '单个图片', '整个文档包', '上传资产数量'],
+    'README.md': [
+      'Markdown',
+      'Single image',
+      'Whole bundle',
+      'Uploaded assets',
+      'Site file',
+      'Site snapshot',
+      'Files per site',
+    ],
+    'README.zh-CN.md': [
+      'Markdown',
+      '单个图片',
+      '整个文档包',
+      '上传资产数量',
+      'Site 单文件',
+      'Site 整包',
+      'Site 文件数',
+    ],
     'docs/protocol.md': [
       'Markdown',
       '单个上传图片',
       '文档包（Markdown + 上传图片）',
       '上传资产条目',
+      'Site 单文件',
+      'Site 整包',
+      'Site 文件数',
     ],
   };
   const values = [
-    limits.MAX_MARKDOWN_BYTES,
-    limits.MAX_ASSET_BYTES,
-    limits.MAX_BUNDLE_BYTES,
-    limits.MAX_ASSET_COUNT,
+    { bytes: limits.MAX_MARKDOWN_BYTES },
+    { bytes: limits.MAX_ASSET_BYTES },
+    { bytes: limits.MAX_BUNDLE_BYTES },
+    { count: limits.MAX_ASSET_COUNT },
+    { bytes: limits.MAX_SITE_FILE_BYTES },
+    { bytes: limits.MAX_SITE_BYTES },
+    { count: limits.MAX_SITE_FILES },
   ];
   for (const [file, labels] of Object.entries(tables)) {
     const source = read(file);
@@ -70,7 +86,8 @@ export function checkContracts(read, documents, limits = defaults) {
     }));
     labels.forEach((label, index) => {
       const matches = rows.filter((row) => row.cells[0] === label);
-      const expected = index === 3 ? `≤ ${values[index]}` : `≤ ${values[index] / MiB} MiB`;
+      const { bytes, count } = values[index];
+      const expected = bytes === undefined ? `≤ ${count}` : `≤ ${bytes / MiB} MiB`;
       if (matches.length !== 1 || matches[0].cells[1] !== expected) {
         report(
           file,
@@ -78,10 +95,10 @@ export function checkContracts(read, documents, limits = defaults) {
           `Upload limit ${label} must be ${expected} (core limits)`,
         );
       }
-      if (file === 'docs/protocol.md' && index < 3) {
-        const bytes = `${values[index].toLocaleString('en-US')} 字节`;
-        if (matches[0]?.cells[2] !== bytes) {
-          report(file, matches[0]?.line ?? 1, `Exact byte limit ${label} must be ${bytes}`);
+      if (file === 'docs/protocol.md' && bytes !== undefined) {
+        const exact = `${bytes.toLocaleString('en-US')} 字节`;
+        if (matches[0]?.cells[2] !== exact) {
+          report(file, matches[0]?.line ?? 1, `Exact byte limit ${label} must be ${exact}`);
         }
       }
     });

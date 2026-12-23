@@ -1,4 +1,6 @@
 import {
+  SITE_ENTRY,
+  MAX_SITE_FILE_BYTES,
   MAX_SITE_BYTES,
   MAX_SITE_FILES,
   siteContentType,
@@ -131,22 +133,58 @@ async function prepareSite(form: FormData) {
   return files;
 }
 
+export interface SitePublisher {
+  db: CatalogDatabase;
+  actor: PublicationActor;
+  domain: string;
+  bucket: R2Bucket;
+}
+
+function htmlForm(html: string) {
+  if (html.length > MAX_SITE_FILE_BYTES) tooLarge();
+  const file = new File([html], SITE_ENTRY, { type: 'text/html' });
+  const form = new FormData();
+  form.append(
+    'manifest',
+    JSON.stringify({
+      version: 1,
+      entry: SITE_ENTRY,
+      files: [{ path: SITE_ENTRY, field: 'file_0' }],
+    }),
+  );
+  form.append('file_0', file);
+  return form;
+}
+
 export async function publishSiteRequest(
-  request: Request,
-  bucket: R2Bucket,
-  db: CatalogDatabase,
-  actor: PublicationActor,
-  domain: string,
+  input: Request | { html: string; beforeRead: number },
+  { bucket, db, actor, domain }: SitePublisher,
   siteId?: string,
 ) {
-  // Pin the revision before reading the upload. Concurrent requests based on
-  // the same revision must never silently replace one another.
-  const target = siteId === undefined ? null : await siteUpdateTarget(db, actor, domain, siteId);
+  // Pin the revision before parsing multipart data or preparing an MCP snapshot.
+  const target =
+    siteId === undefined
+      ? null
+      : await siteUpdateTarget(db, actor, domain, siteId).catch(() => {
+          throw new PublishError(ErrorCode.InternalError, 'site state unavailable');
+        });
   if (siteId !== undefined && !target) throw new PublishError(ErrorCode.NotFound, 'site not found');
-  const files = await prepareSite(await parseForm(request));
+  const fromMcp = 'html' in input;
+  if (fromMcp && target && target.lastChange > input.beforeRead)
+    throw new PublishError(ErrorCode.Conflict, 'site changed during upload');
+  const files = await prepareSite(fromMcp ? htmlForm(input.html) : await parseForm(input));
   const operationId = crypto.randomUUID();
   try {
-    if (!target) return await createSite(db, bucket, actor, domain, operationId, files);
+    if (!target)
+      return await createSite(
+        db,
+        bucket,
+        actor,
+        domain,
+        operationId,
+        files,
+        fromMcp ? 'mcp-http' : 'rest',
+      );
     const published = await updateSite(db, bucket, target, operationId, files);
     if (!published) throw new PublishError(ErrorCode.Conflict, 'site changed during upload');
     return published;

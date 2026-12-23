@@ -84,6 +84,34 @@ describe('documentation contracts', () => {
     expect(errors.every((error) => error.message.includes('must be ≤ 51'))).toBe(true);
   });
 
+  it.each([
+    ['MAX_SITE_FILE_BYTES', 11 * 1024 * 1024, '≤ 11 MiB'],
+    ['MAX_SITE_BYTES', 21 * 1024 * 1024, '≤ 21 MiB'],
+    ['MAX_SITE_FILES', 201, '≤ 201'],
+  ])('checks %s independently in both READMEs and the protocol', (key, value, expected) => {
+    const errors = check({}, { ...limits, [key]: value });
+    expect(
+      errors.filter((e) => e.message.includes('must be ' + expected)).map((e) => e.file),
+    ).toEqual(['README.md', 'README.zh-CN.md', 'docs/protocol.md']);
+  });
+
+  it('rejects an incorrect Site byte count even with the correct MiB label', () => {
+    const file = 'docs/protocol.md';
+    const source = readFileSync(new URL(file, root), 'utf8');
+    expect(
+      check({
+        [file]: source.replace(/\| Site 单文件[^\n]*/, (row) =>
+          row.replace('10,485,760', '10,000,000'),
+        ),
+      }),
+    ).toEqual([
+      expect.objectContaining({
+        file,
+        message: 'Exact byte limit Site 单文件 must be 10,485,760 字节',
+      }),
+    ]);
+  });
+
   it('rejects incorrect exact byte counts and binary-unit definitions', () => {
     const source = readFileSync(new URL('docs/protocol.md', root), 'utf8');
     expect(

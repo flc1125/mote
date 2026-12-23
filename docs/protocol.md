@@ -12,9 +12,9 @@ Authorization: Bearer <MOTE_TOKEN>
 Content-Type: multipart/form-data
 ```
 
-- 文档一经发布**不可变**：每次发布生成全新 Document ID 与 URL，无更新/删除接口。
+- 文档一经发布**不可变**：每次发布生成全新 Document ID 与 URL，发布凭据不能修改或删除文档。托管模式下所有者可在独立后台停用或删除。
 - Document ID 与 Asset ID 均由**服务端**生成，客户端不得指定。
-- 只有 `manifest.json` 最后写入 R2 成功后，文档才对外可见（见[原子发布](architecture.md#r2-数据模型)）。
+- R2 最后写入 `manifest.json`。托管写入还须成功提交 D1 记录才能对外可见（见[原子发布](architecture.md#r2-数据模型)）。
 
 ## 请求
 
@@ -194,8 +194,14 @@ documents/{document-id}/
 
 - 必须包含非空的根入口 `index.html`。路径为 NFC 形式的相对路径，最长 900 个 UTF-8 字节。拒绝隐藏路径、空路径段、反斜线、百分号、查询或片段分隔符和控制字符。
 - 文件字段的 Content-Type 须与扩展名匹配。HTML、CSS、JS/MJS 和 JSON 使用 UTF-8，JS 接受 `text/javascript` 或 `application/javascript`。服务端解析 JSON，检查 PNG、JPEG、WebP、GIF、AVIF 的特征字节和 WOFF/WOFF2 文件头。拒绝 SVG。
-- 每个文件最多 10 MiB，最多 200 个文件，合计最多 20 MiB。按最终路径分别计入入口及所有文件的实际字节。清单文本最多 2 MiB，含 multipart 封装的完整请求另限 22 MiB，无 Content-Length 时同样执行。超限返回 413 `BUNDLE_TOO_LARGE`。
+- 按最终路径分别计入入口及所有文件的实际字节。清单文本最多 2 MiB，含 multipart 封装的完整请求另限 22 MiB，无 Content-Length 时同样执行。超限返回 413 `BUNDLE_TOO_LARGE`。
 - 清单和部署提交成功后返回 201，JSON 包含 `siteId`、`url`、`deploymentId` 和 `version`，首版为 1。站点地址为 `https://<site-id>.<domain>`。预览使用独立标识 `v-<preview-id>`。新建响应不返回预览标识。结果未知时重试可能创建另一个站点。
+
+| 每次部署    | 限制     | 精确值                             |
+| ----------- | -------- | ---------------------------------- |
+| Site 单文件 | ≤ 10 MiB | 10,485,760 字节                    |
+| Site 整包   | ≤ 20 MiB | 20,971,520 字节                    |
+| Site 文件数 | ≤ 200    | 含入口，内容相同的不同路径分别计数 |
 
 ## 更新静态站点
 
@@ -204,6 +210,16 @@ documents/{document-id}/
 - 身份和空间来自服务端凭据映射。同一空间内其他已授权凭据可继续发布，操作记录保留实际发布者。未授权身份返回 401。未启用 Site 或 Origin 不符时返回 403。
 - 目标不存在、已停用、属于其他空间或环境时统一返回 404 `NOT_FOUND`。未通过授权前不读取上传内容。显式更新失败不会创建其他站点。
 - 上传前读取站点修订号。更新或回滚先行生效时，落后的操作返回 409 `CONFLICT`。客户端收到冲突或超时应先核对版本，避免重复发布。
+
+## MCP 发布
+
+`POST /api/mcp` 先鉴权，再读取 JSON-RPC。通过 `tools/list` 查询可用工具。远程始终支持 `publish_markdown`。API 在 `managed` 模式下启用 Site 且域名与 Viewer 地址一致时，另提供 `publish_html`。参数仅为非空 `html` 文本和可选的 `siteId`，禁止传入本地路径字段。省略 ID 表示新建，指定 ID 表示整站替换为单个 `index.html`。
+
+更新目标必须放在 `params.arguments.siteId`。启用 Site 后，远程 MCP 在接收 JSON 前先读取 D1 中的站点变更序号。解析后若目标在接收期间发生更新或回滚，返回 `CONFLICT`，其他站点的变更不影响本次提交。之后继续按修订号提交。指定目标失败时不会新建站点。
+
+按 JSON 解码后的 UTF-8 字节计算文件大小。请求体另设上限，按当前最大文本限额的 6 倍加 64 KiB 计算，容纳 Unicode 转义。超过传输上限返回 HTTP 413。未知工具或无效参数返回 JSON-RPC 错误 `-32602`。发布失败返回 `result.isError`，超限含 `BUNDLE_TOO_LARGE`。成功时 `result.content` 提供 URL，`result.structuredContent` 提供对应 REST 成功字段。
+
+本地 stdio 另有 `publish_markdown_file`、`publish_html_file` 和 `publish_site`，使用 CLI 的文件扫描和 REST 上传。详见 [MCP 工具](mcp.md)。
 
 ## 公开访问（Viewer）
 

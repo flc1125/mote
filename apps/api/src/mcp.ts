@@ -1,4 +1,11 @@
+import { latestSiteChange } from '@mote/storage';
 import {
+  ErrorCode,
+  mcpMessageLimit,
+  misplacedSiteId,
+  PUBLISH_HTML_TOOL_DESCRIPTOR,
+  PUBLISH_HTML_TOOL_NAME,
+  publishHtmlInputSchema,
   MCP_PROTOCOL_VERSION,
   MCP_SERVER_INFO,
   PUBLISH_MARKDOWN_TOOL_DESCRIPTOR,
@@ -6,6 +13,7 @@ import {
   publishMarkdownInputSchema,
 } from '@mote/protocol';
 
+import { publishSiteRequest, type SitePublisher } from './sites.js';
 import { publishDocument, type PublishTarget, PublishError } from './publish.js';
 
 interface McpEnv {
@@ -63,15 +71,25 @@ async function handleToolCall(
   params: unknown,
   env: McpEnv,
   target: PublishTarget,
+  sites?: SitePublisher & { beforeRead: number | null },
 ): Promise<Response> {
-  if (!isRecord(params) || params.name !== PUBLISH_MARKDOWN_TOOL_NAME) {
-    return rpcError(
-      id,
-      INVALID_PARAMS,
-      `unknown tool: ${isRecord(params) ? String(params.name) : 'none'}`,
-    );
+  if (!isRecord(params)) return rpcError(id, INVALID_PARAMS, 'invalid tool call');
+  if (params.name === PUBLISH_HTML_TOOL_NAME && sites) {
+    if (misplacedSiteId(params)) return rpcError(id, INVALID_PARAMS, 'siteId belongs in arguments');
+    const parsed = publishHtmlInputSchema.safeParse(params.arguments);
+    if (!parsed.success)
+      return rpcError(id, INVALID_PARAMS, 'expected HTML text and an optional siteId');
+    const { html, siteId } = parsed.data;
+    if (sites.beforeRead === null)
+      throw new PublishError(ErrorCode.InternalError, 'site state unavailable');
+    const result = await publishSiteRequest({ html, beforeRead: sites.beforeRead }, sites, siteId);
+    return rpcResult(id, {
+      content: [{ type: 'text', text: result.url }],
+      structuredContent: result,
+    });
   }
-
+  if (params.name !== PUBLISH_MARKDOWN_TOOL_NAME)
+    return rpcError(id, INVALID_PARAMS, 'unknown tool');
   const parsed = publishMarkdownInputSchema.safeParse(params.arguments);
   if (!parsed.success) {
     const issues = parsed.error.issues.map((issue) => `${issue.path.join('.')}: ${issue.message}`);
@@ -88,22 +106,34 @@ async function handleToolCall(
   form.append('document', new File([markdownBytes], name, { type: 'text/markdown' }));
   form.append('manifest', JSON.stringify({ version: 1, entry: name, assets: [] }));
 
-  try {
-    const bundle = await publishDocument(form, env.DOCUMENTS, target, 'mcp-http');
-    const result = { id: bundle.id, url: `${env.VIEWER_BASE_URL}/${bundle.id}` };
-    return rpcResult(id, {
-      content: [{ type: 'text', text: result.url }],
-      structuredContent: result,
-    });
-  } catch (error) {
-    if (error instanceof PublishError) {
-      return rpcResult(id, {
-        isError: true,
-        content: [{ type: 'text', text: `${error.code}: ${error.message}` }],
-      });
+  const bundle = await publishDocument(form, env.DOCUMENTS, target, 'mcp-http');
+  const result = { id: bundle.id, url: `${env.VIEWER_BASE_URL}/${bundle.id}` };
+  return rpcResult(id, {
+    content: [{ type: 'text', text: result.url }],
+    structuredContent: result,
+  });
+}
+
+// A single UTF-8 byte may use six JSON bytes (a Unicode escape). Cap
+// transport separately and check the decoded file again in the publisher.
+async function readMessage(request: Request, limit: number): Promise<unknown> {
+  if (!request.body) throw new Error('Missing body');
+  if (Number(request.headers.get('Content-Length')) > limit) return undefined;
+  const reader = request.body.getReader();
+  const decoder = new TextDecoder('utf-8', { fatal: true });
+  let total = 0;
+  let text = '';
+  while (true) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    total += value.byteLength;
+    if (total > limit) {
+      await reader.cancel();
+      return undefined;
     }
-    throw error;
+    text += decoder.decode(value, { stream: true });
   }
+  return JSON.parse(text + decoder.decode());
 }
 
 /** Internal dispatch only: index.ts authenticates every request before calling. */
@@ -111,6 +141,7 @@ export async function handleMcp(
   request: Request,
   env: McpEnv,
   target: PublishTarget,
+  sites?: SitePublisher,
 ): Promise<Response> {
   if (request.method !== 'POST') {
     // Stateless mode: no SSE stream (baseline plan 002 §Phase 1).
@@ -121,13 +152,20 @@ export async function handleMcp(
   }
 
   const contentType = request.headers.get('Content-Type') ?? '';
-  if (!contentType.toLowerCase().startsWith('application/json')) {
+  if (contentType.split(';')[0]?.trim().toLowerCase() !== 'application/json') {
     return rpcError(null, INVALID_REQUEST, 'Content-Type must be application/json', 400);
   }
 
+  // Unlike REST, the target is inside the body. Only the Site tool depends on
+  // this read, so discovery and other calls remain independent of its outcome.
+  const siteCall = sites
+    ? { ...sites, beforeRead: await latestSiteChange(sites.db).catch(() => null) }
+    : undefined;
   let message: JsonRpcMessage;
   try {
-    const parsed: unknown = await request.json();
+    const parsed = await readMessage(request, mcpMessageLimit(!!sites));
+    if (parsed === undefined)
+      return rpcError(null, INVALID_REQUEST, 'request body exceeds the transport limit', 413);
     if (Array.isArray(parsed) || !isRecord(parsed)) {
       return rpcError(null, INVALID_REQUEST, 'expected a single JSON-RPC request object', 400);
     }
@@ -153,10 +191,22 @@ export async function handleMcp(
       });
 
     case 'tools/list':
-      return rpcResult(message.id, { tools: [PUBLISH_MARKDOWN_TOOL_DESCRIPTOR] });
+      return rpcResult(message.id, {
+        tools: sites
+          ? [PUBLISH_MARKDOWN_TOOL_DESCRIPTOR, PUBLISH_HTML_TOOL_DESCRIPTOR]
+          : [PUBLISH_MARKDOWN_TOOL_DESCRIPTOR],
+      });
 
     case 'tools/call':
-      return handleToolCall(message.id, message.params, env, target);
+      try {
+        return await handleToolCall(message.id, message.params, env, target, siteCall);
+      } catch (error) {
+        if (!(error instanceof PublishError)) throw error;
+        return rpcResult(message.id, {
+          isError: true,
+          content: [{ type: 'text', text: error.code + ': ' + error.message }],
+        });
+      }
 
     default:
       return rpcError(message.id, METHOD_NOT_FOUND, `method not found: ${String(method)}`);
