@@ -2,10 +2,26 @@ import { isDocumentId } from '@mote/core';
 import type { LegacyBucket } from './backfill.js';
 import { documentTombstone, type CatalogDatabase, type Layout } from './catalog.js';
 import { documentRoot } from './documents.js';
-import { mutateDocument, type Target } from './management.js';
+import { mutatePublication, type Target } from './management.js';
 
-interface CleanupBucket extends Pick<LegacyBucket, 'list'> {
+export interface CleanupBucket extends Pick<LegacyBucket, 'list'> {
   delete(keys: string[]): Promise<void>;
+}
+
+export async function cleanPrefix(bucket: CleanupBucket, prefix: string) {
+  let status: 'pending' | 'failed' | 'done' = 'pending';
+  try {
+    // Always list from the start. A cursor can skip files after a partial deletion.
+    const { objects } = await bucket.list({ prefix, limit: 100 });
+    const keys = objects.map((obj) => obj.key);
+    if (keys.some((key) => !key.startsWith(prefix))) throw new Error('Unexpected object');
+    if (keys.length) await bucket.delete(keys);
+    const remaining = await bucket.list({ prefix, limit: 1 });
+    if (!remaining.objects.length && !remaining.truncated) status = 'done';
+  } catch {
+    status = 'failed';
+  }
+  return status;
 }
 
 export async function changeAccess(
@@ -19,23 +35,9 @@ export async function changeAccess(
     delete: { from: ['active', 'disabled'], to: 'deleting' },
   };
   const { from, to } = transitions[action];
-  const result = await mutateDocument(
-    db,
-    target,
-    action,
-    from,
-    'state=?',
-    [to],
-    action === 'delete',
-  );
+  const result = await mutatePublication(db, target, action, from, 'state=?', [to]);
   if (!result) return null;
-  if (action !== 'delete') return { revision: result.revision };
-  const job = await db
-    .prepare('SELECT id FROM cleanup_jobs WHERE operation_id=?')
-    .bind(result.operationId)
-    .first<{ id: number }>();
-  if (!job) throw new Error('Missing cleanup job');
-  return { revision: result.revision, jobId: job.id };
+  return { revision: result.revision, ...(result.jobId ? { jobId: result.jobId } : {}) };
 }
 
 export async function resumeCleanup(
@@ -74,18 +76,7 @@ export async function resumeCleanup(
     .run();
   if (claimed.meta.changes !== 1) return null;
   const prefix = documentRoot(job.layout, id) + '/';
-  let status: 'pending' | 'failed' | 'done' = 'pending';
-  try {
-    // Always list from the start. A cursor can skip files after a partial deletion.
-    const { objects } = await bucket.list({ prefix, limit: 100 });
-    const keys = objects.map((obj) => obj.key);
-    if (keys.some((key) => !key.startsWith(prefix))) throw new Error('Unexpected object');
-    if (keys.length) await bucket.delete(keys);
-    const remaining = await bucket.list({ prefix, limit: 1 });
-    if (!remaining.objects.length && !remaining.truncated) status = 'done';
-  } catch {
-    status = 'failed';
-  }
+  const status = await cleanPrefix(bucket, prefix);
   const now = new Date().toISOString();
   if (status !== 'done') {
     const updated = await db

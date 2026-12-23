@@ -7,7 +7,7 @@ export function page(nonce: string, csrf: string, writable: boolean) {
 <html lang="zh-CN"><head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="csrf" content="${csrf}">
-<title>文档库 · Mote</title>
+<title>发布库 · Mote</title>
 <link rel="icon" href="data:image/svg+xml,${encodeURIComponent(ICON_SVG)}">
 <style nonce="${nonce}">${TOKENS_CSS}${BASE_CSS}${styles}</style></head>
 <body data-writable="${writable}">
@@ -23,17 +23,18 @@ export function page(nonce: string, csrf: string, writable: boolean) {
 </defs></svg>
 <header><div class="wrap bar"><div class="brand">${ICON_SVG}Mote<span>发布管理</span></div><div class="status">${icon('lock', 15)}仅本人可见</div></div></header>
 <main class="wrap">
-  <div class="heading"><h1>文档库</h1>
-    <label class="search">${icon('search', 18)}<input id="query" type="search" autocomplete="off" maxlength="2048" aria-label="搜索文档" placeholder="搜索标题、文件名、ID 或链接"><kbd>/</kbd></label>
+  <div class="heading"><h1>发布库</h1>
+    <label class="search">${icon('search', 18)}<input id="query" type="search" autocomplete="off" maxlength="2048" aria-label="搜索发布内容" placeholder="搜索名称、标题、文件名、ID 或链接"><kbd>/</kbd></label>
   </div>
   ${writable ? '' : '<p class="notice">迁移期间仅可查看和复制链接。</p>'}
   <div class="toolbar">
-    <nav class="tabs" aria-label="文档范围"><button data-tab="all" aria-pressed="true">全部文档</button><button data-tab="favorite" aria-pressed="false">已收藏</button><button data-tab="archived" aria-pressed="false">已归档</button></nav>
-    <label class="filter"><select id="state" aria-label="访问状态"><option value="all">全部状态</option><option value="active">可访问</option><option value="disabled">已停用</option><option value="deleting">清理中</option></select>${icon('down', 15)}</label>
+    <nav class="tabs" aria-label="发布范围"><button data-tab="all" aria-pressed="true">全部</button><button data-tab="favorite" aria-pressed="false">已收藏</button><button data-tab="archived" aria-pressed="false">已归档</button></nav>
+    <div class="inline"><label class="filter"><select id="kind" aria-label="内容类型"><option value="all">全部类型</option><option value="document">Markdown</option><option value="site">Site</option></select>${icon('down', 15)}</label>
+    <label class="filter"><select id="state" aria-label="访问状态"><option value="all">全部状态</option><option value="active">可访问</option><option value="disabled">已停用</option><option value="deleting">清理中</option></select>${icon('down', 15)}</label></div>
   </div>
-  <section class="list" aria-label="文档列表">
-    <div class="thead" aria-hidden="true"><span>文档</span><span>发布时间</span><span class="bytes">大小</span><span>访问状态</span><span class="end">操作</span></div>
-    <div id="rows" aria-live="polite"><p class="empty">正在读取文档…</p></div>
+  <section class="list" aria-label="发布列表">
+    <div class="thead" aria-hidden="true"><span>名称与链接</span><span>更新时间</span><span class="bytes">大小</span><span>访问状态</span><span class="end">操作</span></div>
+    <div id="rows" aria-live="polite"><p class="empty">正在读取发布记录…</p></div>
   </section>
   <footer><span id="count"></span><div class="inline"><button class="btn" id="prev" disabled>上一页</button><button class="btn" id="next" disabled>下一页</button></div></footer>
 </main>
@@ -41,6 +42,7 @@ export function page(nonce: string, csrf: string, writable: boolean) {
   <div class="between"><h2 id="heading">管理文档</h2><button id="close" class="action" aria-label="关闭">${icon('close', 18)}</button></div>
   <p id="original"></p><p class="muted" id="file"></p><p class="address" id="address"></p>
   <section id="editor">
+    <section id="history" hidden><h3>历史版本</h3><div id="versions"></div><button id="moreVersions" class="btn" hidden>加载更早版本</button></section>
     <label>管理名称<input id="name" maxlength="160" placeholder="留空使用公开标题" autocomplete="off"></label>
     <label>备注<textarea id="note" rows="3" maxlength="4000" placeholder="仅自己可见"></textarea></label>
     <div class="between controls" id="saveBar"><button id="archive" class="btn">归档</button><button id="save" class="btn primary">保存修改</button></div>
@@ -48,7 +50,7 @@ export function page(nonce: string, csrf: string, writable: boolean) {
   </section>
   <section id="confirmation" hidden>
     <p id="impact"></p>
-    <label id="confirmLabel">输入文档 ID 确认删除<input id="confirmId" autocomplete="off" autocapitalize="none" autocorrect="off" spellcheck="false"></label>
+    <label id="confirmLabel"><span id="prompt">输入文档 ID 确认删除</span><input id="confirmId" autocomplete="off" autocapitalize="none" autocorrect="off" spellcheck="false"></label>
     <div class="between controls"><button class="btn" id="cancel">取消</button><button class="btn" id="confirm">确认</button></div>
   </section>
   <section id="cleanup" hidden><p id="progress"></p><div class="controls"><button class="btn primary" id="retry">继续清理</button></div></section>

@@ -2,7 +2,7 @@ import { env } from 'cloudflare:workers';
 import { createLocalJWKSet, exportJWK, generateKeyPair, SignJWT, type JWTPayload } from 'jose';
 import { beforeAll, beforeEach, expect, it, vi } from 'vitest';
 import { createSite, siteUpdateTarget, updateSite } from '@mote/storage';
-import { sha256Hex } from '@mote/core';
+import { generateSiteId, sha256Hex } from '@mote/core';
 import api from '../../api/src/index.js';
 import viewer from '../../viewer/src/index.js';
 import { createAdminWorker } from './index.js';
@@ -96,9 +96,14 @@ beforeAll(async () => {
 beforeEach(async () => {
   await db.batch([
     db.prepare('UPDATE sites SET current_deployment=NULL'),
-    ...['cleanup_jobs', 'operations', 'deployments', 'sites', 'publications'].map((name) =>
-      db.prepare('DELETE FROM ' + name),
-    ),
+    ...[
+      'retired_previews',
+      'cleanup_jobs',
+      'operations',
+      'deployments',
+      'sites',
+      'publications',
+    ].map((name) => db.prepare('DELETE FROM ' + name)),
   ]);
   await seed(id);
   const html = await (await worker.fetch(req('/'), bindings)).text();
@@ -115,7 +120,10 @@ it('only serves a private, non-embeddable shell to the verified owner', async ()
   const html = await res.text();
   for (const secret of [jwt, id, bindings.MOTE_CSRF_SECRET, 'owner-1'])
     expect(html).not.toContain(secret);
-  expect(html).toContain('文档库');
+  expect(html).toContain('发布库');
+  expect(html).toContain('全部类型');
+  expect(html).toContain('历史版本');
+  expect(html).not.toMatch(/type="file"|<iframe|innerHTML/);
 });
 
 it('denies anonymous, invalid, expired, non-owner, service and publishing credentials before body or D1', async () => {
@@ -486,4 +494,270 @@ it('allows only the authenticated owner with a session-bound same-origin request
     revision: input.revision + 1,
   });
   expect((await send(input, path)).status).toBe(409);
+});
+
+async function versionedSite(spaceId = 'personal', domain = 'mote.pub') {
+  const actor = { spaceId, actorKind: 'service', actorId: 'bot' } as const;
+  const bytes = new TextEncoder().encode('<h1>Demo</h1>');
+  const files = [
+    {
+      bytes,
+      path: 'index.html',
+      contentType: 'text/html' as const,
+      size: bytes.length,
+      sha256: await sha256Hex(bytes),
+    },
+  ];
+  const site = await createSite(db, bindings.DOCUMENTS, actor, domain, crypto.randomUUID(), files);
+  async function publishNext() {
+    const target = await siteUpdateTarget(db, actor, domain, site.siteId);
+    return updateSite(db, bindings.DOCUMENTS, target!, crypto.randomUUID(), files);
+  }
+  const current = await publishNext();
+  return { ...site, current: current!.deploymentId, publishNext };
+}
+const list = async (input: unknown = {}) => {
+  const response = await send(input, '/api/publications/search');
+  expect(response.status).toBe(200);
+  return (await response.json<{ items: { id: string; jobId: number; revision: number }[] }>())
+    .items;
+};
+it('searches both kinds in this space, filters, archives and restores without altering snapshots', async () => {
+  const { siteId, url } = await versionedSite();
+  const foreign = await versionedSite('other');
+  await versionedSite('personal', 'elsewhere.test');
+  const update = (revision: number, action: string, data = {}) =>
+    send({ id: siteId, revision, action, ...data }, '/api/sites/update');
+  expect((await list()).map((x) => x.id)).toEqual([siteId, id]);
+  expect(await list({ kind: 'document' })).toMatchObject([{ id }]);
+  expect(await list({ q: 'Quarterly' })).toMatchObject([{ id }]);
+  expect((await search()).items).toHaveLength(1);
+  expect(await list({ kind: 'site' })).toMatchObject([
+    { id: siteId, kind: 'site', url, version: 2, fileCount: 1 },
+  ]);
+  expect((await send({ kind: 'unknown' }, '/api/publications/search')).status).toBe(400);
+  expect((await update(3, 'edit', { displayName: '中文 Demo', note: 'private' })).status).toBe(200);
+  for (const q of ['demo', siteId, url, url + '/docs/?v=2', new URL(url).hostname])
+    expect(await list({ q })).toMatchObject([{ id: siteId, displayName: '中文 Demo' }]);
+  for (const q of [
+    foreign.url,
+    url + '.example',
+    'https://evil@' + siteId + '.mote.pub',
+    'http://' + siteId + '.mote.pub',
+  ])
+    expect(await list({ q })).toEqual([]);
+  expect((await update(4, 'favorite', { value: true })).status).toBe(200);
+  expect(await list({ favorite: true })).toMatchObject([{ id: siteId }]);
+  expect((await update(5, 'archive', { value: true })).status).toBe(200);
+  expect(await list({ kind: 'site' })).toEqual([]);
+  expect((await update(6, 'disable')).status).toBe(200);
+  expect(await list({ archived: true, state: 'disabled' })).toMatchObject([
+    { id: siteId, archived: true },
+  ]);
+  expect((await update(7, 'restore')).status).toBe(200);
+  expect(await list({ archived: true })).toMatchObject([
+    { id: siteId, state: 'active', url, version: 2 },
+  ]);
+  expect((await update(8, 'delete', { confirmId: siteId })).status).toBe(400);
+  expect((await update(8, 'delete', { confirmId: siteId, scope: 'site' })).status).toBe(200);
+  expect(await list({ archived: true })).toEqual([]);
+  expect(await list()).toMatchObject([{ id }]);
+});
+
+it('requires owner, session, origin and revision for scoped version removal and retries', async () => {
+  const { siteId, deploymentId, current } = await versionedSite();
+  const path = '/api/sites/delete-version';
+  const input = {
+    siteId,
+    deploymentId,
+    revision: 3,
+    confirmId: deploymentId,
+    confirmSiteId: siteId,
+  };
+  for (const route of [
+    path,
+    '/api/sites/retry-version',
+    '/api/sites/update',
+    '/api/sites/details',
+    '/api/publications/search',
+  ]) {
+    for (const headers of [
+      { 'Cf-Access-Jwt-Assertion': await sign({ sub: 'other' }) },
+      { Origin: 'https://' + siteId + '.mote.pub' },
+      { 'X-Mote-CSRF': '' },
+    ] as Record<string, string>[]) {
+      const request = req(route, input, headers);
+      expect((await worker.fetch(request, bindings)).status).toBe(403);
+      expect(request.bodyUsed).toBe(false);
+    }
+    if (route.endsWith('search') || route.endsWith('details')) continue;
+    expect(
+      (await worker.fetch(req(route, input), { ...bindings, MOTE_STORAGE_MODE: 'migrating' }))
+        .status,
+    ).toBe(403);
+  }
+  const versions = async (revision: number) => {
+    const res = await send({ id: siteId, revision }, '/api/sites/details');
+    expect(res.status).toBe(200);
+    return (await res.json<{ versions: { previewUrl: string | null; jobId: number }[] }>())
+      .versions;
+  };
+  const initial = await versions(3);
+  expect(initial).toMatchObject([
+    { version: 2, current: true },
+    { version: 1, current: false },
+  ]);
+  expect(await list({ q: initial[1]!.previewUrl })).toMatchObject([{ id: siteId }]);
+  expect((await send({ ...input, confirmId: current }, path)).status).toBe(400);
+  expect((await send({ ...input, deploymentId: current, confirmId: current }, path)).status).toBe(
+    409,
+  );
+  const broken = {
+    list: async () => {
+      throw new Error('R2 offline');
+    },
+  } as unknown as R2Bucket;
+  expect((await worker.fetch(req(path, input), { ...bindings, DOCUMENTS: broken })).status).toBe(
+    202,
+  );
+  expect((await send(input, path)).status).toBe(409);
+  expect((await send({ ...input, revision: 4 }, '/api/sites/rollback')).status).toBe(409);
+  const deleting = await versions(4);
+  expect(deleting[1]).toMatchObject({ state: 'deleting', previewUrl: null, jobState: 'failed' });
+  const retry = { ...input, revision: 4, jobId: deleting[1]!.jobId };
+  expect((await send({ ...retry, id: siteId, action: 'retry' }, '/api/sites/update')).status).toBe(
+    409,
+  );
+  expect((await send(retry, '/api/sites/retry-version')).status).toBe(200);
+  expect(await versions(4)).toMatchObject([{ version: 2, current: true }]);
+  expect(await list({ q: initial[1]!.previewUrl })).toEqual([]);
+});
+
+it('paginates a large history and finishes an archived site cleanup across requests', async () => {
+  const { siteId } = await versionedSite();
+  await db.batch(
+    Array.from({ length: 100 }, (_, i) =>
+      db
+        .prepare(
+          `INSERT INTO deployments
+    (site_id,deployment_id,actor_id,preview_id,version,state,manifest_key)
+    VALUES(?,?,'builder',?,?,'committed','fixture')`,
+        )
+        .bind(siteId, generateSiteId(), generateSiteId(), 3 + i),
+    ),
+  );
+  const readPage = async (before?: number) => {
+    const res = await send({ id: siteId, revision: 3, before }, '/api/sites/details');
+    expect(res.status).toBe(200);
+    return res.json<{ versions: { version: number }[]; next: number }>();
+  };
+  const first = await readPage();
+  expect(first.versions).toHaveLength(20);
+  expect(first.next).toBe(83);
+  expect((await readPage(first.next)).versions[0]?.version).toBe(82);
+  const path = '/api/sites/update';
+  await send({ id: siteId, revision: 3, action: 'archive', value: true }, path);
+  expect((await send({ id: siteId, revision: 3 }, '/api/sites/details')).status).toBe(409);
+  expect(
+    (
+      await send(
+        { id: siteId, revision: 4, action: 'delete', scope: 'site', confirmId: siteId },
+        path,
+      )
+    ).status,
+  ).toBe(202);
+  const jobs = await list({ state: 'deleting' });
+  expect(jobs).toMatchObject([{ id: siteId, revision: 5, state: 'deleting', archived: true }]);
+  const retry = { id: siteId, revision: 5, jobId: jobs[0]!.jobId, action: 'retry' };
+  expect((await send({ ...retry, action: 'restore' }, path)).status).toBe(409);
+  expect((await send(retry, path)).status).toBe(200);
+  expect(await list({ state: 'deleting' })).toHaveLength(0);
+  expect(await db.prepare('SELECT count(*) n FROM retired_previews').first()).toEqual({ n: 102 });
+});
+
+const removeVersion = (siteId: string, deploymentId: string, revision: number) =>
+  req('/api/sites/delete-version', {
+    siteId,
+    deploymentId,
+    revision,
+    confirmId: deploymentId,
+    confirmSiteId: siteId,
+  });
+
+it('protects v1 after owner rollback from v3, removes v3 and publishes v4 at the same URL', async () => {
+  const { siteId, deploymentId, publishNext, url } = await versionedSite();
+  const third = await publishNext();
+  expect(third?.version).toBe(3);
+  expect((await send({ siteId, deploymentId, revision: 4 }, '/api/sites/rollback')).status).toBe(
+    200,
+  );
+  expect((await worker.fetch(removeVersion(siteId, deploymentId, 5), bindings)).status).toBe(409);
+  expect((await worker.fetch(removeVersion(siteId, third!.deploymentId, 5), bindings)).status).toBe(
+    200,
+  );
+  const details = await send({ id: siteId, revision: 6 }, '/api/sites/details');
+  expect(await details.json()).toMatchObject({
+    versions: [
+      { version: 2, current: false },
+      { version: 1, current: true },
+    ],
+  });
+  expect(await publishNext()).toMatchObject({ version: 4, url });
+});
+
+it('acknowledges an accepted deletion when another edit precedes the first cleanup attempt', async () => {
+  const { siteId, deploymentId } = await versionedSite();
+  const catalog = {
+    prepare: db.prepare.bind(db),
+    async batch(statements: D1PreparedStatement[]) {
+      const result = await db.batch(statements);
+      const edited = await send(
+        { id: siteId, revision: 4, action: 'favorite', value: true },
+        '/api/sites/update',
+      );
+      expect(edited.status).toBe(200);
+      return result;
+    },
+  } as D1Database;
+  const response = await worker.fetch(removeVersion(siteId, deploymentId, 3), {
+    ...bindings,
+    CATALOG: catalog,
+  });
+  expect(response.status).toBe(202);
+  const details = await send({ id: siteId, revision: 5 }, '/api/sites/details');
+  const { versions } = await details.json<{ versions: { jobId: number }[] }>();
+  expect(versions[1]).toMatchObject({ state: 'deleting', previewUrl: null, jobState: 'pending' });
+  const retry = { siteId, deploymentId, jobId: versions[1]!.jobId };
+  expect((await send({ ...retry, revision: 4 }, '/api/sites/retry-version')).status).toBe(409);
+  expect((await send({ ...retry, revision: 5 }, '/api/sites/retry-version')).status).toBe(200);
+});
+
+it('reconciles a late version cleanup after a whole-site deletion completes first', async () => {
+  const { siteId, deploymentId } = await versionedSite();
+  let siteStatus;
+  const bucket = {
+    list: env.DOCUMENTS.list.bind(env.DOCUMENTS),
+    async delete(keys: string[]) {
+      siteStatus = (
+        await send(
+          { id: siteId, revision: 4, action: 'delete', scope: 'site', confirmId: siteId },
+          '/api/sites/update',
+        )
+      ).status;
+      await env.DOCUMENTS.delete(keys);
+    },
+  } as R2Bucket;
+  const response = await worker.fetch(removeVersion(siteId, deploymentId, 3), {
+    ...bindings,
+    DOCUMENTS: bucket,
+  });
+  expect(siteStatus).toBe(200);
+  expect(response.status).toBe(200);
+  expect(await response.json()).toEqual({ pending: false });
+  expect((await db.prepare('SELECT state FROM cleanup_jobs').all()).results).toEqual([
+    { state: 'done' },
+    { state: 'done' },
+  ]);
+  expect(await db.prepare('SELECT count(*) n FROM retired_previews').first()).toEqual({ n: 2 });
+  expect(await list({ kind: 'site' })).toEqual([]);
 });

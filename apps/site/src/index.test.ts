@@ -3,6 +3,9 @@ import { beforeAll, expect, it } from 'vitest';
 import { sha256Hex } from '@mote/core';
 import {
   createSite,
+  changeAccess,
+  deleteHistoricalVersion,
+  resumeSiteCleanup,
   siteUpdateTarget,
   updateSite,
   rollbackSite,
@@ -210,4 +213,75 @@ it('pins each preview to its own site and snapshot across switches and never fal
     .run();
   expect((await read('/', newHost)).status).toBe(404);
   expect(await (await read('/', otherHost)).text()).toBe('other');
+});
+
+it('revokes all warmed hosts and resources before whole-site cleanup, without reviving retired previews', async () => {
+  const actor = { spaceId: 'personal', actorKind: 'service', actorId: 'tool' } as const;
+  const bucket = env.DOCUMENTS;
+  const body = new TextEncoder().encode('test');
+  const shared = { bytes: body, size: body.length, sha256: await sha256Hex(body) };
+  const content = [
+    { ...shared, path: 'index.html', contentType: 'text/html' as const },
+    { ...shared, path: 'data.json', contentType: 'application/json' as const },
+  ];
+  const domain = 'mote.pub';
+  const first = await createSite(db, bucket, actor, domain, crypto.randomUUID(), content);
+  const { siteId: id } = first;
+  for (let i = 0; i < 2; i++)
+    await updateSite(
+      db,
+      bucket,
+      (await siteUpdateTarget(db, actor, domain, id))!,
+      crypto.randomUUID(),
+      content,
+    );
+  const versions = (
+    await db
+      .prepare('SELECT preview_id preview FROM deployments WHERE site_id=? ORDER BY version')
+      .bind(id)
+      .all<{ preview: string }>()
+  ).results;
+  const hosts = [
+    new URL(first.url).hostname,
+    ...versions.map((v) => 'v-' + v.preview + '.' + domain),
+  ];
+  const verify = async (status: number, retired = false) => {
+    for (const [index, name] of hosts.entries()) {
+      for (const path of ['/', '/data.json?q=1']) {
+        for (const init of [
+          {},
+          { method: 'HEAD' },
+          { headers: { Range: 'bytes=0-2' } },
+          { headers: { 'If-None-Match': '*', 'If-Modified-Since': new Date().toUTCString() } },
+        ] as RequestInit[]) {
+          const response = await read(path, name, init);
+          expect(response.status).toBe(index === 1 && retired ? 404 : status);
+          expect(response.headers.get('Cache-Control')).toBe('no-store');
+        }
+      }
+    }
+  };
+  await verify(200);
+  const target = { siteId: id, domain, spaceId: actor.spaceId, actorId: 'owner' };
+  const version = { ...target, deploymentId: first.deploymentId };
+  const job = await deleteHistoricalVersion(db, { ...version, revision: 4 });
+  expect(await resumeSiteCleanup(db, bucket, job!.jobId, { ...version, revision: 5 })).toEqual({
+    pending: false,
+  });
+  const site = { ...target, kind: 'site' as const, id };
+  expect(await changeAccess(db, { ...site, revision: 5 }, 'disable')).toMatchObject({
+    revision: 6,
+  });
+  await verify(404);
+  expect(await changeAccess(db, { ...site, revision: 6 }, 'restore')).toMatchObject({
+    revision: 7,
+  });
+  await verify(200, true);
+  const deletion = await changeAccess(db, { ...site, revision: 7 }, 'delete');
+  await verify(404);
+  expect(await resumeSiteCleanup(db, bucket, deletion!.jobId!, { ...target, revision: 8 })).toEqual(
+    { pending: false },
+  );
+  await verify(404);
+  expect((await bucket.list({ prefix: 'sites/' + id + '/' })).objects).toHaveLength(0);
 });
