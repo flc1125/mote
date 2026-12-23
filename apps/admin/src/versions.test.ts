@@ -6,7 +6,12 @@ import { deleteVersion } from './versions.js';
 it('requires the exact site and historical deployment confirmation before storage access', async () => {
   const prepare = vi.fn();
   const env = { CATALOG: { prepare } } as unknown as AdminBindings;
-  const owner = { writable: true, actorId: 'owner', spaceId: 'personal' } as Owner;
+  const owner = {
+    writable: true,
+    siteDomain: 'mote.pub',
+    actorId: 'owner',
+    spaceId: 'personal',
+  } as Owner;
   const input = { siteId: 'a'.repeat(20), deploymentId: 'b'.repeat(20), revision: 4 };
   for (const invalid of [
     {},

@@ -1,0 +1,111 @@
+import { expect, it } from 'vitest';
+import { targets, targetFor } from './config.mjs';
+import { publishingPlan } from './publishing.mjs';
+
+const workers = {
+  admin: 'mote-test-admin',
+  site: 'mote-test-site',
+  adminMode: 'managed',
+  adminAud: 'a'.repeat(64),
+  siteEnabled: true,
+};
+const storage = {
+  api: 'managed',
+  viewer: 'managed',
+  spaceId: 'sample',
+  databaseName: 'example-test',
+  databaseId: '12345678-1234-4321-8123-123456789abc',
+};
+const plan = (overrides = {}, changes = {}) =>
+  publishingPlan('access-test', { ...workers, ...overrides }, { ...storage, ...changes });
+
+it.each(['production', 'access-test'])('keeps %s closed until reviewed', (environment) => {
+  expect(publishingPlan(environment)).toEqual({ admin: null, site: null });
+});
+
+it('allows read-only Admin during import and delays the wildcard and API independently', () => {
+  const { admin, site } = plan(
+    { adminMode: 'migrating', siteEnabled: false },
+    { api: 'migrating', viewer: 'migrating' },
+  );
+  expect(site).toBeNull();
+  expect(admin.vars.MOTE_STORAGE_MODE).toBe('migrating');
+  expect(plan({ siteEnabled: false }).site).toBeNull();
+  expect(plan({}, { sites: true })).toEqual(plan());
+});
+
+it('selects only the reviewed test resources and isolates user code from Admin bindings', () => {
+  const { admin, site } = plan();
+  const target = targetFor('access-test');
+  for (const [role, config] of Object.entries({ admin, site })) {
+    expect(config).toMatchObject({
+      name: workers[role],
+      account_id: targets.accountId,
+      routes: [
+        { pattern: targets.publishingRoutes['access-test'][role], zone_name: target.zoneName },
+      ],
+      workers_dev: false,
+      preview_urls: false,
+      cache: { enabled: false },
+      d1_databases: [
+        {
+          binding: 'CATALOG',
+          database_id: storage.databaseId,
+          database_name: storage.databaseName,
+        },
+      ],
+      r2_buckets: [{ binding: 'DOCUMENTS', bucket_name: target.bucket }],
+    });
+  }
+  expect(site.vars).toEqual({ MOTE_SITE_DOMAIN: target.hostname, MOTE_STORAGE_MODE: 'managed' });
+  expect(site).not.toHaveProperty('secrets');
+  expect(admin.secrets.required).toEqual(['MOTE_ADMIN_SUBJECT', 'MOTE_CSRF_SECRET']);
+  expect(admin.vars).toEqual({
+    ...site.vars,
+    MOTE_ACCESS_HOSTNAME: 'admin.' + target.hostname,
+    MOTE_ACCESS_ISSUER: targets.issuer,
+    MOTE_ACCESS_AUD: workers.adminAud,
+    MOTE_SPACE_ID: storage.spaceId,
+  });
+});
+
+it.each([
+  [{ adminMode: 'off', siteEnabled: false }, { databaseId: 'fixture' }],
+  [{ adminMode: 'off' }, {}],
+  [
+    { adminMode: 'migrating', siteEnabled: false },
+    { api: 'r2', viewer: 'migrating' },
+  ],
+  [{ adminMode: 'migrating' }, {}],
+  [{ adminMode: 'invalid' }, {}],
+  [{ adminAud: null }, {}],
+  [{ adminAud: targetFor('production').aud }, {}],
+  [{ adminAud: targetFor('access-test').aud }, {}],
+  [{ admin: workers.site }, {}],
+  [{ site: targetFor('production').viewer }, {}],
+  [{ site: targets.publishingWorkers.production.admin }, {}],
+  [{ siteEnabled: false }, { sites: true }],
+  [{}, { api: 'migrating' }],
+  [{}, { viewer: 'migrating' }],
+  [{}, { spaceId: ' ' }],
+  [{}, { databaseId: '00000000-0000-4000-8000-000000000002' }],
+  [{}, { databaseName: '' }],
+])('rejects unsafe Worker or storage settings %#', (settings, bindings) => {
+  expect(() => plan(settings, bindings)).toThrow();
+});
+
+it('rejects reused Admin audiences and D1 resources across environments', () => {
+  const production = targets.publishingWorkers.production;
+  const otherStorage = targetFor('production').storage;
+  const snapshot = { ...production };
+  try {
+    production.adminAud = workers.adminAud;
+    expect(() => plan()).toThrow(/audience/);
+    production.adminAud = snapshot.adminAud;
+    targetFor('production').storage = { ...otherStorage, databaseId: storage.databaseId };
+    expect(() => plan()).toThrow(/D1/);
+  } finally {
+    Object.assign(production, snapshot);
+    targetFor('production').storage = otherStorage;
+  }
+});

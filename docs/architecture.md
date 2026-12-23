@@ -39,7 +39,7 @@
 
 仓库中的正式目标仍采用纯 R2 模式。可选的[目录迁移](../scripts/migrations/README.md)使用 D1 保存发布索引、访问状态、操作记录和清理任务。旧文档保留原 R2 路径，新文档写入 `managed/documents/`。两者的公开地址格式相同。
 
-`apps/admin` 是独立的个人管理 Worker，仓库只提供本地模拟配置。后台从同一空间的 D1 索引统一检索 Markdown 和 Site，可按类型、状态和收藏筛选。站点详情按版本号倒序分页，预览在独立主机打开。管理名称和备注仅本人可见。迁移期间后台只读，完成切换后可启用管理写入。
+`apps/admin` 是独立的个人管理 Worker，默认关闭远程部署。后台从同一空间的 D1 索引统一检索 Markdown 和 Site，可按类型、状态和收藏筛选。站点详情按版本号倒序分页，预览在独立主机打开。管理名称和备注仅本人可见。迁移期间后台只读，完成切换后可启用管理写入。
 
 Access 发布鉴权链路：CLI/远程 MCP → Cloudflare Access 校验 OAuth 或 Service Token 的 Client ID 和 Client Secret → API Worker 校验签名断言 → 发布管线。
 文档和图片仍可匿名读取。
@@ -75,7 +75,7 @@ The CDN is the materialized view.  → 纯 R2 模式下渲染结果由 CDN 长�
 
 ## 静态站点
 
-`apps/site` 与 `apps/admin` 目前只提供本地模拟配置。启用 Site 时，API 与 Viewer 均须处于 `managed` 模式。API 和 Site 共用 D1 `CATALOG`、私有 R2 `DOCUMENTS` 和 `MOTE_SITE_DOMAIN`。API 要求 `VIEWER_BASE_URL` 等于该域的 HTTPS 源。仓库现有的纯 R2 目标默认关闭 Site。
+`apps/site` 与 `apps/admin` 默认使用本地模拟配置。[上线配置](zh-CN/deployment.md#托管模式上线检查)按环境生成，后台的精确主机、Origin、检索链接和版本操作均与该环境的根域绑定。启用 Site 时，API 与 Viewer 均须处于 `managed` 模式。API 和 Site 共用 D1 `CATALOG`、私有 R2 `DOCUMENTS` 和 `MOTE_SITE_DOMAIN`。API 要求 `VIEWER_BASE_URL` 等于该域的 HTTPS 源。仓库现有的纯 R2 目标默认关闭 Site。
 
 CLI 与本地 stdio 共用文件扫描、凭据和 REST 上传逻辑。远程 MCP 只接收文本。`publish_html` 把正文作为唯一的 `index.html`，复用 API 的站点校验和提交路径。两端共用工具参数和返回结构。只有明确给出 `siteId` 才更新，省略时新建。发布操作按实际身份记账，跨工具接手仍须在同一空间重新鉴权。详见 [MCP 协议](protocol.md#mcp-发布)。
 

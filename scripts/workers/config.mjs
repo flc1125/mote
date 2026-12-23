@@ -140,9 +140,8 @@ export function validateSourceConfig(raw, component) {
         routes: [],
         cache: { enabled: false },
         vars: {
-          ...(isAdmin
-            ? { MOTE_ACCESS_HOSTNAME: 'admin.mote.pub' }
-            : { MOTE_SITE_DOMAIN: 'mote.pub' }),
+          ...(isAdmin ? { MOTE_ACCESS_HOSTNAME: 'admin.mote.pub' } : {}),
+          MOTE_SITE_DOMAIN: 'mote.pub',
           MOTE_STORAGE_MODE: 'managed',
         },
         r2_buckets: [{ binding: 'DOCUMENTS', bucket_name: fixture, remote: false }],

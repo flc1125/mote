@@ -83,7 +83,7 @@ export function createAdminWorker(keys?: KeyResolver) {
         if (pathname === '/api/documents/search' || pathname === '/api/publications/search') {
           const input = await readInput(request);
           if (pathname === '/api/documents/search') input.kind = 'document';
-          return json(200, await searchPublications(env.CATALOG, owner.spaceId, input));
+          return json(200, await searchPublications(env.CATALOG, owner, input));
         }
         if (pathname === '/api/sites/details') {
           const result = await siteVersions(env, owner, await readInput(request));
