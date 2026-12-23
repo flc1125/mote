@@ -37,6 +37,26 @@ export function validatePublishingRoutes(
     'Invalid Admin or Site route',
   );
 }
+
+// Keep the previous host on the same Worker during the test migration.
+export function routeHosts(environment, target = targetFor(environment)) {
+  if (!target.previous) return [target];
+  const { hostname, zoneName } = target.previous;
+  assert(
+    environment === 'access-test' &&
+      hostname !== target.hostname &&
+      hostname !== targetFor('production').hostname &&
+      typeof hostname === 'string' &&
+      /^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/.test(hostname) &&
+      typeof zoneName === 'string' &&
+      hostname.endsWith('.' + zoneName) &&
+      !hostname.endsWith('.' + targetFor('production').hostname) &&
+      !hostname.endsWith('.workers.dev'),
+    'Invalid previous test domain',
+  );
+  return [target, target.previous];
+}
+
 export function expectedConfig(component, environment, target = targetFor(environment)) {
   assert(['api', 'viewer'].includes(component), 'Only formal api/viewer Workers are allowed');
   const { storage } = target;
@@ -85,12 +105,10 @@ export function expectedConfig(component, environment, target = targetFor(enviro
     ...(component === 'api' || environment === 'access-test'
       ? { workers_dev: false, preview_urls: false }
       : {}),
-    routes: [
-      {
-        pattern: `${target.hostname}/${component === 'api' ? 'api/*' : '*'}`,
-        zone_name: target.zoneName,
-      },
-    ],
+    routes: routeHosts(environment, target).map(({ hostname, zoneName }) => ({
+      pattern: `${hostname}/${component === 'api' ? 'api/*' : '*'}`,
+      zone_name: zoneName,
+    })),
     ...(useCatalog
       ? {
           d1_databases: [
@@ -114,6 +132,7 @@ export function expectedConfig(component, environment, target = targetFor(enviro
             MOTE_ACCESS_ISSUER: targets.issuer,
             MOTE_ACCESS_AUD: target.aud,
             MOTE_ACCESS_HOSTNAME: target.hostname,
+            ...(target.previous ? { MOTE_ACCESS_PREVIOUS_HOSTNAME: target.previous.hostname } : {}),
           },
         }),
     r2_buckets: [{ binding: 'DOCUMENTS', bucket_name: target.bucket }],

@@ -115,7 +115,7 @@ describe('Worker source configuration allowlist', () => {
     [
       'wrong test zone',
       (raw) => {
-        raw.env['access-test'].routes[0].zone_name = 'mote.pub';
+        raw.env['access-test'].routes[0].zone_name = 'flc.io';
       },
     ],
     [
@@ -228,11 +228,50 @@ describe('Worker source configuration allowlist', () => {
     }
   });
 
+  it.each(['api', 'viewer'])(
+    'keeps %s on the migrated test catalog and both exact routes',
+    (role) => {
+      const config = sourceConfig(role).env['access-test'];
+      const suffix = role === 'api' ? '/api/*' : '/*';
+      expect(config.routes).toEqual([
+        { pattern: 'test.mote.pub' + suffix, zone_name: 'mote.pub' },
+        { pattern: 'mote-test.flc.io' + suffix, zone_name: 'flc.io' },
+      ]);
+      expect(config.vars.MOTE_STORAGE_MODE).toBe('managed');
+      expect(config.d1_databases[0].database_id).toBe(targetFor('access-test').storage.databaseId);
+      if (role === 'viewer') expect(config.cache.enabled).toBe(false);
+      else {
+        expect(config.vars).toMatchObject({
+          VIEWER_BASE_URL: 'https://test.mote.pub',
+          MOTE_ACCESS_HOSTNAME: 'test.mote.pub',
+          MOTE_ACCESS_PREVIOUS_HOSTNAME: 'mote-test.flc.io',
+        });
+        expect(config.vars).not.toHaveProperty('MOTE_SITE_DOMAIN');
+      }
+      expect(expectedConfig(role, 'production').vars).not.toHaveProperty(
+        'MOTE_ACCESS_PREVIOUS_HOSTNAME',
+      );
+      expect(() =>
+        expectedConfig(role, 'access-test', {
+          ...targetFor('access-test'),
+          previous: { hostname: 'mote.pub', zoneName: 'mote.pub' },
+        }),
+      ).toThrow();
+    },
+  );
+
   it('pins isolated test resources and a distinct Access audience', () => {
     expect(targetFor('access-test')).toEqual({
-      storage: { api: 'r2', viewer: 'r2' },
-      hostname: 'mote-test.flc.io',
-      zoneName: 'flc.io',
+      storage: {
+        api: 'managed',
+        viewer: 'managed',
+        databaseName: 'mote-test-catalog',
+        databaseId: expect.stringMatching(/^[a-f0-9-]{36}$/),
+        spaceId: 'mote-test',
+      },
+      hostname: 'test.mote.pub',
+      zoneName: 'mote.pub',
+      previous: { hostname: 'mote-test.flc.io', zoneName: 'flc.io' },
       api: 'mote-test-api',
       viewer: 'mote-test-viewer',
       bucket: 'mote-test-documents',

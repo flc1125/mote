@@ -32,11 +32,23 @@ name = "mote-test-viewer"
 account_id = "c585cb4fcca22909dbaae2e3072a7a8b"
 workers_dev = false
 preview_urls = false
-routes = [{ pattern = "mote-test.flc.io/*", zone_name = "flc.io" }]
+routes = [
+  { pattern = "test.mote.pub/*", zone_name = "mote.pub" },
+  { pattern = "mote-test.flc.io/*", zone_name = "flc.io" },
+]
 
 [env.access-test.vars]
-MOTE_STORAGE_MODE = "r2"
+MOTE_STORAGE_MODE = "managed"
 
 [[env.access-test.r2_buckets]]
 binding = "DOCUMENTS"
 bucket_name = "mote-test-documents"
+
+[env.access-test.cache]
+enabled = false
+
+[[env.access-test.d1_databases]]
+binding = "CATALOG"
+database_name = "mote-test-catalog"
+database_id = "e9b18e4b-3145-484d-8b1f-5306a4000efc"
+migrations_dir = "../../packages/storage/migrations"
