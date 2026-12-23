@@ -83,6 +83,11 @@ async function handleRequest(
   const publisher = await verify(request, env);
   if (!publisher) return errorJson(ErrorCode.Unauthorized, 'missing or invalid credentials');
 
+  // A browser on another mote.pub origin must not publish using ambient Access cookies.
+  const origin = request.headers.get('Origin');
+  if (request.method === 'POST' && origin !== null && origin !== new URL(request.url).origin) {
+    return errorJson(ErrorCode.Forbidden, 'origin not allowed');
+  }
   const storage = storageFor(env);
   let target: PublishTarget = { mode: 'r2' };
   if (storage.mode !== 'r2') {

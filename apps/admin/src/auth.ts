@@ -1,0 +1,62 @@
+import { createAccessVerifier, type AccessConfig, type KeyResolver } from '@mote/access';
+
+export interface AdminBindings extends AccessConfig {
+  MOTE_ADMIN_SUBJECT?: string;
+  MOTE_SPACE_ID?: string;
+  MOTE_CSRF_SECRET?: string;
+  MOTE_STORAGE_MODE?: string;
+  DOCUMENTS: R2Bucket;
+  CATALOG: D1Database;
+}
+
+const encoder = new TextEncoder();
+export function createOwnerVerifier(keys?: KeyResolver) {
+  const verify = createAccessVerifier(keys, true);
+  return async (request: Request, env: AdminBindings) => {
+    const spaceId = env.MOTE_SPACE_ID;
+    const secret = env.MOTE_CSRF_SECRET;
+    if (
+      env.MOTE_ACCESS_HOSTNAME !== 'admin.mote.pub' ||
+      !spaceId?.trim() ||
+      !env.MOTE_ADMIN_SUBJECT?.trim() ||
+      !secret ||
+      encoder.encode(secret).length < 32 ||
+      !['migrating', 'managed'].includes(env.MOTE_STORAGE_MODE ?? '')
+    )
+      return null;
+    const identity = await verify(request, env);
+    if (identity?.kind !== 'user' || identity.subject !== env.MOTE_ADMIN_SUBJECT) return null;
+    // Bind the CSRF token to the verified Access session and server-selected space.
+    const key = await crypto.subtle.importKey(
+      'raw',
+      encoder.encode(secret),
+      { name: 'HMAC', hash: 'SHA-256' },
+      false,
+      ['sign', 'verify'],
+    );
+    const message = encoder.encode(
+      JSON.stringify([spaceId, request.headers.get('Cf-Access-Jwt-Assertion')]),
+    );
+    return {
+      spaceId,
+      actorId: 'owner',
+      writable: env.MOTE_STORAGE_MODE === 'managed',
+      async csrf() {
+        const signature = await crypto.subtle.sign('HMAC', key, message);
+        return btoa(String.fromCharCode(...new Uint8Array(signature)));
+      },
+      async allowsPost() {
+        if (request.headers.get('Origin') !== 'https://admin.mote.pub') return false;
+        const token = request.headers.get('X-Mote-CSRF');
+        if (!token || !/^[A-Za-z0-9+/]{43}=$/.test(token)) return false;
+        return crypto.subtle.verify(
+          'HMAC',
+          key,
+          Uint8Array.from(atob(token), (c) => c.charCodeAt(0)),
+          message,
+        );
+      },
+    };
+  };
+}
+export type Owner = NonNullable<Awaited<ReturnType<ReturnType<typeof createOwnerVerifier>>>>;

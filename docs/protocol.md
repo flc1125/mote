@@ -93,7 +93,7 @@ curl --fail-with-body --silent --show-error \
 ## 服务端处理
 
 ```text
-1. 部署模式鉴权（token / Access 断言）   → 401
+1. 部署模式鉴权（token / Access 断言）   → 401，带 Origin 的非同源请求 → 403
 2. Content-Length 预检（> 21 MiB 直接拒） → 413
 3. Content-Type 必须 multipart/form-data → 415
 4. multipart 解析                        → 400
@@ -169,6 +169,7 @@ documents/{document-id}/
 | ---- | ------------------------ | ------------------------------------------------------------------- |
 | 400  | `MALFORMED_REQUEST`      | multipart 无法解析、document 缺失或不是文件、manifest 缺失或非 JSON |
 | 401  | `UNAUTHORIZED`           | 缺失、失效或与部署模式不符的发布凭据                                |
+| 403  | `FORBIDDEN`              | REST 发布或远程 MCP 的 POST 请求带有不匹配的 Origin                 |
 | 413  | `BUNDLE_TOO_LARGE`       | 超过任一大小/数量限额                                               |
 | 415  | `UNSUPPORTED_MEDIA_TYPE` | 非 multipart 请求，或资产不是支持的图片类型                         |
 | 422  | `INVALID_DOCUMENT`       | document 为空/非 UTF-8、manifest 结构错误、资产缺少对应文件         |
@@ -184,7 +185,7 @@ documents/{document-id}/
 | `GET /health`                          | `{"status":"ok"}`（不访问 R2）                                                                                     |
 
 - Malformed ID 与不存在的 ID 返回**完全相同的 404**，不暴露枚举信息。
-- 缓存：Document 边缘缓存 1 年（浏览器 5 分钟）；Asset `immutable` 1 年。
+- 纯 R2 模式下，文档边缘缓存 1 年，浏览器缓存 5 分钟，图片使用 `immutable` 缓存 1 年。迁移及管理模式下正文与图片使用 `no-store`，停用或删除返回 404，目录不可用时返回 503。
 - 安全头：`Content-Security-Policy`（`script-src` 仅授权固定导航（含目录、折叠定位和标签切换）、代码复制、图片查看及脚注预览脚本的 SHA-256 哈希）、`Referrer-Policy: no-referrer`、`X-Robots-Tag: noindex` 等，详见 [security.md](security.md)。
 
 ## ID 格式

@@ -1,4 +1,4 @@
-import type { CatalogDatabase, Layout } from './catalog.js';
+import { documentTombstone, type CatalogDatabase, type Layout } from './catalog.js';
 
 export function documentRoot(layout: Layout, id: string): string {
   return layout === 'managed' ? `managed/documents/${id}` : `documents/${id}`;
@@ -31,7 +31,8 @@ export async function reserveDocument(
       .prepare(
         `INSERT INTO publications
       (kind, public_id, space_id, actor_id, creation_op, source, layout, state, title, filename, bytes, created_at, updated_at)
-      VALUES ('document', ?, ?, ?, ?, ?, 'managed', 'pending', ?, ?, ?, ?, ?)
+      SELECT 'document', ?, ?, ?, ?, ?, 'managed', 'pending', ?, ?, ?, ?, ?
+      WHERE NOT EXISTS(SELECT 1 FROM publications WHERE kind='document' AND public_id=?)
       ON CONFLICT(kind, public_id) DO NOTHING`,
       )
       .bind(
@@ -45,6 +46,7 @@ export async function reserveDocument(
         doc.bytes,
         doc.createdAt,
         doc.createdAt,
+        await documentTombstone(doc.id),
       ),
     db
       .prepare(

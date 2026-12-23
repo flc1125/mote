@@ -4,7 +4,7 @@
 
 ## 总览
 
-Mote 完全运行在 Cloudflare 上，由两个职责分离的 Worker 与一个 R2 Bucket 组成：
+默认的纯 R2 模式在 Cloudflare 上使用两个 Worker 和一个 R2 Bucket。
 
 ```text
                          Cloudflare
@@ -37,7 +37,9 @@ Mote 完全运行在 Cloudflare 上，由两个职责分离的 Worker 与一个 
                       mote-documents
 ```
 
-当前架构不使用数据库、KV、D1、Durable Object、Queue 或独立服务器。
+仓库中的正式目标仍采用纯 R2 模式。可选的[目录迁移](../scripts/migrations/README.md)使用 D1 保存发布索引、访问状态、操作记录和清理任务。旧文档保留原 R2 路径，新文档写入 `managed/documents/`。两者的公开地址格式相同。
+
+`apps/admin` 是独立的个人管理 Worker，仓库只提供本地模拟配置。后台从同一空间的 D1 索引搜索文档，通过受控的存储布局读取大小明细。管理名称和备注不写入公开文档。迁移期间后台只读，完成切换后可启用管理写入。
 
 Access 发布鉴权链路：CLI/远程 MCP → Cloudflare Access 校验 OAuth 或 Service Token 的 Client ID 和 Client Secret → API Worker 校验签名断言 → 发布管线。
 文档和图片仍可匿名读取。
@@ -139,8 +141,10 @@ Light 和 Dark 选择存入 `localStorage["mote-theme"]`；Auto 清除该值并�
 
 ### 边缘缓存
 
-渲染结果交给 Workers Cache，而非 Cache API。文档边缘缓存 1 年，图片资产使用 `immutable` 缓存。
+纯 R2 模式使用 Workers Cache。文档边缘缓存 1 年，图片资产使用 `immutable` 缓存。
 保留默认的「Worker Version 纳入 Cache Key」行为。Renderer/Theme 发布新版本后自动使用新缓存，无需清除旧缓存。
+
+在 `migrating` 和 `managed` 模式下，Viewer 禁用执行前缓存，对正文和图片先查 D1，再读取清单。响应使用 `no-store`。开放停用和删除前必须清除历史边缘缓存并复核所有访问路径。已经下载或保存在浏览器中的内容无法收回。
 
 ## 安全要点
 

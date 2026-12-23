@@ -6,6 +6,7 @@ describe('ErrorCode / ERROR_HTTP_STATUS (§18)', () => {
   it('maps every code to the agreed HTTP status', () => {
     expect(ERROR_HTTP_STATUS[ErrorCode.MalformedRequest]).toBe(400);
     expect(ERROR_HTTP_STATUS[ErrorCode.Unauthorized]).toBe(401);
+    expect(ERROR_HTTP_STATUS[ErrorCode.Forbidden]).toBe(403);
     expect(ERROR_HTTP_STATUS[ErrorCode.BundleTooLarge]).toBe(413);
     expect(ERROR_HTTP_STATUS[ErrorCode.UnsupportedMediaType]).toBe(415);
     expect(ERROR_HTTP_STATUS[ErrorCode.InvalidDocument]).toBe(422);

@@ -4,7 +4,7 @@
 
 ## 1. Capability URL 权限模型
 
-Mote 没有账号体系。访问权限模型为：
+读者无需登录即可访问有效的文档链接。
 
 > **Anyone who knows the URL can access the document.**
 
@@ -17,7 +17,15 @@ https://mote.example.com/7Vk3mQ9x2NFaP4Ls
 
 - Document ID：16 字符 Base58（`crypto.getRandomValues()`），约 **94 bit** 熵，约 10²⁸ 分之一的单次猜测概率；
 - Malformed ID 与不存在的 ID 返回**完全相同的 404**（状态码、响应体、Content-Type），不泄露任何可枚举信息；
-- 服务端不做任何形式的 Document 列表/索引/搜索。
+- 公开 Viewer、发布 API 和 MCP 均不提供列表或搜索。只有独立的个人后台可以检索已登记的文档。
+
+### 个人后台
+
+`apps/admin` 的仓库配置只用于本地模拟。后台只接受精确主机 `https://admin.mote.pub` 上由独立 Access 应用签发的本人断言。配置须指定可信 issuer、独立 AUD、本人 `MOTE_ADMIN_SUBJECT`、与发布端一致的 `MOTE_SPACE_ID` 及独立随机密钥 `MOTE_CSRF_SECRET`（至少 32 字节）。后台拒绝服务凭据和发布端的断言。配置 Access 时单独核验 Cookie 仅发送给目标主机。
+
+管理接口使用同源 POST，校验 Origin 和会话绑定的 CSRF 令牌，响应禁止缓存、跨源读取及嵌入。后台不提供上传入口。发布端对带 Origin 的 POST 同样要求同源。无 Origin 的 CLI 和 MCP 请求仍需通过发布鉴权。
+
+归档不改变公开访问。停用可恢复。永久删除需再次输入文档 ID，先撤回访问，再按文档前缀分批清理对象。清理中断可在后台重试。清空后移除管理信息，以 ID 摘要阻止重新分配和回填。应用撤回后不得将 Viewer 退回纯 R2 模式，否则可能绕过状态检查。
 
 ### 适用场景
 

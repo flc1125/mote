@@ -5,7 +5,7 @@ import type { CatalogDatabase } from './catalog.js';
 
 interface TestBucket extends LegacyBucket {
   put(key: string, value: string | Uint8Array): Promise<unknown>;
-  delete(key: string): Promise<void>;
+  delete(key: string | string[]): Promise<void>;
 }
 
 export async function openTestDatabase() {

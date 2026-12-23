@@ -222,8 +222,39 @@ importers:
         specifier: ^5.0.0
         version: 5.1.2(@types/node@26.6.11)(vite@8.3.8(@types/node@26.6.11)(esbuild@0.28.2)(yaml@2.9.1))
 
+  apps/admin:
+    dependencies:
+      '@mote/access':
+        specifier: workspace:*
+        version: link:../../packages/access
+      '@mote/core':
+        specifier: workspace:*
+        version: link:../../packages/core
+      '@mote/protocol':
+        specifier: workspace:*
+        version: link:../../packages/protocol
+      '@mote/storage':
+        specifier: workspace:*
+        version: link:../../packages/storage
+      '@mote/theme':
+        specifier: workspace:*
+        version: link:../../packages/theme
+    devDependencies:
+      '@cloudflare/vitest-plugin':
+        specifier: ^1.10.3
+        version: 1.10.4(@types/node@26.6.11)(vitest@5.1.2(@types/node@26.6.11)(vite@8.3.8(@types/node@26.6.11)(esbuild@0.28.2)(yaml@2.9.1)))
+      jose:
+        specifier: 6.3.0
+        version: 6.3.0
+      wrangler:
+        specifier: ^4.128.0
+        version: 4.171.1(@types/node@26.6.11)(vitest@5.1.2(@types/node@26.6.11)(vite@8.3.8(@types/node@26.6.11)(esbuild@0.28.2)(yaml@2.9.1)))
+
   apps/api:
     dependencies:
+      '@mote/access':
+        specifier: workspace:*
+        version: link:../../packages/access
       '@mote/core':
         specifier: workspace:*
         version: link:../../packages/core
@@ -348,6 +379,12 @@ importers:
       wrangler:
         specifier: ^4.128.0
         version: 4.171.1(@types/node@26.6.11)(vitest@5.1.2(@types/node@26.6.11)(vite@8.3.8(@types/node@26.6.11)(esbuild@0.28.2)(yaml@2.9.1)))
+
+  packages/access:
+    dependencies:
+      jose:
+        specifier: 6.3.0
+        version: 6.3.0
 
   packages/core:
     dependencies:

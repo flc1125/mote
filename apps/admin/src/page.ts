@@ -1,0 +1,64 @@
+import { ICON_SVG, TOKENS_CSS, BASE_CSS } from '@mote/theme';
+import { styles } from './style.js';
+import { client } from './client.js';
+
+export function page(nonce: string, csrf: string, writable: boolean) {
+  return `<!doctype html>
+<html lang="zh-CN"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="csrf" content="${csrf}">
+<title>文档库 · Mote</title>
+<link rel="icon" href="data:image/svg+xml,${encodeURIComponent(ICON_SVG)}">
+<style nonce="${nonce}">${TOKENS_CSS}${BASE_CSS}${styles}</style></head>
+<body data-writable="${writable}">
+<svg xmlns="http://www.w3.org/2000/svg" width="0" height="0" aria-hidden="true"><defs>
+  <g id="i-lock"><rect x="5" y="10" width="14" height="11" rx="3"/><path d="M8 10V7a4 4 0 1 1 8 0v3M12 15v2"/></g>
+  <g id="i-doc"><path d="M14 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9l-6-6ZM14 3v6h6M8 12h8M8 16h5"/></g>
+  <g id="i-search"><circle cx="10.5" cy="10.5" r="7"/><path d="m16 16 5 5"/></g>
+  <g id="i-star"><path d="m12 3 2.9 5.9 6.5 1-4.7 4.6 1.1 6.5-5.8-3.1L6.2 21l1.1-6.5-4.7-4.6 6.5-1z"/></g>
+  <g id="i-copy"><rect x="8" y="8" width="13" height="13" rx="3"/><path d="M16 5a2 2 0 0 0-2-2H6a3 3 0 0 0-3 3v8a2 2 0 0 0 2 2"/></g>
+  <g id="i-more" fill="currentColor"><circle cx="5" cy="12" r="1"/><circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/></g>
+  <g id="i-down"><path d="m6 9 6 6 6-6"/></g>
+  <g id="i-close"><path d="m6 6 12 12M18 6 6 18"/></g>
+</defs></svg>
+<header><div class="wrap bar"><div class="brand">${ICON_SVG}Mote<span>发布管理</span></div><div class="status">${icon('lock', 15)}仅本人可见</div></div></header>
+<main class="wrap">
+  <div class="heading"><h1>文档库</h1>
+    <label class="search">${icon('search', 18)}<input id="query" type="search" autocomplete="off" maxlength="2048" aria-label="搜索文档" placeholder="搜索标题、文件名、ID 或链接"><kbd>/</kbd></label>
+  </div>
+  ${writable ? '' : '<p class="notice">迁移期间仅可查看和复制链接。</p>'}
+  <div class="toolbar">
+    <nav class="tabs" aria-label="文档范围"><button data-tab="all" aria-pressed="true">全部文档</button><button data-tab="favorite" aria-pressed="false">已收藏</button><button data-tab="archived" aria-pressed="false">已归档</button></nav>
+    <label class="filter"><select id="state" aria-label="访问状态"><option value="all">全部状态</option><option value="active">可访问</option><option value="disabled">已停用</option><option value="deleting">清理中</option></select>${icon('down', 15)}</label>
+  </div>
+  <section class="list" aria-label="文档列表">
+    <div class="thead" aria-hidden="true"><span>文档</span><span>发布时间</span><span class="bytes">大小</span><span>访问状态</span><span class="end">操作</span></div>
+    <div id="rows" aria-live="polite"><p class="empty">正在读取文档…</p></div>
+  </section>
+  <footer><span id="count"></span><div class="inline"><button class="btn" id="prev" disabled>上一页</button><button class="btn" id="next" disabled>下一页</button></div></footer>
+</main>
+<dialog id="details" aria-labelledby="heading">
+  <div class="between"><h2 id="heading">管理文档</h2><button id="close" class="action" aria-label="关闭">${icon('close', 18)}</button></div>
+  <p id="original"></p><p class="muted" id="file"></p><p class="address" id="address"></p>
+  <section id="editor">
+    <label>管理名称<input id="name" maxlength="160" placeholder="留空使用公开标题" autocomplete="off"></label>
+    <label>备注<textarea id="note" rows="3" maxlength="4000" placeholder="仅自己可见"></textarea></label>
+    <div class="between controls" id="saveBar"><button id="archive" class="btn">归档</button><button id="save" class="btn primary">保存修改</button></div>
+    <div class="between controls" id="actions"><button id="access"></button><button class="danger" id="remove">永久删除</button></div>
+  </section>
+  <section id="confirmation" hidden>
+    <p id="impact"></p>
+    <label id="confirmLabel">输入文档 ID 确认删除<input id="confirmId" autocomplete="off" autocapitalize="none" autocorrect="off" spellcheck="false"></label>
+    <div class="between controls"><button class="btn" id="cancel">取消</button><button class="btn" id="confirm">确认</button></div>
+  </section>
+  <section id="cleanup" hidden><p id="progress"></p><div class="controls"><button class="btn primary" id="retry">继续清理</button></div></section>
+  <p id="issue" role="alert" class="danger"></p>
+</dialog>
+<div id="feedback" role="status"></div>
+<script nonce="${nonce}">${client}</script>
+</body></html>`;
+}
+
+function icon(name: string, size: number) {
+  return `<svg aria-hidden="true" width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><use href="#i-${name}"/></svg>`;
+}

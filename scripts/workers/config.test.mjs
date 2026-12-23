@@ -19,6 +19,23 @@ describe('Worker source configuration allowlist', () => {
     expect(() => sourceConfig(component)).not.toThrow();
   });
 
+  it('accepts only an isolated, uncached admin fixture without remote routes', () => {
+    const raw = sourceConfig('admin');
+    for (const change of [
+      (c) => (c.cache.enabled = true),
+      (c) => (c.workers_dev = true),
+      (c) => (c.preview_urls = true),
+      (c) => c.routes.push('admin.mote.pub/*'),
+      (c) => (c.d1_databases[0].remote = true),
+      (c) => (c.r2_buckets[0].remote = true),
+      (c) => (c.vars.MOTE_ACCESS_HOSTNAME = 'mote.pub'),
+      (c) => (c.d1_databases[0].database_name = 'wrong'),
+    ]) {
+      const unsafe = globalThis.structuredClone(raw);
+      change(unsafe);
+      expect(() => validateSourceConfig(unsafe, 'admin')).toThrow();
+    }
+  });
   it('validates null-prototype TOML tables against the same allowlist', () => {
     const raw = {
       ...expectedConfig('api', 'production'),
@@ -113,6 +130,16 @@ describe('Worker source configuration allowlist', () => {
       };
       const config = expectedConfig('viewer', 'access-test', { ...t, storage });
       expect(config.cache.enabled).toBe(false);
+      const original = t.storage;
+      try {
+        t.storage = storage;
+        const raw = { ...expectedConfig('viewer', 'production'), env: { 'access-test': config } };
+        expect(() => validateSourceConfig(raw, 'viewer')).not.toThrow();
+        config.cache.enabled = true;
+        expect(() => validateSourceConfig(raw, 'viewer')).toThrow('Test configuration drift');
+      } finally {
+        t.storage = original;
+      }
       expect(config.vars.MOTE_STORAGE_MODE).toBe(mode);
       expect(config.d1_databases).toEqual([
         {
