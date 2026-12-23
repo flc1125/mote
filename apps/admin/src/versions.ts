@@ -6,7 +6,7 @@ import {
   siteCleanupProgress,
 } from '@mote/storage';
 import type { AdminBindings, Owner } from './auth.js';
-import { publicationTarget, siteDomain, InvalidRequest, type Input } from './catalog.js';
+import { publicationTarget, InvalidRequest, type Input } from './catalog.js';
 
 function versionTarget(owner: Owner, input: Input) {
   const { siteId, deploymentId, revision } = input;
@@ -22,7 +22,7 @@ function versionTarget(owner: Owner, input: Input) {
     siteId,
     deploymentId,
     revision,
-    domain: siteDomain,
+    domain: owner.siteDomain,
     spaceId: owner.spaceId,
     actorId: owner.actorId,
   };
@@ -75,7 +75,7 @@ export async function siteVersions(env: AdminBindings, owner: Owner, input: Inpu
     WHERE p.state IN ('active','disabled') AND p.layout='managed' AND p.revision=? AND p.space_id=? AND s.site_id=? AND s.hostname=?
     ORDER BY d.version DESC LIMIT ?`,
   )
-    .bind(before, before, revision, spaceId, id, id + '.' + siteDomain, limit + 1)
+    .bind(before, before, revision, spaceId, id, id + '.' + owner.siteDomain, limit + 1)
     .all<{ deploymentId: string | null; version: number; preview: string | null; live: number }>();
   if (!results.length) return null;
   const versions = results
@@ -87,7 +87,7 @@ export async function siteVersions(env: AdminBindings, owner: Owner, input: Inpu
       return {
         ...version,
         current: Boolean(live),
-        previewUrl: preview ? 'https://v-' + preview + '.' + siteDomain : null,
+        previewUrl: preview ? 'https://v-' + preview + '.' + owner.siteDomain : null,
       };
     });
   return { versions, next: results.length > limit ? versions.at(-1)?.version : null };

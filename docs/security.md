@@ -21,9 +21,9 @@ https://mote.example.com/7Vk3mQ9x2NFaP4Ls
 
 ### 个人后台
 
-`apps/admin` 的仓库配置只用于本地模拟。后台只接受精确主机 `https://admin.mote.pub` 上由独立 Access 应用签发的本人断言。配置须指定可信 issuer、独立 AUD、本人 `MOTE_ADMIN_SUBJECT`、与发布端一致的 `MOTE_SPACE_ID` 及独立随机密钥 `MOTE_CSRF_SECRET`（至少 32 字节）。后台拒绝服务凭据和发布端的断言。配置 Access 时单独核验 Cookie 仅发送给目标主机。
+`apps/admin` 要求 `MOTE_ACCESS_HOSTNAME` 精确等于 `admin.` 加上 `MOTE_SITE_DOMAIN`，只接受该 HTTPS 主机上由独立 Access 应用签发的本人断言。生产主机为 `admin.mote.pub`，测试主机为 `admin.mote-test.flc.io`。配置须指定可信 issuer、独立 AUD、本人 `MOTE_ADMIN_SUBJECT`、与发布端一致的 `MOTE_SPACE_ID` 及独立随机密钥 `MOTE_CSRF_SECRET`（至少 32 字节）。后台拒绝服务凭据和发布端的断言。配置 Access 时单独核验 Cookie 仅发送给目标主机。
 
-管理接口使用同源 POST，校验 Origin 和会话绑定的 CSRF 令牌，响应禁止缓存、跨源读取及嵌入。后台不提供上传入口。发布端对带 Origin 的 POST 同样要求同源。无 Origin 的 CLI 和 MCP 请求仍需通过发布鉴权。
+管理接口使用同源 POST，校验 Origin 和绑定主机、空间、会话的 CSRF 令牌，响应禁止缓存、跨源读取及嵌入。后台不提供上传入口。发布端对带 Origin 的 POST 同样要求同源。无 Origin 的 CLI 和 MCP 请求仍需通过发布鉴权。
 
 归档不改变公开访问。停用可恢复。永久删除需再次输入文档 ID，先撤回访问，再按文档前缀分批清理对象。清理中断可在后台重试。清空后移除管理信息，以 ID 摘要阻止重新分配和回填。应用撤回后不得将 Viewer 退回纯 R2 模式，否则可能绕过状态检查。
 

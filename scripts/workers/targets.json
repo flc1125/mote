@@ -6,6 +6,22 @@
     "production": { "admin": "admin.mote.pub/*", "site": "*.mote.pub/*" },
     "access-test": { "admin": "admin.mote-test.flc.io/*", "site": "*.mote-test.flc.io/*" }
   },
+  "publishingWorkers": {
+    "production": {
+      "admin": "mote-admin",
+      "site": "mote-site",
+      "adminMode": "off",
+      "adminAud": null,
+      "siteEnabled": false
+    },
+    "access-test": {
+      "admin": "mote-test-admin",
+      "site": "mote-test-site",
+      "adminMode": "off",
+      "adminAud": null,
+      "siteEnabled": false
+    }
+  },
   "environments": {
     "production": {
       "hostname": "mote.pub",

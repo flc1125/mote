@@ -51,9 +51,38 @@ The Workers deploy independently: a temporary mixed-version window is expected, 
 
 ## Managed Worker rollout
 
-The checked-in production and access-test targets remain R2-only. Site and Admin have local fixtures only. Dry-run both builds from the repository root with `pnpm --filter @mote/site --filter @mote/admin build`. Record the source revision, bindings, build and actual deployed version separately for API, Viewer, Site and Admin. Remote changes require separate review.
+Both environments start with R2-only API and Viewer. Admin and Site use local fixtures by default. Run `pnpm --filter @mote/site --filter @mote/admin build` at the repository root. It dry-runs both fixtures and both target environments. A log marked `(simulation)` uses temporary bindings because the corresponding Worker is disabled. The preparation command refuses to generate a deployment file for a disabled Worker.
 
-- Follow the [migration sequence](migrations.md#optional-catalog-migration). Check private storage, distinct environment bindings, DNS, TLS, existing aliases and host-only Access cookies. Reserve exact `admin.mote.pub/*` before enabling `*.mote.pub/*`. Keep `mote.pub/api/*` and `mote.pub/*` on API and Viewer. Check both a registered site and a preview. Unknown hosts and alternate Worker endpoints must stay closed.
+| Environment   | Admin Worker and route                         | Site Worker and route                     |
+| ------------- | ---------------------------------------------- | ----------------------------------------- |
+| `access-test` | `mote-test-admin` · `admin.mote-test.flc.io/*` | `mote-test-site` · `*.mote-test.flc.io/*` |
+| `production`  | `mote-admin` · `admin.mote.pub/*`              | `mote-site` · `*.mote.pub/*`              |
+
+Rehearse each step on `access-test` before a separate production review. Check each live deployment before advancing. Independent builds can finish in either order.
+
+1. Review existing aliases, [proxied DNS and route precedence](https://developers.cloudflare.com/workers/configuration/routing/routes/). Verify TLS for Admin, a site and a preview. On a full setup for `flc.io`, the test hosts are deeper than the [Universal SSL coverage](https://developers.cloudflare.com/ssl/edge-certificates/universal-ssl/limitations/). Confirm certificate coverage before routing traffic. Reserve the exact Admin hostname with a separate owner-only Access application. Verify host-only cookies for API and Admin. Keep service identities out of Admin.
+2. Apply migrations 0001 through 0004 to a separate D1 per environment. Review the environment's `storage.databaseName`, `storage.databaseId` and `storage.spaceId` in [targets.json](../scripts/workers/targets.json) alongside the matching API and Viewer Wrangler files. Follow the [migration sequence](migrations.md#optional-catalog-migration). Move Viewer to `migrating` with early cache disabled and verify old links first. Then move API to `migrating` with its private `MOTE_PUBLISHERS` mapping for the owner and automation.
+3. Under `publishingWorkers` set that environment's independent `adminAud` and `adminMode: "migrating"`. Set `MOTE_ADMIN_SUBJECT` and a separate random `MOTE_CSRF_SECRET` of at least 32 bytes as Admin runtime secrets. Verify these privately. Deploy read-only Admin and check the exact route and owner access. Run the [inventory and separately approved import](../scripts/migrations/README.md#cutover-order) while Viewer is migrating. Retire legacy writers and repeat with a fresh checkpoint. Require a complete clean pass with `valid = matched = unique` and `inserted = 0`.
+4. After reconciliation, move API and Viewer to `managed`. Verify cache revocation before setting `adminMode: "managed"`. Confirm the exact Admin route is live before setting `siteEnabled: true` and deploying Site. Verify the wildcard, unknown-host rejection and cookie isolation. Finally enable `storage.sites: true` with the matching API `MOTE_SITE_DOMAIN`. Check CLI and MCP publication, a stable URL across updates, a preview and rollback using an approved sample.
+
+### Preparing each Worker
+
+From the repository root, generate the selected file and check it locally. Substitute `site` in both commands for the Site step. Each generated file contains one environment at the top level. Keep the explicit empty Wrangler environment. Only remove `--dry-run` for a separately approved deployment.
+
+```sh
+node scripts/workers/prepare.mjs admin access-test && \
+  pnpm --filter @mote/admin exec wrangler deploy --config .wrangler/mote-access-test.json --env="" --dry-run
+```
+
+After production approval, configure [one Workers Builds connection per Worker](https://developers.cloudflare.com/workers/ci-cd/builds/advanced-setups/) using the repository root, `main`, no preview builds and the pinned pnpm. Leave the build command empty. Use one deploy command per connection, in the order above for the initial rollout.
+
+```sh
+node scripts/workers/prepare.mjs admin production && pnpm --filter @mote/admin exec wrangler deploy --config .wrangler/mote-production.json --env=""
+node scripts/workers/prepare.mjs site production && pnpm --filter @mote/site exec wrangler deploy --config .wrangler/mote-production.json --env=""
+```
+
+The generator checks the repository configuration only. Verify DNS, TLS, Access, secrets and actual bindings in Cloudflare. Record source revision, build ID, deployed version and traffic for all four Workers. Turning a switch off blocks future preparation. Removing an existing route requires an explicit Cloudflare change.
+
 - Disable early cache hits and purge old edge entries before enabling revocation. From multiple locations check warmed page, image, Site and preview URLs with GET, HEAD, Range and conditional requests. Expect 404 while disabled and normal reads on restore. Previously downloaded browser copies can persist.
 - Roll back an individual site through its current version pointer in Admin. After revocation is available, roll back Workers only to builds that still check the catalog. Block affected routes if necessary. Reconcile deletions and disabled records after database recovery before resuming traffic.
 

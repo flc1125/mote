@@ -51,9 +51,38 @@
 
 ## 托管模式上线检查
 
-仓库中 production 和 access-test 目标仍为纯 R2。Site 和 Admin 目前仅有本地模拟配置。在仓库根目录执行 `pnpm --filter @mote/site --filter @mote/admin build` 验证两者构建。分别记录 API、Viewer、Site 和 Admin 的源码修订、绑定、构建结果和实际部署版本。远程变更另行评审。
+两个环境的 API 和 Viewer 初始均使用纯 R2。Admin 和 Site 默认使用本地模拟配置。在仓库根目录执行 `pnpm --filter @mote/site --filter @mote/admin build`，分别验证本地、测试和生产配置。日志标有 `(simulation)` 时，对应 Worker 尚未启用，构建使用临时绑定。此时准备命令会拒绝生成部署文件。
 
-- 遵循[迁移顺序](migrations.md#可选的目录迁移)。核对私有存储、各环境独立绑定、DNS、TLS、现有别名及 Access Cookie 的主机范围。先保留精确的 `admin.mote.pub/*`，再启用 `*.mote.pub/*`。保留 API 的 `mote.pub/api/*` 和 Viewer 的 `mote.pub/*`。分别验证已登记站点及预览，未知主机和备用 Worker 入口必须拒绝访问。
+| 环境          | Admin Worker 和路由                            | Site Worker 和路由                        |
+| ------------- | ---------------------------------------------- | ----------------------------------------- |
+| `access-test` | `mote-test-admin` · `admin.mote-test.flc.io/*` | `mote-test-site` · `*.mote-test.flc.io/*` |
+| `production`  | `mote-admin` · `admin.mote.pub/*`              | `mote-site` · `*.mote.pub/*`              |
+
+先在 `access-test` 完整演练，生产上线另行评审。各 Worker 独立构建，完成顺序不固定，每一步都要核实线上版本再继续。
+
+1. 核对现有别名、[DNS 代理和路由优先级](https://developers.cloudflare.com/workers/configuration/routing/routes/)。验证后台、站点和预览的 TLS。如果 `flc.io` 采用完整 DNS 接入，测试主机的层级超出 [Universal SSL 的覆盖范围](https://developers.cloudflare.com/ssl/edge-certificates/universal-ssl/limitations/)，接入流量前须核实证书。为后台精确主机配置独立的 Access 应用，只允许本人登录，排除服务身份。实测 API 和后台的 Cookie 仅发送给各自的主机。
+2. 每个环境使用独立 D1，按顺序应用 0001 至 0004。一并核对 [targets.json](../../scripts/workers/targets.json) 中对应环境的 `storage.databaseName`、`storage.databaseId`、`storage.spaceId` 以及 API 和 Viewer 的 Wrangler 绑定。遵循[迁移顺序](migrations.md#可选的目录迁移)，先把 Viewer 切到 `migrating`，关闭执行前缓存并验证旧链接。再为 API 私下配置本人及自动化工具的 `MOTE_PUBLISHERS` 映射，切到 `migrating`。
+3. 在 `publishingWorkers` 对应环境填入独立的 `adminAud`，设置 `adminMode: "migrating"`。为后台单独配置并核实运行时密钥 `MOTE_ADMIN_SUBJECT` 和至少 32 字节的随机 `MOTE_CSRF_SECRET`。部署只读后台，确认精确路由及本人登录。Viewer 仍处于迁移模式时[先盘点，另行批准后导入历史文档](../../scripts/migrations/README.md#cutover-order)。停用全部旧写入端，用新检查点复跑，要求完整结束、无异常、`valid = matched = unique` 且 `inserted = 0`。
+4. 对账后将 API 与 Viewer 切到 `managed`。验证缓存撤回后将 `adminMode` 切到 `managed`。确认后台精确路由已生效，再设 `siteEnabled: true` 并部署 Site。确认泛域名、未知主机拒绝访问及 Cookie 隔离后，最后启用 `storage.sites: true` 并同步 API 的 `MOTE_SITE_DOMAIN`。用获准的样本验证 CLI 和 MCP 发布、更新后地址不变、历史预览及回滚。
+
+### 逐个准备 Worker
+
+从仓库根目录生成指定配置并做本地验证。到 Site 步骤时将两处 `admin` 都换成 `site`。每份生成文件只含一个环境，配置位于顶层，Wrangler 的环境参数保持显式空值。实际部署另行批准后才可移除 `--dry-run`。
+
+```sh
+node scripts/workers/prepare.mjs admin access-test && \
+  pnpm --filter @mote/admin exec wrangler deploy --config .wrangler/mote-access-test.json --env="" --dry-run
+```
+
+生产上线获批后，按 [Workers Builds 多项目配置](https://developers.cloudflare.com/workers/ci-cd/builds/advanced-setups/) 为两个 Worker 分别连接仓库。使用仓库根目录、`main` 和项目锁定的 pnpm，禁用预览构建，构建命令留空。每个连接只填写对应的一条部署命令，首次上线按前述步骤分开执行。
+
+```sh
+node scripts/workers/prepare.mjs admin production && pnpm --filter @mote/admin exec wrangler deploy --config .wrangler/mote-production.json --env=""
+node scripts/workers/prepare.mjs site production && pnpm --filter @mote/site exec wrangler deploy --config .wrangler/mote-production.json --env=""
+```
+
+生成器只检查仓库配置。DNS、TLS、Access、密钥和实际绑定须在 Cloudflare 核对。分别记录四个 Worker 的源码修订、构建 ID、部署版本和流量比例。关闭开关会阻止再次生成配置，已上线的路由需要在 Cloudflare 单独撤下。
+
 - 启用撤回前关闭执行前缓存，清理旧边缘缓存。从多个位置预热并复测正文、图片、站点和预览。停用后 GET、HEAD、Range 及条件请求都应返回 404，恢复后应能正常读取。浏览器已下载的副本仍可能存在。
 - 单站故障可在后台切换当前版本指针。开放撤回后，Worker 只能回退到仍检查目录状态的版本，无法保证时先阻断对应路由。数据库恢复后先核对删除和停用记录，再恢复流量。
 

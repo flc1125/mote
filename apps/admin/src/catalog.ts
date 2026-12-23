@@ -3,8 +3,6 @@ import { isDocumentManifest } from '@mote/protocol';
 import { documentRoot, editPublication, type CatalogDatabase, type Target } from '@mote/storage';
 import type { AdminBindings, Owner } from './auth.js';
 
-export const siteDomain = 'mote.pub';
-const viewer = 'https://' + siteDomain;
 const pageSize = 20;
 export class InvalidRequest extends Error {}
 export type Input = Record<string, unknown>;
@@ -30,7 +28,12 @@ function parseCursor(cursor: unknown): [string, number] | null {
   throw new InvalidRequest();
 }
 
-export async function searchPublications(db: CatalogDatabase, spaceId: string, filters: Input) {
+export async function searchPublications(
+  db: CatalogDatabase,
+  { spaceId, siteDomain }: Pick<Owner, 'siteDomain' | 'spaceId'>,
+  filters: Input,
+) {
+  const viewer = 'https://' + siteDomain;
   const { kind = 'all', q = '', state = 'all', archived = false, favorite = false } = filters;
   if (
     (kind !== 'all' && kind !== 'document' && kind !== 'site') ||
@@ -151,7 +154,7 @@ export function publicationTarget(owner: Owner, input: Input, site = false): Tar
   )
     throw new InvalidRequest();
   const target = { spaceId: owner.spaceId, actorId: owner.actorId, id, revision };
-  return site ? { ...target, kind: 'site', domain: siteDomain } : target;
+  return site ? { ...target, kind: 'site', domain: owner.siteDomain } : target;
 }
 
 export async function updateMetadata(db: CatalogDatabase, target: Target, input: Input) {

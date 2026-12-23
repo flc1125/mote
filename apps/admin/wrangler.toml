@@ -11,6 +11,7 @@ routes = []
 enabled = false
 
 [vars]
+MOTE_SITE_DOMAIN = "mote.pub"
 MOTE_ACCESS_HOSTNAME = "admin.mote.pub"
 MOTE_STORAGE_MODE = "managed"
 

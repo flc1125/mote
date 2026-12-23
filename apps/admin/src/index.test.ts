@@ -15,6 +15,7 @@ const bindings = {
   DOCUMENTS: env.DOCUMENTS,
   CATALOG: db,
   MOTE_ACCESS_HOSTNAME: 'admin.mote.pub',
+  MOTE_SITE_DOMAIN: 'mote.pub',
   MOTE_ACCESS_ISSUER: issuer,
   MOTE_ACCESS_AUD: 'admin-aud',
   MOTE_ADMIN_SUBJECT: 'owner-1',
@@ -760,4 +761,84 @@ it('reconciles a late version cleanup after a whole-site deletion completes firs
   ]);
   expect(await db.prepare('SELECT count(*) n FROM retired_previews').first()).toEqual({ n: 2 });
   expect(await list({ kind: 'site' })).toEqual([]);
+});
+
+it.each(['', 'workers.dev', 'https://mote.pub', 'MOTE.pub', 'mote-test.flc.io'])(
+  'denies an invalid or mismatched site domain %s before reading a body',
+  async (domain) => {
+    const request = req('/api/publications/search', {});
+    const response = await worker.fetch(request, { ...bindings, MOTE_SITE_DOMAIN: domain });
+    expect(response.status).toBe(403);
+    expect(request.bodyUsed).toBe(false);
+  },
+);
+
+it('scopes links, previews, CSRF and version changes to the configured Admin environment', async () => {
+  const domain = 'mote-test.flc.io';
+  const host = 'admin.' + domain;
+  const testOrigin = 'https://' + host;
+  const config = {
+    ...bindings,
+    MOTE_SITE_DOMAIN: domain,
+    MOTE_ACCESS_HOSTNAME: host,
+    MOTE_ACCESS_AUD: 'test-admin-aud',
+  };
+  const token = await sign({ aud: config.MOTE_ACCESS_AUD });
+  const site = await versionedSite('personal', domain);
+  expect(await list({ kind: 'site' })).toEqual([]);
+  expect(
+    (await worker.fetch(req('/', undefined, { 'Cf-Access-Jwt-Assertion': token }), config)).status,
+  ).toBe(403);
+  const home = async (assertion: string) =>
+    worker.fetch(
+      new Request(testOrigin, {
+        headers: { 'Cf-Access-Jwt-Assertion': assertion },
+      }),
+      config,
+    );
+  expect((await home(jwt)).status).toBe(403);
+  const html = await (await home(token)).text();
+  const testCsrf = html.match(/name="csrf" content="([^"]+)"/)?.[1];
+  expect(testCsrf).toBeTruthy();
+  const post = (path: string, body: unknown, from = testOrigin) =>
+    worker.fetch(
+      new Request(testOrigin + path, {
+        method: 'POST',
+        headers: {
+          Origin: from,
+          'Content-Type': 'application/json',
+          'Cf-Access-Jwt-Assertion': token,
+          'X-Mote-CSRF': testCsrf!,
+        },
+        body: JSON.stringify(body),
+      }),
+      config,
+    );
+  const find = async (q: string) => (await post('/api/publications/search', { q })).json();
+  const documentUrl = 'https://' + domain + '/' + id;
+  expect(await find(documentUrl)).toMatchObject({ items: [{ id, url: documentUrl }] });
+  expect(await find('https://mote.pub/' + id)).toMatchObject({ items: [] });
+  expect(await find(site.url)).toMatchObject({ items: [{ id: site.siteId, url: site.url }] });
+  const details = await post('/api/sites/details', { id: site.siteId, revision: 3 });
+  const { versions } = await details.json<{ versions: { previewUrl: string }[] }>();
+  expect(new URL(versions[1]!.previewUrl).hostname.endsWith('.' + domain)).toBe(true);
+  expect(await find(versions[1]!.previewUrl)).toMatchObject({ items: [{ id: site.siteId }] });
+  const change = { siteId: site.siteId, revision: 3, deploymentId: site.deploymentId };
+  expect((await post('/api/sites/rollback', change, origin)).status).toBe(403);
+  expect((await post('/api/sites/rollback', change)).status).toBe(200);
+});
+
+it('binds CSRF to the exact Admin hostname even with the same session, space and key', async () => {
+  const host = 'admin.mote-test.flc.io';
+  const request = new Request(
+    'https://' + host + '/api/publications/search',
+    req('/api/publications/search', {}, { Origin: 'https://' + host }),
+  );
+  const response = await worker.fetch(request, {
+    ...bindings,
+    MOTE_ACCESS_HOSTNAME: host,
+    MOTE_SITE_DOMAIN: 'mote-test.flc.io',
+  });
+  expect(response.status).toBe(403);
+  expect(request.bodyUsed).toBe(false);
 });

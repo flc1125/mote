@@ -1,6 +1,8 @@
 import { createAccessVerifier, type AccessConfig, type KeyResolver } from '@mote/access';
+import { isSiteDomain } from '@mote/core';
 
 export interface AdminBindings extends AccessConfig {
+  MOTE_SITE_DOMAIN?: string;
   MOTE_ADMIN_SUBJECT?: string;
   MOTE_SPACE_ID?: string;
   MOTE_CSRF_SECRET?: string;
@@ -15,8 +17,11 @@ export function createOwnerVerifier(keys?: KeyResolver) {
   return async (request: Request, env: AdminBindings) => {
     const spaceId = env.MOTE_SPACE_ID;
     const secret = env.MOTE_CSRF_SECRET;
+    const siteDomain = env.MOTE_SITE_DOMAIN;
+    const hostname = env.MOTE_ACCESS_HOSTNAME;
     if (
-      env.MOTE_ACCESS_HOSTNAME !== 'admin.mote.pub' ||
+      !isSiteDomain(siteDomain) ||
+      hostname !== 'admin.' + siteDomain ||
       !spaceId?.trim() ||
       !env.MOTE_ADMIN_SUBJECT?.trim() ||
       !secret ||
@@ -26,7 +31,7 @@ export function createOwnerVerifier(keys?: KeyResolver) {
       return null;
     const identity = await verify(request, env);
     if (identity?.kind !== 'user' || identity.subject !== env.MOTE_ADMIN_SUBJECT) return null;
-    // Bind the CSRF token to the verified Access session and server-selected space.
+    // Bind the CSRF token to the configured host, space and verified Access session.
     const key = await crypto.subtle.importKey(
       'raw',
       encoder.encode(secret),
@@ -35,10 +40,11 @@ export function createOwnerVerifier(keys?: KeyResolver) {
       ['sign', 'verify'],
     );
     const message = encoder.encode(
-      JSON.stringify([spaceId, request.headers.get('Cf-Access-Jwt-Assertion')]),
+      JSON.stringify([hostname, spaceId, request.headers.get('Cf-Access-Jwt-Assertion')]),
     );
     return {
       spaceId,
+      siteDomain,
       actorId: 'owner',
       writable: env.MOTE_STORAGE_MODE === 'managed',
       async csrf() {
@@ -46,7 +52,7 @@ export function createOwnerVerifier(keys?: KeyResolver) {
         return btoa(String.fromCharCode(...new Uint8Array(signature)));
       },
       async allowsPost() {
-        if (request.headers.get('Origin') !== 'https://admin.mote.pub') return false;
+        if (request.headers.get('Origin') !== 'https://' + hostname) return false;
         const token = request.headers.get('X-Mote-CSRF');
         if (!token || !/^[A-Za-z0-9+/]{43}=$/.test(token)) return false;
         return crypto.subtle.verify(
