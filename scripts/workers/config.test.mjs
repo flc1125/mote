@@ -101,8 +101,41 @@ describe('Worker source configuration allowlist', () => {
     expect(() => validateSourceConfig(raw, 'api')).toThrow();
   });
 
+  it.each(['migrating', 'managed'])(
+    'requires an isolated D1 binding and disables early hits in %s',
+    (mode) => {
+      const t = targetFor('access-test');
+      const storage = {
+        api: mode,
+        viewer: mode,
+        databaseName: 'test-only',
+        databaseId: '00000000-0000-4000-8000-000000000001',
+      };
+      const config = expectedConfig('viewer', 'access-test', { ...t, storage });
+      expect(config.cache.enabled).toBe(false);
+      expect(config.vars.MOTE_STORAGE_MODE).toBe(mode);
+      expect(config.d1_databases).toEqual([
+        {
+          binding: 'CATALOG',
+          database_name: storage.databaseName,
+          database_id: storage.databaseId,
+          migrations_dir: '../../packages/storage/migrations',
+        },
+      ]);
+      expect(() =>
+        expectedConfig('api', 'access-test', {
+          ...t,
+          storage: { ...storage, databaseId: undefined },
+        }),
+      ).toThrow();
+      expect(() =>
+        expectedConfig('api', 'access-test', { ...t, storage: { ...storage, viewer: 'r2' } }),
+      ).toThrow();
+    },
+  );
   it('pins isolated test resources and a distinct Access audience', () => {
     expect(targetFor('access-test')).toEqual({
+      storage: { api: 'r2', viewer: 'r2' },
       hostname: 'mote-test.flc.io',
       zoneName: 'flc.io',
       api: 'mote-test-api',

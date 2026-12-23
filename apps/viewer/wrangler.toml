@@ -11,6 +11,10 @@ compatibility_date = "2026-08-15"
 # Keep both Workers on Routes with proxied DNS for this deployment.
 routes = [{ pattern = "mote.pub/*", zone_name = "mote.pub" }]
 
+[vars]
+MOTE_STORAGE_MODE = "r2"
+
+# Disable this cache before switching to migrating or managed mode.
 # Workers Cache: cache HIT requests are served before the Worker executes
 # (baseline §35, §53). cross_version_cache intentionally NOT set: the Worker
 # version stays part of the cache key, so a new Renderer/Theme deploy gets a
@@ -29,6 +33,9 @@ account_id = "c585cb4fcca22909dbaae2e3072a7a8b"
 workers_dev = false
 preview_urls = false
 routes = [{ pattern = "mote-test.flc.io/*", zone_name = "flc.io" }]
+
+[env.access-test.vars]
+MOTE_STORAGE_MODE = "r2"
 
 [[env.access-test.r2_buckets]]
 binding = "DOCUMENTS"

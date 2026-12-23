@@ -6,7 +6,7 @@ import {
   publishMarkdownInputSchema,
 } from '@mote/protocol';
 
-import { commitBundle, prepareBundle, PublishError } from './publish.js';
+import { publishDocument, type PublishTarget, PublishError } from './publish.js';
 
 interface McpEnv {
   DOCUMENTS: R2Bucket;
@@ -58,7 +58,12 @@ function rpcError(id: unknown, code: number, message: string, httpStatus = 200):
   );
 }
 
-async function handleToolCall(id: unknown, params: unknown, env: McpEnv): Promise<Response> {
+async function handleToolCall(
+  id: unknown,
+  params: unknown,
+  env: McpEnv,
+  target: PublishTarget,
+): Promise<Response> {
   if (!isRecord(params) || params.name !== PUBLISH_MARKDOWN_TOOL_NAME) {
     return rpcError(
       id,
@@ -84,20 +89,7 @@ async function handleToolCall(id: unknown, params: unknown, env: McpEnv): Promis
   form.append('manifest', JSON.stringify({ version: 1, entry: name, assets: [] }));
 
   try {
-    const bundle = await prepareBundle(form, env.DOCUMENTS);
-    await commitBundle(env.DOCUMENTS, bundle);
-
-    console.log(
-      JSON.stringify({
-        event: 'publish',
-        source: 'mcp-http',
-        documentId: bundle.id,
-        markdownBytes: bundle.markdownBytes.length,
-        assetCount: 0,
-        assetBytes: 0,
-      }),
-    );
-
+    const bundle = await publishDocument(form, env.DOCUMENTS, target, 'mcp-http');
     const result = { id: bundle.id, url: `${env.VIEWER_BASE_URL}/${bundle.id}` };
     return rpcResult(id, {
       content: [{ type: 'text', text: result.url }],
@@ -115,7 +107,11 @@ async function handleToolCall(id: unknown, params: unknown, env: McpEnv): Promis
 }
 
 /** Internal dispatch only: index.ts authenticates every request before calling. */
-export async function handleMcp(request: Request, env: McpEnv): Promise<Response> {
+export async function handleMcp(
+  request: Request,
+  env: McpEnv,
+  target: PublishTarget,
+): Promise<Response> {
   if (request.method !== 'POST') {
     // Stateless mode: no SSE stream (baseline plan 002 §Phase 1).
     return new Response('Method Not Allowed', {
@@ -160,7 +156,7 @@ export async function handleMcp(request: Request, env: McpEnv): Promise<Response
       return rpcResult(message.id, { tools: [PUBLISH_MARKDOWN_TOOL_DESCRIPTOR] });
 
     case 'tools/call':
-      return handleToolCall(message.id, message.params, env);
+      return handleToolCall(message.id, message.params, env, target);
 
     default:
       return rpcError(message.id, METHOD_NOT_FOUND, `method not found: ${String(method)}`);

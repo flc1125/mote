@@ -13,6 +13,7 @@ routes = [{ pattern = "mote.pub/api/*", zone_name = "mote.pub" }]
 
 # Public base URL used to build document URLs in publish responses.
 [vars]
+MOTE_STORAGE_MODE = "r2"
 VIEWER_BASE_URL = "https://mote.pub"
 MOTE_AUTH_MODE = "cloudflare-access"
 # Production Access application; these identifiers are not credentials.
@@ -37,6 +38,7 @@ preview_urls = false
 routes = [{ pattern = "mote-test.flc.io/api/*", zone_name = "flc.io" }]
 
 [env.access-test.vars]
+MOTE_STORAGE_MODE = "r2"
 VIEWER_BASE_URL = "https://mote-test.flc.io"
 MOTE_AUTH_MODE = "cloudflare-access"
 MOTE_ACCESS_ISSUER = "https://flc1125.cloudflareaccess.com"

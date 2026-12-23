@@ -5,6 +5,7 @@ export default defineProject({
   plugins: [
     cloudflareTest({
       wrangler: { configPath: './wrangler.toml' },
+      miniflare: { d1Databases: ['TEST_CATALOG'] },
     }),
   ],
 });

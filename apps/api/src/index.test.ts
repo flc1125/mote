@@ -5,6 +5,8 @@ import { isAssetId, isDocumentId, MAX_MARKDOWN_BYTES } from '@mote/core';
 import { isDocumentManifest, type ErrorResponse, type PublishResponse } from '@mote/protocol';
 
 import { TEST_PUBLISH_TOKEN } from './test-token.js';
+import viewer from '../../viewer/src/index.js';
+import { managedEnv } from './test-catalog.js';
 import apiWorker from './index.js';
 
 const PUBLISH_URL = 'http://localhost/api/v1/publish';
@@ -255,5 +257,96 @@ describe('successful publish (§17)', () => {
     const second = (await (await publish(buildForm(), authorized())).json()) as PublishResponse;
     expect(first.id).not.toBe(second.id);
     expect(first.url).not.toBe(second.url);
+  });
+});
+
+describe('managed publish', () => {
+  it('refuses missing bindings or an unmapped publisher before reading the body', async () => {
+    const bindings = await managedEnv();
+    for (const override of [
+      { CATALOG: undefined },
+      { MOTE_PUBLISHERS: undefined },
+      { MOTE_PUBLISHERS: '{}' },
+      { MOTE_STORAGE_MODE: 'typo' },
+      { MOTE_STORAGE_MODE: undefined },
+    ]) {
+      const request = new Request(PUBLISH_URL, {
+        method: 'POST',
+        headers: authorized(),
+        body: buildForm(),
+      });
+      const response = await apiWorker.fetch(request, { ...bindings, ...override });
+      expect(response.ok).toBe(false);
+      expect(request.bodyUsed).toBe(false);
+    }
+  });
+  it('reconciles an acknowledgement lost after commit without replaying writes', async () => {
+    const bindings = await managedEnv();
+    const db = bindings.CATALOG;
+    let batches = 0;
+    const response = await apiWorker.fetch(
+      new Request(PUBLISH_URL, {
+        method: 'POST',
+        headers: authorized(),
+        body: buildForm(),
+      }),
+      {
+        ...bindings,
+        CATALOG: {
+          prepare: db.prepare.bind(db),
+          async batch(statements: D1PreparedStatement[]) {
+            const result = await db.batch(statements);
+            if (++batches === 2) throw new Error('simulated lost acknowledgement');
+            return result;
+          },
+        },
+      },
+    );
+    expect(response.status).toBe(201);
+    expect(batches).toBe(2);
+    const { url } = (await response.json()) as PublishResponse;
+    expect((await viewer.fetch(new Request(url), bindings)).status).toBe(200);
+  });
+
+  it.each([
+    ['abort', "BEFORE UPDATE OF state ON publications BEGIN SELECT RAISE(ABORT, 'simulated'); END"],
+    ['skip', 'BEFORE UPDATE OF result ON operations BEGIN SELECT RAISE(IGNORE); END'],
+  ])('leaves a complete R2 bundle hidden on D1 %s', async (_case, trigger) => {
+    const bindings = await managedEnv();
+    const old = await publish(buildForm(), authorized());
+    const { url } = (await old.json()) as PublishResponse;
+    await bindings.CATALOG.prepare('CREATE TRIGGER fail_commit ' + trigger).run();
+    const request = new Request(PUBLISH_URL, {
+      method: 'POST',
+      headers: authorized(),
+      body: buildForm(),
+    });
+    const response = await apiWorker.fetch(request, bindings);
+    await bindings.CATALOG.prepare('DROP TRIGGER fail_commit').run();
+    expect(response.status).toBe(500);
+    const op = (await response.text()).match(/operation ([0-9a-f-]+)/)?.[1];
+    expect(op).toBeDefined();
+    const row = await bindings.CATALOG.prepare(
+      'SELECT public_id, state, result FROM publications JOIN operations ON publications.id = operations.publication_id WHERE operation_id=?',
+    )
+      .bind(op)
+      .first<{ public_id: string }>();
+    expect(row).toMatchObject({ state: 'pending', result: 'pending' });
+    const id = row!.public_id;
+    const marker = await env.DOCUMENTS.get(`managed/documents/${id}/manifest.json`);
+    const { assets } = await marker!.json<{ assets: { id: string }[] }>();
+    expect(
+      (
+        await viewer.fetch(
+          new Request('https://example.com/' + id + '/a/' + assets[0]!.id),
+          bindings,
+        )
+      ).status,
+    ).toBe(404);
+    expect((await viewer.fetch(new Request('https://example.com/' + id), bindings)).status).toBe(
+      404,
+    );
+    expect((await viewer.fetch(new Request('https://example.com/' + id), env)).status).toBe(404);
+    expect((await viewer.fetch(new Request(url), bindings)).status).toBe(200);
   });
 });

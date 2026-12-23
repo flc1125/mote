@@ -4,6 +4,8 @@ import { describe, expect, it } from 'vitest';
 import { isDocumentId } from '@mote/core';
 import { isDocumentManifest } from '@mote/protocol';
 
+import api from './index.js';
+import { managedEnv } from './test-catalog.js';
 import { TEST_PUBLISH_TOKEN } from './test-token.js';
 
 const MCP_URL = 'http://localhost/api/mcp';
@@ -151,4 +153,36 @@ describe('POST /api/mcp — error matrix', () => {
     const body = (await response.json()) as { error: { code: number } };
     expect(body.error.code).toBe(-32601);
   });
+});
+
+it('registers remote MCP in the same private catalog before returning a URL', async () => {
+  const bindings = await managedEnv();
+  const res = await api.fetch(
+    new Request(MCP_URL, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${TEST_PUBLISH_TOKEN}`,
+      },
+      body: JSON.stringify(
+        rpc('tools/call', { name: 'publish_markdown', arguments: { markdown: 'hello' } }),
+      ),
+    }),
+    bindings,
+  );
+  const result = await resultOf(res);
+  const { id } = result.structuredContent as { id: string };
+  expect(
+    await bindings.CATALOG.prepare(
+      'SELECT source, title, actor_id, state FROM publications WHERE public_id=?',
+    )
+      .bind(id)
+      .first(),
+  ).toEqual({
+    source: 'mcp-http',
+    title: 'document.md',
+    actor_id: 'automation',
+    state: 'active',
+  });
+  expect(await env.DOCUMENTS.head(`documents/${id}/manifest.json`)).toBeNull();
 });

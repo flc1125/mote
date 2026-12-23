@@ -434,3 +434,48 @@ describe('public homepage and branding', () => {
     },
   );
 });
+
+describe('catalog visibility', () => {
+  const db = (env as unknown as { TEST_CATALOG: D1Database }).TEST_CATALOG;
+  it.each(['GET', 'HEAD'])('gates both Markdown and assets on %s', async (method) => {
+    await seedBundle();
+    await db
+      .prepare('CREATE TABLE publications(kind TEXT, public_id TEXT, state TEXT, layout TEXT)')
+      .run();
+    const read = (path: string, mode: string, catalog: D1Database | undefined) =>
+      viewer.fetch(new Request('https://example.com/' + ID + path, { method }), {
+        DOCUMENTS: env.DOCUMENTS,
+        MOTE_STORAGE_MODE: mode,
+        CATALOG: catalog,
+      });
+    for (const path of ['', '/a/' + ASSET_ID]) {
+      for (const mode of ['migrating', 'managed', 'invalid']) {
+        const unavailable = await read(path, mode, undefined);
+        expect(unavailable.status).toBe(503);
+        expect(unavailable.headers.get('Cache-Control')).toBe('no-store');
+      }
+      expect((await read(path, 'migrating', db)).status).toBe(200);
+      expect((await read(path, 'managed', db)).status).toBe(404);
+    }
+    await db
+      .prepare("INSERT INTO publications VALUES('document',?,'active','legacy')")
+      .bind(ID)
+      .run();
+    for (const path of ['', '/a/' + ASSET_ID]) {
+      const res = await read(path, 'managed', db);
+      expect(res.status).toBe(200);
+      expect(res.headers.get('Cache-Control')).toBe('no-store');
+      expect(res.headers.get('Cloudflare-CDN-Cache-Control')).toBeNull();
+    }
+    for (const state of ['pending', 'disabled', 'deleting', 'deleted']) {
+      await db.prepare('UPDATE publications SET state=?').bind(state).run();
+      for (const path of ['', '/a/' + ASSET_ID]) {
+        expect((await read(path, 'migrating', db)).status).toBe(404);
+      }
+    }
+    await db.prepare('DROP TABLE publications').run();
+    for (const path of ['', '/a/' + ASSET_ID]) {
+      expect((await read(path, 'migrating', db)).status).toBe(503);
+    }
+  });
+});

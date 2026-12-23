@@ -1,5 +1,6 @@
 import {
   detectImageMimeType,
+  extractDocumentTitle,
   generateAssetId,
   generateDocumentId,
   MAX_BUNDLE_BYTES,
@@ -14,6 +15,19 @@ import {
   type DocumentManifest,
   type PublishManifest,
 } from '@mote/protocol';
+
+import {
+  activateDocument,
+  documentRoot,
+  isCommitted,
+  reserveDocument,
+  type CatalogDatabase,
+  type Layout,
+  type PublicationActor,
+} from '@mote/storage';
+
+export type PublishTarget =
+  { mode: 'r2' } | { mode: 'managed' | 'migrating'; db: CatalogDatabase; actor: PublicationActor };
 
 /** A publish failure that maps to a client-facing error response (§18). */
 export class PublishError extends Error {
@@ -41,10 +55,6 @@ export interface PreparedBundle {
   assets: PreparedAsset[];
 }
 
-const MANIFEST_KEY = (id: string) => `documents/${id}/manifest.json`;
-const DOCUMENT_KEY = (id: string) => `documents/${id}/document.md`;
-const ASSET_KEY = (id: string, assetId: string) => `documents/${id}/assets/${assetId}`;
-
 const MAX_ID_GENERATION_ATTEMPTS = 5;
 
 /**
@@ -55,7 +65,7 @@ const MAX_ID_GENERATION_ATTEMPTS = 5;
 export async function allocateDocumentId(bucket: R2Bucket, random?: RandomSource): Promise<string> {
   for (let attempt = 0; attempt < MAX_ID_GENERATION_ATTEMPTS; attempt++) {
     const id = generateDocumentId(random);
-    if ((await bucket.head(MANIFEST_KEY(id))) === null) return id;
+    if ((await bucket.head(`${documentRoot('legacy', id)}/manifest.json`)) === null) return id;
   }
   // Effectively unreachable: 94-bit IDs collide with negligible probability.
   throw new PublishError(ErrorCode.InternalError, 'could not allocate a document ID');
@@ -175,19 +185,25 @@ export async function prepareBundle(
  * document commit marker (baseline §10, §54), so a failed publish never
  * produces a half-visible document.
  */
-export async function commitBundle(bucket: R2Bucket, bundle: PreparedBundle): Promise<void> {
+export async function commitBundle(
+  bucket: R2Bucket,
+  bundle: PreparedBundle,
+  layout: Layout = 'legacy',
+  createdAt = new Date().toISOString(),
+): Promise<void> {
+  const root = documentRoot(layout, bundle.id);
   for (const asset of bundle.assets) {
-    await bucket.put(ASSET_KEY(bundle.id, asset.id), asset.bytes, {
+    await bucket.put(`${root}/assets/${asset.id}`, asset.bytes, {
       httpMetadata: { contentType: asset.contentType },
     });
   }
 
-  await bucket.put(DOCUMENT_KEY(bundle.id), bundle.markdownBytes);
+  await bucket.put(`${root}/document.md`, bundle.markdownBytes);
 
   const manifest: DocumentManifest = {
     version: 1,
     id: bundle.id,
-    createdAt: new Date().toISOString(),
+    createdAt,
     source: {
       name: bundle.entryName,
       size: bundle.markdownBytes.length,
@@ -202,7 +218,56 @@ export async function commitBundle(bucket: R2Bucket, bundle: PreparedBundle): Pr
     })),
   };
 
-  await bucket.put(MANIFEST_KEY(bundle.id), JSON.stringify(manifest));
+  await bucket.put(`${root}/manifest.json`, JSON.stringify(manifest));
+}
+
+/** REST and remote MCP share this commit boundary. Only ID collisions can be retried. */
+export async function publishDocument(
+  form: FormData,
+  bucket: R2Bucket,
+  target: PublishTarget,
+  source: 'rest' | 'mcp-http',
+) {
+  const bundle = await prepareBundle(form, bucket);
+  const assetBytes = bundle.assets.reduce((sum, asset) => sum + asset.bytes.length, 0);
+  const stats = {
+    event: 'publish',
+    source,
+    markdownBytes: bundle.markdownBytes.length,
+    assetCount: bundle.assets.length,
+    assetBytes,
+  };
+  if (target.mode === 'r2') {
+    await commitBundle(bucket, bundle);
+    console.log(JSON.stringify({ ...stats, documentId: bundle.id }));
+    return bundle;
+  }
+
+  const operationId = crypto.randomUUID();
+  const { db, actor } = target;
+  const metadata = {
+    filename: bundle.entryName,
+    title: extractDocumentTitle(new TextDecoder().decode(bundle.markdownBytes), bundle.entryName),
+    bytes: bundle.markdownBytes.length + assetBytes,
+    createdAt: new Date().toISOString(),
+  };
+  try {
+    for (let attempt = 0; attempt < MAX_ID_GENERATION_ATTEMPTS; attempt++) {
+      if (attempt > 0) bundle.id = await allocateDocumentId(bucket);
+      if (!(await reserveDocument(db, operationId, actor, source, { ...metadata, id: bundle.id })))
+        continue;
+      await commitBundle(bucket, bundle, 'managed', metadata.createdAt);
+      await activateDocument(db, operationId, actor.spaceId);
+      console.log(JSON.stringify({ ...stats, operationId }));
+      return bundle;
+    }
+  } catch {
+    // A timeout is ambiguous. Confirm the exact operation before reporting success.
+    if (await isCommitted(db, operationId, actor.spaceId, bundle.id).catch(() => false))
+      return bundle;
+  }
+  console.error(JSON.stringify({ event: 'publish_unconfirmed', operationId }));
+  throw new PublishError(ErrorCode.InternalError, `publish unconfirmed (operation ${operationId})`);
 }
 
 /** Early body-size guard before multipart parsing (§14). */

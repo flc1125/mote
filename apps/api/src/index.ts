@@ -6,14 +6,21 @@ import {
   type PublishResponse,
 } from '@mote/protocol';
 
-import { authenticate, type AuthConfig } from './auth.js';
+import { storageFor, type StorageBindings } from '@mote/storage';
+import { authenticate, resolvePublisher, type AuthConfig } from './auth.js';
 import { handleMcp } from './mcp.js';
-import { commitBundle, isDefinitelyTooLarge, prepareBundle, PublishError } from './publish.js';
+import {
+  publishDocument,
+  isDefinitelyTooLarge,
+  type PublishTarget,
+  PublishError,
+} from './publish.js';
 
 // Shared with Node-hosted CLI/MCP integration adapters. Keep generated Worker
 // globals out of their type graph (notably NodeJS.ProcessEnv augmentation).
-export interface Env extends AuthConfig {
-  DOCUMENTS: Parameters<typeof prepareBundle>[1];
+export interface Env extends AuthConfig, StorageBindings {
+  MOTE_PUBLISHERS?: string;
+  DOCUMENTS: Parameters<typeof publishDocument>[1];
   VIEWER_BASE_URL: string;
 }
 
@@ -29,7 +36,7 @@ function errorJson(code: ErrorCode, message: string): Response {
   });
 }
 
-async function handlePublish(request: Request, env: Env): Promise<Response> {
+async function handlePublish(request: Request, env: Env, target: PublishTarget): Promise<Response> {
   // Early reject before buffering the body (§14).
   const contentLength = Number(request.headers.get('Content-Length') ?? '0');
   if (isDefinitelyTooLarge(contentLength)) {
@@ -48,20 +55,7 @@ async function handlePublish(request: Request, env: Env): Promise<Response> {
     return errorJson(ErrorCode.MalformedRequest, 'could not parse multipart body');
   }
 
-  const bundle = await prepareBundle(form, env.DOCUMENTS);
-  await commitBundle(env.DOCUMENTS, bundle);
-
-  const assetBytes = bundle.assets.reduce((sum, asset) => sum + asset.bytes.length, 0);
-  console.log(
-    JSON.stringify({
-      event: 'publish',
-      documentId: bundle.id,
-      markdownBytes: bundle.markdownBytes.length,
-      assetCount: bundle.assets.length,
-      assetBytes,
-    }),
-  );
-
+  const bundle = await publishDocument(form, env.DOCUMENTS, target, 'rest');
   const body: PublishResponse = {
     id: bundle.id,
     url: `${env.VIEWER_BASE_URL}/${bundle.id}`,
@@ -89,6 +83,14 @@ async function handleRequest(
   const publisher = await verify(request, env);
   if (!publisher) return errorJson(ErrorCode.Unauthorized, 'missing or invalid credentials');
 
+  const storage = storageFor(env);
+  let target: PublishTarget = { mode: 'r2' };
+  if (storage.mode !== 'r2') {
+    const actor = resolvePublisher(publisher, env.MOTE_PUBLISHERS);
+    if (!actor) return errorJson(ErrorCode.Unauthorized, 'missing or invalid credentials');
+    target = { mode: storage.mode, db: storage.db, actor: { ...actor, actorKind: publisher.kind } };
+  }
+
   if (pathname === '/api/auth/session') {
     if (request.method !== 'GET') {
       return new Response(null, { status: 405, headers: { ...JSON_HEADERS, Allow: 'GET' } });
@@ -99,12 +101,12 @@ async function handleRequest(
   }
 
   if (pathname === PUBLISH_PATH && request.method === 'POST') {
-    return handlePublish(request, env);
+    return handlePublish(request, env, target);
   }
 
   // Stateless remote MCP endpoint (plan 002), protected by the same boundary.
   if (pathname === '/api/mcp') {
-    return handleMcp(request, env);
+    return handleMcp(request, env, target);
   }
 
   return errorJson(ErrorCode.MalformedRequest, 'not found');
