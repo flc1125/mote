@@ -19,8 +19,36 @@ const storage = {
 const plan = (overrides = {}, changes = {}) =>
   publishingPlan('access-test', { ...workers, ...overrides }, { ...storage, ...changes });
 
-it('keeps production and Site closed while the test Admin is managed', () => {
-  expect(publishingPlan('production')).toEqual({ admin: null, site: null });
+it('keeps the production Admin read-only on its exact hostname with Site disabled', () => {
+  const { admin, site } = publishingPlan('production');
+  const { storage } = targetFor('production');
+  expect(site).toBeNull();
+  expect(admin.routes).toEqual([{ pattern: 'admin.mote.pub/*', zone_name: 'mote.pub' }]);
+  expect(admin).toMatchObject({
+    name: 'mote-admin',
+    workers_dev: false,
+    preview_urls: false,
+    cache: { enabled: false },
+    d1_databases: [{ binding: 'CATALOG', database_id: storage.databaseId }],
+    r2_buckets: [{ binding: 'DOCUMENTS', bucket_name: 'mote-documents' }],
+    secrets: { required: ['MOTE_ADMIN_SUBJECT', 'MOTE_CSRF_SECRET'] },
+  });
+  expect(admin.vars).toEqual({
+    MOTE_STORAGE_MODE: 'migrating',
+    MOTE_SITE_DOMAIN: 'mote.pub',
+    MOTE_ACCESS_HOSTNAME: 'admin.mote.pub',
+    MOTE_ACCESS_ISSUER: targets.issuer,
+    MOTE_ACCESS_AUD: targets.publishingWorkers.production.adminAud,
+    MOTE_SPACE_ID: 'mote-production',
+  });
+});
+
+it('keeps a disabled production Admin out of the deployment plan', () => {
+  const off = { ...targets.publishingWorkers.production, adminMode: 'off', adminAud: null };
+  expect(publishingPlan('production', off)).toEqual({ admin: null, site: null });
+});
+
+it('keeps the test Admin managed and its Site disabled', () => {
   const { admin, site } = publishingPlan('access-test');
   expect(site).toBeNull();
   expect(admin.vars).toMatchObject({
