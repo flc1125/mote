@@ -58,7 +58,7 @@
 | `access-test` | `mote-test-admin` · `admin.test.mote.pub/*` | `mote-test-site` · `*.test.mote.pub/*` |
 | `production`  | `mote-admin` · `admin.mote.pub/*`           | `mote-site` · `*.mote.pub/*`           |
 
-测试环境的 Markdown 和 API 使用 `https://test.mote.pub`，远程 MCP 使用 `https://test.mote.pub/api/mcp`，后台使用 `https://admin.test.mote.pub`。迁移期间，`mote-test.flc.io` 和 `admin.mote-test.flc.io` 继续服务旧客户端。发布端和后台各自的 Access 应用都要保护对应的新旧地址。新链接统一使用新域名。客户端切换地址后重新登录。验收并确认旧入口不再有流量后，再移除测试目标的 `previous`、旧 Wrangler 路由及 `MOTE_ACCESS_PREVIOUS_HOSTNAME`，并同步撤下对应的 Access 目标、路由、自定义域名与 DNS。
+测试环境的 Markdown 和 API 使用 `https://test.mote.pub`，远程 MCP 使用 `https://test.mote.pub/api/mcp`，后台使用 `https://admin.test.mote.pub`。测试环境仅使用以上域名。旧客户端需更新地址并重新登录。发布端和后台分别使用独立的 Access 应用，后台同时保留精确路由和用于签发证书的自定义域名。
 
 首次部署时先在 `access-test` 完整演练，生产上线另行评审。各 Worker 独立构建，完成顺序不固定，每一步都要核实线上版本再继续。
 

@@ -34,7 +34,6 @@ workers_dev = false
 preview_urls = false
 routes = [
   { pattern = "test.mote.pub/*", zone_name = "mote.pub" },
-  { pattern = "mote-test.flc.io/*", zone_name = "flc.io" },
 ]
 
 [env.access-test.vars]

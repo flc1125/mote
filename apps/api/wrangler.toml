@@ -37,7 +37,6 @@ workers_dev = false
 preview_urls = false
 routes = [
   { pattern = "test.mote.pub/api/*", zone_name = "mote.pub" },
-  { pattern = "mote-test.flc.io/api/*", zone_name = "flc.io" },
 ]
 
 [env.access-test.vars]
@@ -47,7 +46,6 @@ MOTE_AUTH_MODE = "cloudflare-access"
 MOTE_ACCESS_ISSUER = "https://flc1125.cloudflareaccess.com"
 MOTE_ACCESS_AUD = "d4a8fb385f160677a736f54466c781d99b4806ae6b85d7d752c27ceda51ab859"
 MOTE_ACCESS_HOSTNAME = "test.mote.pub"
-MOTE_ACCESS_PREVIOUS_HOSTNAME = "mote-test.flc.io"
 
 [[env.access-test.r2_buckets]]
 binding = "DOCUMENTS"

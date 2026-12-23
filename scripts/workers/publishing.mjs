@@ -1,14 +1,7 @@
 import assert from 'node:assert/strict';
 import { writeFile } from 'node:fs/promises';
 import { dirname, join, relative } from 'node:path';
-import {
-  expectedConfig,
-  root,
-  routeHosts,
-  targetFor,
-  targets,
-  validatePublishingRoutes,
-} from './config.mjs';
+import { expectedConfig, root, targetFor, targets, validatePublishingRoutes } from './config.mjs';
 
 // Derive both Workers from the same reviewed catalog, bucket, hostname and zone.
 // Only offline verification supplies overrides. The preparation command always uses targets.json.
@@ -80,17 +73,9 @@ export function publishingPlan(
     vars: { MOTE_STORAGE_MODE: adminMode, MOTE_SITE_DOMAIN: target.hostname },
   });
   const admin = base('admin');
-  // Exact routes take precedence over Site. Custom domains provide DNS and
-  // TLS for the nested test hostnames outside Universal SSL's wildcard coverage.
+  // Keep the exact route ahead of Site and the custom domain for nested test TLS.
   if (environment === 'access-test') {
-    const hosts = routeHosts(environment);
-    admin.routes = [
-      ...hosts.map(({ hostname, zoneName }) => ({
-        pattern: 'admin.' + hostname + '/*',
-        zone_name: zoneName,
-      })),
-      ...hosts.map(({ hostname }) => ({ pattern: 'admin.' + hostname, custom_domain: true })),
-    ];
+    admin.routes.push({ pattern: 'admin.' + target.hostname, custom_domain: true });
   }
   return {
     admin: {
@@ -100,9 +85,6 @@ export function publishingPlan(
         MOTE_ACCESS_ISSUER: targets.issuer,
         MOTE_ACCESS_AUD: adminAud,
         MOTE_ACCESS_HOSTNAME: 'admin.' + target.hostname,
-        ...(target.previous
-          ? { MOTE_ACCESS_PREVIOUS_HOSTNAME: 'admin.' + target.previous.hostname }
-          : {}),
         MOTE_SPACE_ID: storage.spaceId,
       },
       secrets: { required: ['MOTE_ADMIN_SUBJECT', 'MOTE_CSRF_SECRET'] },

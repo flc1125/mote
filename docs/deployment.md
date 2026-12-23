@@ -58,7 +58,7 @@ Production still uses R2 only. In `access-test`, API, Viewer and Admin share the
 | `access-test` | `mote-test-admin` · `admin.test.mote.pub/*` | `mote-test-site` · `*.test.mote.pub/*` |
 | `production`  | `mote-admin` · `admin.mote.pub/*`           | `mote-site` · `*.mote.pub/*`           |
 
-Test clients use `https://test.mote.pub` for Markdown and the API, `https://test.mote.pub/api/mcp` for remote MCP, and `https://admin.test.mote.pub` for management. During migration, `mote-test.flc.io` and `admin.mote-test.flc.io` still serve existing clients. Keep both sets of exact paths protected in their respective Access applications. New links use the new domain. Update client endpoints and sign in again before retiring the old hosts. After verification, remove `previous` from the test target, remove the old Wrangler routes and `MOTE_ACCESS_PREVIOUS_HOSTNAME`, and retire the matching Access destinations, routes, custom domain and DNS only after traffic has moved.
+Test clients use `https://test.mote.pub` for Markdown and the API, `https://test.mote.pub/api/mcp` for remote MCP, and `https://admin.test.mote.pub` for management. Only these test hosts are supported. Update older clients and sign in again. Keep separate Access applications for publishing and management. Admin needs both its exact route and the custom domain for TLS.
 
 For a new installation, rehearse each step on `access-test` before a separate production review. Check each live deployment before advancing. Independent builds can finish in either order.
 

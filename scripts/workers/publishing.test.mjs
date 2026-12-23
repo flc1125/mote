@@ -27,14 +27,12 @@ it('keeps production and Site closed while the test Admin is managed', () => {
     MOTE_STORAGE_MODE: 'managed',
     MOTE_SITE_DOMAIN: 'test.mote.pub',
     MOTE_ACCESS_HOSTNAME: 'admin.test.mote.pub',
-    MOTE_ACCESS_PREVIOUS_HOSTNAME: 'admin.mote-test.flc.io',
     MOTE_SPACE_ID: 'mote-test',
   });
+  expect(admin.vars).not.toHaveProperty('MOTE_ACCESS_PREVIOUS_HOSTNAME');
   expect(admin.routes).toEqual([
     { pattern: 'admin.test.mote.pub/*', zone_name: 'mote.pub' },
-    { pattern: 'admin.mote-test.flc.io/*', zone_name: 'flc.io' },
     { pattern: 'admin.test.mote.pub', custom_domain: true },
-    { pattern: 'admin.mote-test.flc.io', custom_domain: true },
   ]);
 });
 
@@ -78,7 +76,6 @@ it('selects only the reviewed test resources and isolates user code from Admin b
   expect(admin.vars).toEqual({
     ...site.vars,
     MOTE_ACCESS_HOSTNAME: 'admin.' + target.hostname,
-    MOTE_ACCESS_PREVIOUS_HOSTNAME: 'admin.mote-test.flc.io',
     MOTE_ACCESS_ISSUER: targets.issuer,
     MOTE_ACCESS_AUD: workers.adminAud,
     MOTE_SPACE_ID: storage.spaceId,
