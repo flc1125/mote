@@ -1,6 +1,13 @@
 import { env } from 'cloudflare:workers';
 import { beforeAll, expect, it } from 'vitest';
 import { sha256Hex } from '@mote/core';
+import {
+  createSite,
+  siteUpdateTarget,
+  updateSite,
+  rollbackSite,
+  deploymentRoot,
+} from '@mote/storage';
 import worker from './index.js';
 const db = env.CATALOG;
 const siteId = 'a'.repeat(20);
@@ -141,4 +148,66 @@ it('requires current visibility on both hosts and fails closed when D1 or R2 is 
   expect((await read('/', preview, { method: 'HEAD' })).status).toBe(404);
   await env.DOCUMENTS.put(prefix + 'manifest.json', '{}');
   expect((await read('/docs/')).status).toBe(404);
+});
+
+it('pins each preview to its own site and snapshot across switches and never falls back to another version', async () => {
+  const actor = { spaceId: 'personal', actorId: 'tool', actorKind: 'service' } as const;
+  const domain = 'mote.pub';
+  const bucket = env.DOCUMENTS;
+  async function file(text: string, path = 'index.html') {
+    const bytes = new TextEncoder().encode(text);
+    return {
+      path,
+      bytes,
+      sha256: await sha256Hex(bytes),
+      size: bytes.length,
+      contentType: 'text/html' as const,
+    };
+  }
+  const first = await createSite(db, bucket, actor, domain, crypto.randomUUID(), [
+    await file('first'),
+    await file('orphan', 'old.html'),
+  ]);
+  const other = await createSite(db, bucket, actor, domain, crypto.randomUUID(), [
+    await file('other'),
+  ]);
+  const live = new URL(first.url).hostname;
+  const target = await siteUpdateTarget(db, actor, domain, first.siteId);
+  const latest = await updateSite(db, bucket, target!, crypto.randomUUID(), [await file('new')]);
+  const previewHost = async (id: string) => {
+    const item = await db
+      .prepare('SELECT preview_id id FROM deployments WHERE deployment_id=?')
+      .bind(id)
+      .first<{ id: string }>();
+    return 'v-' + item!.id + '.' + domain;
+  };
+  const oldHost = await previewHost(first.deploymentId);
+  const newHost = await previewHost(latest!.deploymentId);
+  const otherHost = await previewHost(other.deploymentId);
+  expect(new Set([oldHost, newHost, otherHost, live]).size).toBe(4);
+  expect(await (await read('/', live)).text()).toBe('new');
+  expect((await read('/old.html', live)).status).toBe(404);
+  expect(await (await read('/old.html', oldHost)).text()).toBe('orphan');
+  expect(
+    await rollbackSite(db, bucket, {
+      domain,
+      spaceId: 'personal',
+      actorId: 'owner',
+      siteId: first.siteId,
+      deploymentId: first.deploymentId,
+      revision: target!.revision + 1,
+    }),
+  ).toMatchObject({ version: 1 });
+  expect(await (await read('/', live)).text()).toBe('first');
+  expect(await (await read('/', oldHost)).text()).toBe('first');
+  expect(await (await read('/', newHost)).text()).toBe('new');
+  expect((await read('/old.html', newHost)).status).toBe(404);
+  expect(await (await read('/', otherHost)).text()).toBe('other');
+  const foreign = deploymentRoot(other.siteId, other.deploymentId) + 'manifest.json';
+  await db
+    .prepare('UPDATE deployments SET manifest_key=? WHERE site_id=? AND deployment_id=?')
+    .bind(foreign, first.siteId, latest!.deploymentId)
+    .run();
+  expect((await read('/', newHost)).status).toBe(404);
+  expect(await (await read('/', otherHost)).text()).toBe('other');
 });

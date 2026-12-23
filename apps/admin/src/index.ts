@@ -9,6 +9,7 @@ import {
   type Input,
 } from './catalog.js';
 import { manageAccess } from './lifecycle.js';
+import { rollbackVersion } from './versions.js';
 import { page } from './page.js';
 
 const privateHeaders = {
@@ -90,6 +91,11 @@ export function createAdminWorker(keys?: KeyResolver) {
             env,
             documentTarget(owner, await readInput(request)),
           );
+          return result ? json(200, result) : json(409);
+        }
+        if (pathname === '/api/sites/rollback') {
+          if (!owner.writable) return json(403);
+          const result = await rollbackVersion(env, owner, await readInput(request));
           return result ? json(200, result) : json(409);
         }
         if (pathname !== '/api/documents/update') return json(404);

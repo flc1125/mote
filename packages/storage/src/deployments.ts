@@ -1,21 +1,17 @@
-import { generateSiteId, isSiteId, SITE_ENTRY } from '@mote/core';
-import type { SiteManifest, SitePublishResult } from '@mote/protocol';
+import { generateSiteId, isSiteId } from '@mote/core';
+import type { SitePublishResult } from '@mote/protocol';
+import {
+  deploymentRoot,
+  writeSnapshot,
+  verifySnapshot,
+  type PreparedSiteFile,
+  type SiteBucket,
+  type SnapshotReader,
+} from './snapshots.js';
 import type { CatalogDatabase } from './catalog.js';
 import type { PublicationActor } from './documents.js';
 
-interface SiteBucket {
-  put(
-    key: string,
-    value: Uint8Array | string,
-    options: { onlyIf: { etagDoesNotMatch: string } },
-  ): Promise<unknown>;
-}
-export type PreparedSiteFile = SiteManifest['files'][number] & { bytes: Uint8Array };
-
-export function deploymentRoot(siteId: string, deploymentId: string) {
-  if (!isSiteId(siteId) || !isSiteId(deploymentId)) throw new Error('Invalid deployment');
-  return 'sites/' + siteId + '/deployments/' + deploymentId + '/';
-}
+export { deploymentRoot, readSnapshotManifest, type PreparedSiteFile } from './snapshots.js';
 
 interface Reservation {
   siteId: string;
@@ -61,21 +57,6 @@ async function reserve(db: CatalogDatabase, job: Reservation, fileCount: number,
   ]);
   if (writes.length !== 4 || writes.some((row) => row.meta.changes !== 1))
     throw new Error('Site reservation failed');
-}
-
-async function writeSnapshot(bucket: SiteBucket, job: Reservation, files: PreparedSiteFile[]) {
-  const { siteId, deploymentId } = job;
-  const prefix = deploymentRoot(siteId, deploymentId);
-  const write = async (key: string, data: string | Uint8Array) => {
-    const saved = await bucket.put(prefix + key, data, { onlyIf: { etagDoesNotMatch: '*' } });
-    if (saved === null) throw new Error('Snapshot already exists');
-  };
-  const manifest: SiteManifest = { version: 1, entry: SITE_ENTRY, siteId, deploymentId, files: [] };
-  for (const { bytes, ...file } of files) {
-    await write('files/' + file.path, bytes);
-    manifest.files.push(file);
-  }
-  await write('manifest.json', JSON.stringify(manifest));
 }
 
 async function commit(db: CatalogDatabase, job: Reservation) {
@@ -185,4 +166,261 @@ export async function resolveSiteDeployment(
   const prefix = deploymentRoot(row.siteId, row.deploymentId);
   if (row.manifestKey !== prefix + 'manifest.json') return null;
   return { siteId: row.siteId, deploymentId: row.deploymentId, prefix };
+}
+
+interface SiteTarget {
+  siteId: string;
+  hostname: string;
+  revision: number;
+  current: string;
+  nextVersion: number;
+  actor: PublicationActor;
+}
+
+export async function siteUpdateTarget(
+  db: CatalogDatabase,
+  actor: PublicationActor,
+  domain: string,
+  siteId: string,
+): Promise<SiteTarget | null> {
+  if (!isSiteId(siteId)) return null;
+  const hostname = siteId + '.' + domain;
+  // Use the high-water mark, including retained deletion records. Rolling the
+  // live pointer back must never cause a version number to be reused.
+  const row = await db
+    .prepare(
+      `SELECT p.revision,s.current_deployment AS current,
+    (SELECT max(version)+1 FROM deployments WHERE site_id=s.site_id) AS nextVersion
+    FROM publications p JOIN sites s ON p.kind=s.kind AND s.site_id=p.public_id
+    JOIN deployments d ON d.site_id=s.site_id AND d.deployment_id=s.current_deployment
+    WHERE s.site_id=? AND s.hostname=? AND p.space_id=? AND p.layout='managed'
+    AND p.state='active' AND d.state='committed'`,
+    )
+    .bind(siteId, hostname, actor.spaceId)
+    .first<{ revision: number; current: string; nextVersion: number }>();
+  return row ? { ...row, siteId, hostname, actor } : null;
+}
+
+interface SiteChange {
+  target: SiteTarget;
+  operationId: string;
+  deploymentId: string;
+  action: 'deploy' | 'rollback';
+}
+
+async function reserveChange(db: CatalogDatabase, change: SiteChange) {
+  const { target, operationId, deploymentId, action } = change;
+  const { actor, siteId, hostname, revision, current } = target;
+  const write = await db
+    .prepare(
+      `INSERT INTO operations
+    (operation_id,publication_id,actor_kind,actor_id,action,previous_version,next_version,result,expected_revision)
+    SELECT ?,p.id,?,?,?,?,?,'pending',p.revision FROM publications p
+    JOIN sites s ON p.kind=s.kind AND s.site_id=p.public_id
+    WHERE s.site_id=? AND s.hostname=? AND p.space_id=? AND p.layout='managed'
+      AND p.state='active' AND p.revision=? AND s.current_deployment=?`,
+    )
+    .bind(
+      operationId,
+      actor.actorKind,
+      actor.actorId,
+      action,
+      current,
+      deploymentId,
+      siteId,
+      hostname,
+      actor.spaceId,
+      revision,
+      current,
+    )
+    .run();
+  return write.meta.changes === 1;
+}
+
+async function failChange(db: CatalogDatabase, operationId: string) {
+  await db
+    .prepare(
+      `UPDATE operations SET result='failed',finished_at=?
+    WHERE operation_id=? AND result='pending'`,
+    )
+    .bind(new Date().toISOString(), operationId)
+    .run();
+}
+
+interface NewSnapshot {
+  previewId: string;
+  bytes: number;
+  fileCount: number;
+}
+
+// Claim the revision and move the pointer in one D1 transaction. The operation
+// ID gates every subsequent write, including when the claim affects zero rows.
+async function switchDeployment(
+  db: CatalogDatabase,
+  change: SiteChange,
+  snapshot: NewSnapshot | null,
+) {
+  const { target, operationId, deploymentId } = change;
+  const { siteId, hostname, current, actor, revision, nextVersion } = target;
+  const now = new Date().toISOString();
+  const writes = [
+    db
+      .prepare(
+        `UPDATE operations SET result='committed',finished_at=?
+      WHERE operation_id=? AND result='pending' AND previous_version=? AND next_version=?
+      AND EXISTS (SELECT 1 FROM publications p JOIN sites s ON s.site_id=p.public_id AND s.kind=p.kind
+        WHERE p.id=operations.publication_id AND p.revision=operations.expected_revision
+        AND p.state='active' AND p.layout='managed' AND p.space_id=?
+        AND s.site_id=? AND s.hostname=? AND s.current_deployment=operations.previous_version)
+      AND (action='deploy' OR EXISTS (SELECT 1 FROM deployments d WHERE d.site_id=? AND d.deployment_id=operations.next_version AND d.state='committed'))`,
+      )
+      .bind(now, operationId, current, deploymentId, actor.spaceId, siteId, hostname, siteId),
+  ];
+  if (snapshot)
+    writes.push(
+      db
+        .prepare(
+          `INSERT INTO deployments(site_id,deployment_id,actor_id,preview_id,version,state,manifest_key,file_count,bytes,committed_at)
+      SELECT ?,next_version,actor_id,?,?,'committed',?,?,?,? FROM operations
+      WHERE operation_id=? AND result='committed'`,
+        )
+        .bind(
+          siteId,
+          snapshot.previewId,
+          nextVersion,
+          deploymentRoot(siteId, deploymentId) + 'manifest.json',
+          snapshot.fileCount,
+          snapshot.bytes,
+          now,
+          operationId,
+        ),
+    );
+  writes.push(
+    db
+      .prepare(
+        `UPDATE sites SET current_deployment=? WHERE site_id=? AND current_deployment=?
+       AND EXISTS (SELECT 1 FROM operations WHERE operation_id=? AND result='committed')`,
+      )
+      .bind(deploymentId, siteId, current, operationId),
+    db
+      .prepare(
+        `UPDATE publications SET revision=revision+1, updated_at=?,
+       bytes=(SELECT bytes FROM deployments WHERE site_id=? AND deployment_id=?)
+       WHERE id=(SELECT publication_id FROM operations WHERE operation_id=? AND result='committed')
+       AND revision=?`,
+      )
+      .bind(now, siteId, deploymentId, operationId, revision),
+    // A skipped UPDATE does not abort SQLite. Enforce both postconditions
+    // before commit using the existing NOT NULL constraint on operations.result.
+    db
+      .prepare(
+        `UPDATE operations SET result=NULL WHERE operation_id=? AND result='committed'
+      AND NOT EXISTS (SELECT 1 FROM publications p JOIN sites s ON p.kind=s.kind AND p.public_id=s.site_id
+        WHERE p.id=operations.publication_id AND p.revision=operations.expected_revision+1
+        AND s.current_deployment=operations.next_version)`,
+      )
+      .bind(operationId),
+  );
+  try {
+    const result = await db.batch(writes);
+    if (result[0]?.meta.changes === 0) {
+      await failChange(db, operationId);
+      const stillValid = await db
+        .prepare(
+          "SELECT 1 FROM publications WHERE kind='site' AND public_id=? AND state='active' AND revision=? AND space_id=?",
+        )
+        .bind(siteId, revision, actor.spaceId)
+        .first();
+      if (stillValid) throw new Error('Site change was not applied');
+      return false;
+    }
+    if (
+      result.length !== writes.length ||
+      result.slice(0, -1).some((row) => row.meta.changes !== 1)
+    )
+      throw new Error('Incomplete site change');
+    return true;
+  } catch (error) {
+    // A successful switch may already have been superseded when a response
+    // is lost. Reconcile the operation, not the latest public pointer.
+    await failChange(db, operationId);
+    const committed = await db
+      .prepare(
+        `SELECT 1 FROM operations o JOIN publications p ON p.id=o.publication_id
+       WHERE o.operation_id=? AND o.result='committed' AND o.next_version=?
+       AND p.kind='site' AND p.public_id=? AND p.space_id=?`,
+      )
+      .bind(operationId, deploymentId, siteId, actor.spaceId)
+      .first();
+    if (!committed) throw error;
+    return true;
+  }
+}
+
+export async function updateSite(
+  db: CatalogDatabase,
+  bucket: SiteBucket,
+  target: SiteTarget,
+  operationId: string,
+  files: PreparedSiteFile[],
+): Promise<SitePublishResult | null> {
+  const { siteId, hostname, nextVersion } = target;
+  const deploymentId = generateSiteId();
+  const change: SiteChange = { target, operationId, deploymentId, action: 'deploy' };
+  if (!(await reserveChange(db, change))) return null;
+  try {
+    await writeSnapshot(bucket, { siteId, deploymentId }, files);
+  } catch (error) {
+    await failChange(db, operationId);
+    throw error;
+  }
+  const switched = await switchDeployment(db, change, {
+    previewId: generateSiteId(),
+    bytes: files.reduce((sum, file) => sum + file.size, 0),
+    fileCount: files.length,
+  });
+  return switched
+    ? { siteId, url: 'https://' + hostname, deploymentId, version: nextVersion }
+    : null;
+}
+
+interface RollbackTarget {
+  domain: string;
+  siteId: string;
+  deploymentId: string;
+  revision: number;
+  spaceId: string;
+  actorId: string;
+}
+
+// Only the Admin handler supplies the authenticated owner and the revision
+// that was displayed when the owner chose this historical deployment.
+export async function rollbackSite(
+  db: CatalogDatabase,
+  bucket: SnapshotReader,
+  input: RollbackTarget,
+) {
+  const { siteId, deploymentId, revision, spaceId, actorId, domain } = input;
+  if (!isSiteId(deploymentId)) return null;
+  const target = await siteUpdateTarget(
+    db,
+    { actorKind: 'user', spaceId, actorId },
+    domain,
+    siteId,
+  );
+  if (!target || target.revision !== revision || target.current === deploymentId) return null;
+  const previous = await db
+    .prepare(
+      `SELECT version, bytes, file_count AS fileCount, manifest_key AS manifestKey
+    FROM deployments WHERE site_id=? AND deployment_id=? AND state='committed'`,
+    )
+    .bind(siteId, deploymentId)
+    .first<{ version: number; bytes: number; fileCount: number; manifestKey: string }>();
+  if (!previous || !(await verifySnapshot(bucket, { siteId, deploymentId }, previous))) return null;
+
+  const operationId = crypto.randomUUID();
+  const change: SiteChange = { target, deploymentId, operationId, action: 'rollback' };
+  if (!(await reserveChange(db, change)) || !(await switchDeployment(db, change, null)))
+    return null;
+  return { siteId, deploymentId, version: previous.version, revision: revision + 1, operationId };
 }

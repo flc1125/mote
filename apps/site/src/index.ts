@@ -1,6 +1,5 @@
 import { isSiteDomain } from '@mote/core';
-import { isSiteManifest } from '@mote/protocol';
-import { resolveSiteDeployment, type StorageBindings } from '@mote/storage';
+import { readSnapshotManifest, resolveSiteDeployment, type StorageBindings } from '@mote/storage';
 import { siteRoute } from './route.js';
 
 export interface SiteBindings extends StorageBindings {
@@ -35,21 +34,8 @@ async function serve(request: Request, env: SiteBindings) {
   const deployment = await resolveSiteDeployment(env.CATALOG, domain, route.id, route.preview);
   if (!deployment) return missing();
 
-  const marker = await env.DOCUMENTS.get(deployment.prefix + 'manifest.json');
-  if (!marker) return missing();
-  const raw = await marker.text();
-  let manifest: unknown;
-  try {
-    manifest = JSON.parse(raw);
-  } catch {
-    return missing();
-  }
-  if (
-    !isSiteManifest(manifest) ||
-    manifest.siteId !== deployment.siteId ||
-    manifest.deploymentId !== deployment.deploymentId
-  )
-    return missing();
+  const manifest = await readSnapshotManifest(env.DOCUMENTS, deployment);
+  if (!manifest) return missing();
   const file = manifest.files.find((item) => item.path === route.path);
   if (!file) return missing();
 

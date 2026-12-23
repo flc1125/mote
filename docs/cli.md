@@ -138,16 +138,17 @@ Logout does not change static/service credentials or Codex credentials, and does
 
 These options apply to publishing. Login, status and logout have separate options described under [Authentication commands](#authentication-commands).
 
-| Option          | Description                                                         |
-| --------------- | ------------------------------------------------------------------- |
-| `--json`        | Print only the result JSON on stdout (`id` and `url` for Markdown)  |
-| `--token`       | Publish token (overrides `MOTE_TOKEN`)                              |
-| `--auth-mode`   | Select `token`, `oauth` or `service`; no implicit fallback          |
-| `--api`         | API base URL (overrides `MOTE_API_URL`)                             |
-| `--no-assets`   | Skip local-image uploads; preserve the original Markdown references |
-| `--verbose`     | Show progress even when stderr is redirected; ignored with `--json` |
-| `-h, --help`    | Show help                                                           |
-| `-v, --version` | Show version                                                        |
+| Option             | Description                                                         |
+| ------------------ | ------------------------------------------------------------------- |
+| `--json`           | Print only the result JSON on stdout (`id` and `url` for Markdown)  |
+| `--token`          | Publish token (overrides `MOTE_TOKEN`)                              |
+| `--auth-mode`      | Select `token`, `oauth` or `service`; no implicit fallback          |
+| `--api`            | API base URL (overrides `MOTE_API_URL`)                             |
+| `--site <site-id>` | Publish an HTML file or directory to an existing site               |
+| `--no-assets`      | Skip local-image uploads; preserve the original Markdown references |
+| `--verbose`        | Show progress even when stderr is redirected; ignored with `--json` |
+| `-h, --help`       | Show help                                                           |
+| `-v, --version`    | Show version                                                        |
 
 Human output in a terminal (progress and the summary go to stderr; the final result goes to stdout):
 
@@ -189,12 +190,16 @@ URL=$(mote report.md --json | jq -r .url)
 
 ## Static sites
 
-Use a CLI built from this source tree and a managed instance with Site publishing enabled. Each invocation creates a fresh site with its own random hostname and version 1. Publishing to an existing site is not available yet.
+Use a CLI built from this source tree and a managed instance with Site publishing enabled. Omit `--site` to create a site with a random hostname and version 1. To keep that URL, use the `siteId` from the first result with `--site` on subsequent uploads.
 
 ```bash
 mote report.html
-mote ./dist --verbose
+mote ./dist --site "$SITE_ID" --verbose
 ```
+
+Each update replaces the entire site. A file omitted from the new snapshot returns 404 at the live URL. Existing previews stay pinned to their original files. Limits apply to each upload independently.
+
+Any authorized publisher in the same space can update the site. The ID alone grants no write access. An invalid or unavailable target fails without creating another site. Markdown rejects `--site`. If another change wins during the upload, the API returns 409. Check the current version before publishing again. The CLI never retries an upload automatically.
 
 A single `.html` or `.htm` file becomes `index.html`. The CLI uploads just that file. For local styles, scripts or other assets, publish a built directory with `index.html` at its root. Paths are preserved. A request for `/guide/` reads `guide/index.html`. Missing paths return 404.
 
@@ -253,7 +258,9 @@ For more specific authentication errors:
 
 ### Unknown publication outcome
 
-A timeout, server error or invalid response can occur after the document was stored. The CLI does not automatically retry uploads.
+A timeout, server error or invalid response can occur after a document or site version was stored. The CLI does not automatically retry uploads.
+
+For a site update, check the existing URL and confirm the deployed version before trying again. A retry creates a new version and could replace another publisher's work.
 
 1. Check stdout for a returned document URL. If present, open it and check the expected document.
 2. If no URL was returned, preserve the error, request time and instance address. Ask the instance administrator to investigate.

@@ -10,6 +10,16 @@ import {
 } from '@mote/core';
 
 export const SITE_PUBLISH_PATH = '/api/v1/sites';
+export function siteDeploymentPath(id: string) {
+  if (!isSiteId(id)) throw new Error('Invalid site ID');
+  return SITE_PUBLISH_PATH + '/' + id + '/deployments';
+}
+
+export function deploymentSiteId(path: string) {
+  const id = path.split('/')[4];
+  return isSiteId(id) && path === siteDeploymentPath(id) ? id : undefined;
+}
+
 export interface SiteUpload {
   version: 1;
   entry: typeof SITE_ENTRY;

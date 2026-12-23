@@ -1,4 +1,4 @@
-import { readFileSync } from 'node:fs';
+import { testSchema } from '../../packages/storage/test-schema.js';
 import { cloudflareTest } from '@cloudflare/vitest-plugin';
 import { defineProject } from 'vitest/config';
 
@@ -11,7 +11,7 @@ export default defineProject({
       miniflare: {
         d1Databases: ['TEST_CATALOG'],
         bindings: {
-          TEST_SCHEMA: readFileSync('../../packages/storage/migrations/0001_catalog.sql', 'utf8'),
+          TEST_SCHEMA: testSchema,
           // Legacy API integration fixtures must not inherit production auth mode.
           MOTE_AUTH_MODE: 'token',
           MOTE_TOKEN: TEST_PUBLISH_TOKEN,

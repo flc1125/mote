@@ -30,6 +30,32 @@ describe('run — argument handling', () => {
     expect(err.join()).toMatch(/usage/);
   });
 
+  it('rejects a site target for Markdown, invalid IDs, repeated targets and auth commands', async () => {
+    const id = 'b'.repeat(20);
+    for (const argv of [
+      ['README.md', '--site', id],
+      ['report.html', '--site='],
+      ['publish', 'dir', '--site', '../a'],
+      ['report.html', '--site', id, '--site', id],
+      ['auth', 'status', '--site', id],
+    ]) {
+      const { io, err } = capture();
+      let called = false;
+      const code = await run(argv, io, {
+        env: { MOTE_TOKEN: 'test-only' },
+        configPath: '/nonexistent/config.json',
+        fetchImpl: async () => {
+          called = true;
+          throw new Error();
+        },
+      });
+      expect(code).toBe(1);
+      expect(err.join()).toMatch(/--site/);
+      expect(err.join()).not.toMatch(/unknown option/i);
+      expect(called).toBe(false);
+    }
+  });
+
   it('fails when no token is configured', async () => {
     const { io, err } = capture();
     const code = await run(['README.md'], io, { env: {}, configPath: '/nonexistent/config.json' });

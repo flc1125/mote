@@ -113,13 +113,71 @@ describe('site client', () => {
   };
   const options = { apiUrl: 'https://mote.pub', token: TOKEN };
   const siteId = 'a'.repeat(20);
-  it('never creates a site when a caller specifies an update target', async () => {
+  it('sends exactly one POST to the requested deployment endpoint on failure', async () => {
+    for (const failure of [409, 404, 'timeout'] as const) {
+      const seen: string[] = [];
+      const fetchImpl: typeof fetch = async (url, init) => {
+        seen.push(String(url));
+        expect(init?.method).toBe('POST');
+        expect(init?.redirect).toBe('error');
+        if (failure === 'timeout') throw new Error('timed out');
+        return new Response(null, { status: failure });
+      };
+      await expect(publishSite({ ...options, fetchImpl }, bundle, siteId)).rejects.toThrow(
+        failure === 'timeout' ? /outcome unknown/ : new RegExp(String(failure)),
+      );
+      expect(seen).toEqual(['https://mote.pub/api/v1/sites/' + siteId + '/deployments']);
+    }
+  });
+  it.each([408, 500, 502, 504])(
+    'reports an uncertain site result without retrying HTTP %i',
+    async (status) => {
+      for (const target of [undefined, siteId]) {
+        let posts = 0;
+        const fetchImpl = async () => {
+          posts++;
+          return new Response(TOKEN, { status });
+        };
+        const error = await publishSite({ ...options, fetchImpl }, bundle, target).catch(
+          (cause: unknown) => cause,
+        );
+        expect(error).toBeInstanceOf(Error);
+        const message = (error as Error).message;
+        expect(message).toContain('HTTP ' + status);
+        expect(message).toContain('outcome unknown');
+        expect(message).toContain('not retried');
+        expect(message).not.toContain(TOKEN);
+        expect(posts).toBe(1);
+      }
+    },
+  );
+
+  it('rejects an update result for another site or a newly created site', async () => {
+    for (const [id, version] of [
+      [siteId, 1],
+      ['c'.repeat(20), 2],
+    ] as const) {
+      const fetchImpl = async () =>
+        Response.json(
+          { siteId: id, version, url: 'https://' + id + '.mote.pub', deploymentId: 'b'.repeat(20) },
+          { status: 201 },
+        );
+      await expect(publishSite({ ...options, fetchImpl }, bundle, siteId)).rejects.toThrow(
+        /invalid site response/,
+      );
+    }
+  });
+  it('never creates a site when a caller specifies an invalid update target', async () => {
     let sent = false;
     const fetchImpl = async () => {
       sent = true;
       return new Response('unintended');
     };
-    await expect(publishSite({ ...options, fetchImpl }, bundle, siteId)).rejects.toThrow(/update/i);
+    for (const invalid of ['', '../' + siteId, siteId.toUpperCase(), siteId + '.mote.pub']) {
+      await expect(publishSite({ ...options, fetchImpl }, bundle, invalid)).rejects.toThrow(
+        /site/i,
+      );
+    }
     expect(sent).toBe(false);
   });
   it('rejects malformed or untrusted create responses without repeating the POST', async () => {
