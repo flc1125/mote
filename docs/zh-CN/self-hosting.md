@@ -39,11 +39,19 @@ pnpm install --frozen-lockfile
 
 在创建资源或设置 secret 前，先选择自己的 Worker 名称、域名和 R2 bucket。示例在你的 Cloudflare 账号中使用 `mote-api`、`mote-viewer` 和 `mote-documents`；名称已被使用时，选择新名称并在后续步骤中一致替换。
 
-在 `apps/viewer/wrangler.toml` 中修改已有顶层字段和 R2 绑定，保留 `[cache]` 启用：
+以下步骤适用于新建的纯 R2 实例。请在 API 和 Viewer 两份 Wrangler 配置中移除顶层的 `[[d1_databases]]` 表，并将 `MOTE_STORAGE_MODE` 改为 `"r2"`。已使用托管模式的实例应保留 D1 绑定并关闭 Viewer 执行前缓存。
+
+在 `apps/viewer/wrangler.toml` 中修改顶层配置和 R2 绑定，启用执行前缓存。
 
 ```toml
 name = "mote-viewer"
 routes = [{ pattern = "<your-domain>/*", zone_name = "<your-zone>" }]
+
+[vars]
+MOTE_STORAGE_MODE = "r2"
+
+[cache]
+enabled = true
 
 [[r2_buckets]]
 binding = "DOCUMENTS"
@@ -59,6 +67,7 @@ name = "mote-api"
 routes = [{ pattern = "<your-domain>/api/*", zone_name = "<your-zone>" }]
 
 [vars]
+MOTE_STORAGE_MODE = "r2"
 VIEWER_BASE_URL = "https://<your-domain>"
 MOTE_AUTH_MODE = "token"
 
@@ -208,6 +217,7 @@ workers_dev = false
 preview_urls = false
 
 [vars]
+MOTE_STORAGE_MODE = "r2"
 VIEWER_BASE_URL = "https://mote.example.com"
 MOTE_AUTH_MODE = "cloudflare-access"
 MOTE_ACCESS_ISSUER = "https://your-team.cloudflareaccess.com"

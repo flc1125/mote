@@ -12,19 +12,21 @@ compatibility_date = "2026-08-15"
 routes = [{ pattern = "mote.pub/*", zone_name = "mote.pub" }]
 
 [vars]
-MOTE_STORAGE_MODE = "r2"
+MOTE_STORAGE_MODE = "managed"
 
-# Disable this cache before switching to migrating or managed mode.
-# Workers Cache: cache HIT requests are served before the Worker executes
-# (baseline §35, §53). cross_version_cache intentionally NOT set: the Worker
-# version stays part of the cache key, so a new Renderer/Theme deploy gets a
-# fresh cache namespace without any purge (baseline §36).
+# Consult the catalog before serving any document or asset.
 [cache]
-enabled = true
+enabled = false
 
 [[r2_buckets]]
 binding = "DOCUMENTS"
 bucket_name = "mote-documents"
+
+[[d1_databases]]
+binding = "CATALOG"
+database_name = "mote-catalog"
+database_id = "67357347-3c0b-4904-924d-ee16a5f91e11"
+migrations_dir = "../../packages/storage/migrations"
 
 # Isolated formal Viewer; the historical probe target remains untouched.
 [env.access-test]

@@ -13,7 +13,7 @@ routes = [{ pattern = "mote.pub/api/*", zone_name = "mote.pub" }]
 
 # Public base URL used to build document URLs in publish responses.
 [vars]
-MOTE_STORAGE_MODE = "r2"
+MOTE_STORAGE_MODE = "managed"
 VIEWER_BASE_URL = "https://mote.pub"
 MOTE_AUTH_MODE = "cloudflare-access"
 # Production Access application; these identifiers are not credentials.
@@ -27,6 +27,12 @@ MOTE_ACCESS_HOSTNAME = "mote.pub"
 [[r2_buckets]]
 binding = "DOCUMENTS"
 bucket_name = "mote-documents"
+
+[[d1_databases]]
+binding = "CATALOG"
+database_name = "mote-catalog"
+database_id = "67357347-3c0b-4904-924d-ee16a5f91e11"
+migrations_dir = "../../packages/storage/migrations"
 
 # Isolated verification; uses a separate Access application, host and bucket.
 # Deploy only after environment approval: wrangler deploy --env access-test

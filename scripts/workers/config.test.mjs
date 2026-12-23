@@ -228,6 +228,20 @@ describe('Worker source configuration allowlist', () => {
     }
   });
 
+  it.each(['api', 'viewer'])('keeps production %s on its own managed catalog', (role) => {
+    const config = sourceConfig(role);
+    const { storage } = targetFor('production');
+    expect(storage.spaceId).toBe('mote-production');
+    expect(storage.databaseId).not.toBe(targetFor('access-test').storage.databaseId);
+    expect(config.vars.MOTE_STORAGE_MODE).toBe('managed');
+    expect(config.d1_databases).toMatchObject([
+      { binding: 'CATALOG', database_name: 'mote-catalog', database_id: storage.databaseId },
+    ]);
+    expect(config.r2_buckets).toEqual([{ binding: 'DOCUMENTS', bucket_name: 'mote-documents' }]);
+    if (role === 'viewer') expect(config.cache.enabled).toBe(false);
+    else expect(config.vars).not.toHaveProperty('MOTE_SITE_DOMAIN');
+  });
+
   it.each(['api', 'viewer'])(
     'keeps %s on the managed test catalog with only its canonical route',
     (role) => {

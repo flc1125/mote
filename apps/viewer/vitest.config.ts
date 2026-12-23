@@ -26,6 +26,8 @@ export default defineProject({
       miniflare: {
         d1Databases: ['TEST_CATALOG', 'TEST_LIFECYCLE'],
         bindings: {
+          // The legacy fixtures seed only R2. Catalog tests provide their own mode and schema.
+          MOTE_STORAGE_MODE: 'r2',
           TEST_EARLY_CACHE: earlyCache,
           TEST_SCHEMA: testSchema,
         },

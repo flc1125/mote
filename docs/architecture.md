@@ -4,40 +4,25 @@
 
 ## 总览
 
-默认的纯 R2 模式在 Cloudflare 上使用两个 Worker 和一个 R2 Bucket。
+生产环境的 Markdown 由 API 和 Viewer 两个 Worker 处理。API 写入发布索引和文件，Viewer 在读取文件前检查索引中的访问状态。
 
 ```text
-                         Cloudflare
-
-        Publish                              View
-
-          │                                   │
-          ▼                                   ▼
-
-    CLI / MCP / Skill                       Browser
-          │                                   │
-          ▼                                   ▼
-
-          ┌──────────── https://mote.pub ────────────┐
-          │                                             │
-   route: /api/*                                 route: /*
-  (最具体优先)                                    (其余全部)
-          │                                             │
-          ▼                                             ▼
-
-    Upload Worker (mote-api)          Workers Cache
-          │                                   │
-          │                                   │ MISS
-          │                                   ▼
-          │                              Viewer Worker (mote-viewer)
-          │                                   │
-          └──────────────┐     ┌──────────────┘
-                         ▼     ▼
-                      Cloudflare R2
-                      mote-documents
+      CLI / MCP / Skill                          Browser
+             │                                      │
+     mote.pub/api/*                            mote.pub/*
+             │                                      │
+     Cloudflare Access                              │
+             ▼                                      ▼
+          mote-api                             mote-viewer
+             │                                      │
+             └──────────────────┬───────────────────┘
+                                │
+                ┌───────────────┴───────────────┐
+                ▼                               ▼
+         D1  mote-catalog               R2  mote-documents
 ```
 
-生产环境仍采用纯 R2 模式，测试环境的 API、Viewer 和 Admin 已切换到 `managed`。可选的[目录迁移](../scripts/migrations/README.md)使用 D1 保存发布索引、访问状态、操作记录和清理任务。旧文档保留原 R2 路径，新文档写入 `managed/documents/`。两者的公开地址格式相同。
+生产和测试环境的 API、Viewer 均已切换到 `managed`，分别使用独立的 D1 和 R2。完成[目录迁移](../scripts/migrations/README.md)后，D1 保存发布索引、访问状态、操作记录和清理任务。旧文档保留原 R2 路径，新文档写入 `managed/documents/`。两者的公开地址格式相同。
 
 `apps/admin` 是独立的个人管理 Worker，默认关闭远程部署。后台从同一空间的 D1 索引统一检索 Markdown 和 Site，可按类型、状态和收藏筛选。站点详情按版本号倒序分页，预览在独立主机打开。管理名称和备注仅本人可见。迁移期间后台只读，完成切换后可启用管理写入。
 
@@ -55,14 +40,14 @@ Access 发布鉴权链路：CLI/远程 MCP → Cloudflare Access 校验 OAuth �
 
 ```text
 Markdown is the source of truth.   → R2 只存 Markdown，不存预生成 HTML
-HTML is ephemeral.                 → HTML 仅存在于 Workers Cache
+HTML is ephemeral.                 → Viewer 按需渲染 HTML，仅纯 R2 模式缓存结果
 Documents are immutable.           → 每次发布生成新 Document，发布者不能改写正文
 The URL is the capability.         → 知道 URL 即可访问，无登录/ACL
 The CDN is the materialized view.  → 纯 R2 模式下渲染结果由 CDN 长缓存
 ```
 
 不可变针对存储的 Markdown 和已上传资产；Viewer/Theme 更新可改变呈现效果。
-远程图片依赖外部站点。页面能否持续访问，取决于实例和 R2 是否正常运行。
+远程图片依赖外部站点。托管模式下页面访问还依赖 D1 和 R2 的可用性。
 
 ## Worker 划分
 
@@ -71,11 +56,11 @@ The CDN is the materialized view.  → 纯 R2 模式下渲染结果由 CDN 长�
 | `mote-viewer` | `mote.pub/*`     | `GET/HEAD /{document-id}`、`GET/HEAD /{document-id}/a/{asset-id}`、`/robots.txt`、`/health` | 匿名只读，仅纯 R2 模式启用 Workers Cache                  |
 | `mote-api`    | `mote.pub/api/*` | REST 发布、远程 MCP、身份查询及健康检查                                                     | 部署选择 token / cloudflare-access；健康检查公开；可写 R2 |
 
-以上为现有正式目标，两者绑定同一个 R2 Bucket `mote-documents`。扩展到托管模式后，同一环境的四个 Worker 共用私有 `DOCUMENTS` 和 D1 `CATALOG`。Site 处理公开文件，Admin 只处理本人管理操作，二者独立构建和验收。
+生产 API 与 Viewer 共用私有 R2 桶 `mote-documents` 和 D1 数据库 `mote-catalog`。启用 Site 或 Admin 时，需绑定同一环境的 `DOCUMENTS` 和 `CATALOG`。Site 处理公开文件，Admin 只处理本人管理操作，二者独立构建和验收。
 
 ## 静态站点
 
-`apps/site` 与 `apps/admin` 默认使用本地模拟配置。[上线配置](zh-CN/deployment.md#托管模式上线检查)按环境生成，后台的精确主机、Origin、检索链接和版本操作均与该环境的根域绑定。启用 Site 时，API 与 Viewer 均须处于 `managed` 模式。API 和 Site 共用 D1 `CATALOG`、私有 R2 `DOCUMENTS` 和 `MOTE_SITE_DOMAIN`。API 要求 `VIEWER_BASE_URL` 等于该域的 HTTPS 源。仓库现有的纯 R2 目标默认关闭 Site。
+`apps/site` 与 `apps/admin` 默认使用本地模拟配置。[上线配置](zh-CN/deployment.md#托管模式上线检查)按环境生成，后台的精确主机、Origin、检索链接和版本操作均与该环境的根域绑定。启用 Site 时，API 与 Viewer 均须处于 `managed` 模式。API 和 Site 共用 D1 `CATALOG`、私有 R2 `DOCUMENTS` 和 `MOTE_SITE_DOMAIN`。API 要求 `VIEWER_BASE_URL` 等于该域的 HTTPS 源。当前生产环境未启用 Admin 或 Site，测试环境仅启用了 Admin。
 
 CLI 与本地 stdio 共用文件扫描、凭据和 REST 上传逻辑。远程 MCP 只接收文本。`publish_html` 把正文作为唯一的 `index.html`，复用 API 的站点校验和提交路径。两端共用工具参数和返回结构。只有明确给出 `siteId` 才更新，省略时新建。发布操作按实际身份记账，跨工具接手仍须在同一空间重新鉴权。详见 [MCP 协议](protocol.md#mcp-发布)。
 
