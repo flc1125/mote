@@ -1,6 +1,6 @@
 # Mote Skill
 
-The `mote` skill helps an agent publish Markdown, HTML or a static site and update a site at its existing URL. It uses the CLI or MCP tools configured for your instance.
+The `mote` skill helps an agent check a static build, publish Markdown or HTML, update a Site at its existing URL and manage a link's sharing settings. It uses the CLI or MCP tools configured for your instance.
 
 Skills are installable via the [skills](https://github.com/vercel-labs/skills) ecosystem CLI.
 
@@ -23,7 +23,10 @@ npx skills add flc1125/mote -a claude-code -a codex
 npx skills add flc1125/mote --skill mote -g -a claude-code -y
 ```
 
-The skill lives at [`skills/mote/SKILL.md`](../skills/mote/SKILL.md) in this repository.
+For a manual install, copy the **entire** [`skills/mote/`](../skills/mote/) directory.
+The [entry point](../skills/mote/SKILL.md) selects the relevant guides in
+`references/` for each task. Copying only `SKILL.md` leaves out the commands,
+examples and recovery instructions. Reinstall in the same scope to update all files.
 
 It includes Codex display metadata in `agents/openai.yaml` and bundled Mote icons
 in `assets/`, so the branding remains available when only the skill directory is
@@ -37,11 +40,17 @@ Installing the skill gives the agent instructions. Choose an available publishin
 
 - The **CLI** supports HTML and static directories starting with `mote-cli` 0.9.0. Check `mote --version` and `mote --help` for Site support. Older versions can still publish Markdown.
 - **Managing existing links** requires owner OAuth, an enabled instance and a client that lists `get_publication_settings` or supports `mote access show`. Version 0.9.1 only includes creation options.
-- **Custom subdomains, passwords and expiration at creation** require `mote-cli` 0.9.1 or later for CLI and local MCP, plus support on the target instance. After upgrading, restart the local MCP server and refresh the tool list. Reinstall the Skill in the same scope to update its instructions.
+- **Custom subdomains, passwords and expiration at creation** require `mote-cli` 0.9.1 or later for CLI and local MCP, plus support on the target instance. After upgrading, restart the local MCP server and refresh the tool list.
 - For **local MCP**, set the client command to `mote` and the arguments to `["mcp"]`. This starts a stdio server that shares the CLI login and can read local paths. To publish a directory named `mcp` directly, run `mote ./mcp --json`.
 - For **remote MCP**, keep the configured endpoint and use the client's own authorization. Check `tools/list` for `publish_html`. The remote endpoint accepts text only. Local images, files and directories require a local tool.
 
 See the [CLI reference](cli.md), [authentication guide](authentication.md) and [MCP setup examples](mcp.md#local-mcp-stdio). Self-hosted users should keep their intended instance configuration.
+
+## Check a build before sharing
+
+Ask “Check `dist` locally and show me the preview before publishing.” The agent inspects the output, previews it locally when possible and waits for your decision. An edit, a build or a preview request alone never authorizes an upload.
+
+For example, if `index.html` references `site.css`, `app.js` and `/help/`, a folder with just the HTML and CSS can still be packaged. The [Site guide](../skills/mote/references/sites.md) tells the agent to flag the missing script and `help/index.html` before uploading. This review covers the files the agent inspected. Runtime requests and interactions need separate checks.
 
 ## Sharing examples
 
@@ -64,9 +73,10 @@ Ask the agent to publish a document, share a self-contained HTML page, or publis
 - HTML text uses `publish_html`. For a local file use `publish_html_file`. For a build with resources use `publish_site` on the directory containing `index.html`. Both path tools require local stdio or the corresponding CLI command. Scripts execute on the site. Inspect the full build for sensitive files.
 - A request to update a specific site requires its verified `siteId`. For example, ask “Publish the new `dist` directory at the same URL as the site we just created.” The CLI uses `mote ./dist --site "$SITE_ID" --json`. MCP tools take `siteId` inside `params.arguments` alongside `path` or `html`. Each update replaces the complete snapshot. Confirm an ambiguous target first and omit the ID only to create a new site.
 
-The agent returns the URL verbatim and, for a site, its ID and version. Link access is the default. For protected content, check the [access receipt](mcp.md#protected-creation) before sharing. Never publish credentials or copy private links into logs.
+The agent returns one URL from the receipt and, for a Site, its ID and version. Link access is the default. For protected content, check the [access receipt](mcp.md#protected-creation) before sharing. Never publish credentials or copy private links into logs.
 
-Reading, editing, or previewing a local document alone does not trigger publishing.
+The [verification guide](../skills/mote/references/verification.md) separates a successful publication from a reader's view. A password prompt can return HTTP 200. If a browser check fails after a valid receipt, the agent reports both outcomes and keeps the original link without uploading again.
+
 Links to other local documents do not publish those documents automatically.
 For formulas, diagrams, and other extensions, see the [compatibility reference](markdown.md)
 and [live specimen](https://mote.pub/PBqEnukxpQrkamSi). Unsupported syntax can remain
@@ -78,3 +88,5 @@ Report authentication failures to the user. Start a browser login only with auth
 Do not automatically repeat a publication after a timeout or unknown outcome.
 Preserve non-secret error details and ask the instance administrator to investigate, following [Unknown publication outcome](cli.md#unknown-publication-outcome).
 If the outcome remains unknown, explain the duplicate-publication risk and publish again only with the user's explicit approval.
+
+For a multi-step change, check each result separately. If a rename succeeds and extending the deadline returns a revision conflict, the agent reads the latest settings and reports the new name and the outstanding change. See the [recovery guide](../skills/mote/references/troubleshooting.md).
