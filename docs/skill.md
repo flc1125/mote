@@ -36,10 +36,22 @@ after changing it. The existing brand check also verifies the skill's icon copie
 Installing the skill gives the agent instructions. Choose an available publishing tool for the content you want to share.
 
 - The **CLI** supports HTML and static directories starting with `mote-cli` 0.9.0. Check `mote --version` and `mote --help` for Site support. Older versions can still publish Markdown.
+- **Custom subdomains, passwords and expiration** require `mote-cli` 0.9.1 or later for CLI and local MCP, plus support on the target instance. After upgrading, restart the local MCP server and refresh the tool list. Reinstall the Skill in the same scope to update its instructions.
 - For **local MCP**, set the client command to `mote` and the arguments to `["mcp"]`. This starts a stdio server that shares the CLI login and can read local paths. To publish a directory named `mcp` directly, run `mote ./mcp --json`.
 - For **remote MCP**, keep the configured endpoint and use the client's own authorization. Check `tools/list` for `publish_html`. The remote endpoint accepts text only. Local images, files and directories require a local tool.
 
 See the [CLI reference](cli.md), [authentication guide](authentication.md) and [MCP setup examples](mcp.md#local-mcp-stdio). Self-hosted users should keep their intended instance configuration.
+
+## Sharing examples
+
+| Ask the agent                                                              | Expected behavior                                                                                                                                                      |
+| -------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| “Share `report.md` for 48 hours.”                                          | Use `--expires-in 48h` or the local `publish_markdown_file_with_access` tool with `passwordMode: "none"` and `expiresIn: "48h"`. Confirm link access and the deadline. |
+| “Publish `dist` as `weekly` for seven days. I'll set a password in Admin.” | Request the subdomain and a pending password in one upload. The link stays locked until the owner sets the password. The seven days start at publication.              |
+| “Update that Site with the new build.”                                     | Use the verified `siteId` and the regular publishing tool. Keep the name, password and deadline.                                                                       |
+| “Extend the deadline on this document.”                                    | Direct the owner to the existing link in Admin. No new upload is needed.                                                                                               |
+
+For protected shares the agent checks the matching [creation tool and access receipt](mcp.md#protected-creation). It stops if protection is unavailable or unconfirmed. Set your own password privately in Admin. A generated password can appear in tool history, so the agent needs explicit permission to request one through MCP.
 
 ## What it does
 

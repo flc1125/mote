@@ -36,7 +36,7 @@ describe('POST /api/mcp — protocol', () => {
 
     const result = await resultOf(response);
     expect(result.protocolVersion).toBe('2025-06-18');
-    expect(result.serverInfo).toEqual({ name: 'mote', version: '0.9.0' });
+    expect(result.serverInfo).toEqual({ name: 'mote', version: '0.9.1' });
     expect(result.capabilities).toEqual({ tools: { listChanged: false } });
   });
 

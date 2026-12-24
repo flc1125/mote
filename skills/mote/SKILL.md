@@ -1,6 +1,6 @@
 ---
 name: mote
-description: Publish Markdown, standalone HTML or a static build with Mote, or update an existing Mote site at its fixed URL. Use when the user asks for a published link or a Site update. Local reading, editing, building and previewing alone do not require publishing.
+description: Publish Markdown, HTML or a static build with Mote. Use for new sharing links, password protection, expiring links, custom Site subdomains and updates at an existing URL. 适用于用 Mote 发布文档或站点、设密、限时分享、指定子域名和同址更新。仅本地预览或编辑时不发布。
 ---
 
 # Mote 发布
@@ -12,26 +12,43 @@ description: Publish Markdown, standalone HTML or a static build with Mote, or u
 ## 选择发布入口
 
 - 已连接 MCP 时查看可用工具。远程 MCP 只接收文本，启用 Site 的实例才提供 `publish_html`。本地文件和目录用能读取该路径的本地 MCP 或 CLI。
-- `mote-cli` 从 0.9.0 起支持 Site 和本地 MCP。版本不明时，用 `mote --version` 和 `mote --help` 检查。旧版缺少 `--site` 时仍可发布 Markdown。遇到 HTML 或目录，改用同实例的 Site 工具或提示升级，避免当成 Markdown 上传。
+- `mote-cli` 从 0.9.0 起支持 Site 和本地 MCP，从 0.9.1 起支持自定义子域名、密码和有效期。用 `mote --version` 和 `mote --help` 检查 CLI，用 `tools/list` 检查 MCP。实例也需要启用相应功能。旧版缺少 `--site` 时仍可发布普通 Markdown。遇到 HTML 或目录，改用同实例的 Site 工具或提示升级，避免当成 Markdown 上传。
 - 配置本地 MCP 时，客户端启动命令为 `mote`，参数为 `["mcp"]`。`mote mcp` 会等待 stdio 请求，直接发布文件时用下表中的 CLI 命令。CLI 和本地 MCP 共用登录与配置，远程 MCP 由客户端单独授权。详见 [MCP 指南](https://github.com/flc1125/mote/blob/main/docs/mcp.md)。
 
 ## 密码与分享有效期
 
 - 用户要求设密或限制期限时，先确认 CLI 帮助支持相应选项，或 MCP 提供对应的 `_with_access` 工具。缺失、失败或回执不明确就停止，不能去掉限制改发公开链接。
-- 新建文档和站点都可以只限时、只设密或同时设置。时区或具体截止时间不明确时先确认。不要把读者验证后记住的 24 小时当作分享有效期。
-- 默认避免让密码进入对话。可用 `mote report.md --lock-until-set --expires-in 7d --json`，或用 `publish_markdown_with_access` 在原创建参数中加入 `"access": {"passwordMode":"pending","expiresIn":"7d"}`。未要求期限时省略期限字段。告诉用户内容暂不可读，需本人在后台设密。
-- 仅限时使用 `none` 配合 `expiresIn` 或 `expiresAt`。仅在用户明确允许对话保留密码时使用 `generate` 并单独交付一次生成值。不要在 MCP 传入自选密码，不把密码写进参数、日志或链接。
-- 核对 `access.mode` 和 `access.expiresAt` 后说明实际访问条件。更新站点保留当前权限。已有链接的设密、取消密码、续期和撤销会话由本人在后台操作。
+- 设密或限时只在新建时传参。已有链接由本人在后台设密、取消密码、续期或撤销会话，无需重新上传。更新站点用普通工具和 `siteId`，保留现有权限。如果用户要求先改变权限再更新内容，等本人确认权限已改再上传。
+- 期限从发布时起算，待设密期间也计时。相对时长用 `--expires-in 7d` 或 `expiresIn`，绝对截止时间用 `--expires-at` 或 `expiresAt`，二选一。绝对时间使用带时区的 RFC 3339，时区或截止时间不明确时先确认。未要求期限时省略。读者验证后最多记住 24 小时，且不会超过分享期限。
+- 默认让本人在后台设密，避免密码进入对话。需要立即使用自选密码时，由本人在交互终端用 `--password` 输入。不要通过 MCP 传入自选密码，也不要把密码写入参数、日志或链接。
+
+| 新建时的要求 | CLI 示例                                                | MCP 的 `access.passwordMode`       | 应收到的 `access.mode` |
+| ------------ | ------------------------------------------------------- | ---------------------------------- | ---------------------- |
+| 仅限时       | `mote report.md --expires-in 7d --json`                 | `none`，必须同时指定期限           | `link`                 |
+| 本人稍后设密 | `mote report.md --lock-until-set --json`                | `pending`                          | `pending`              |
+| 生成密码     | 本人在交互终端用 `--generate-password`，不能加 `--json` | `generate`，需明确允许密码进入对话 | `password`             |
+
+核对回执中的模式和 `access.expiresAt`（UTC 时间或 `null`），向用户说明实际访问条件。`pending` 要说明目前无法阅读，仍需本人在后台设密。`generate` 仅在明确获准后从 `structuredContent.generatedPassword` 单独交付一次，提醒工具历史可能保留密码。
 
 ## 按内容选择工具
 
-| 内容                          | MCP 工具和参数                                 | CLI 示例                   |
-| ----------------------------- | ---------------------------------------------- | -------------------------- |
-| 对话中的 Markdown，无本地图片 | `publish_markdown`，传 `markdown`，可选 `name` | 保存为文件后按下一行发布   |
-| 本地 Markdown 及其图片        | 本地 `publish_markdown_file`，传 `path`        | `mote report.md --json`    |
-| 自包含的 HTML 文本            | `publish_html`，传 `html`                      | 保存为单文件后按下一行发布 |
-| 单个 HTML 文件                | 本地 `publish_html_file`，传 `path`            | `mote page.html --json`    |
-| 多页站点或带本地资源的 HTML   | 本地 `publish_site`，传构建目录的 `path`       | `mote ./dist --json`       |
+| 内容                          | 普通 MCP 工具和参数                            | 设密或限时新建，另传 `access`       | 普通 CLI 示例              |
+| ----------------------------- | ---------------------------------------------- | ----------------------------------- | -------------------------- |
+| 对话中的 Markdown，无本地图片 | `publish_markdown`，传 `markdown`，可选 `name` | `publish_markdown_with_access`      | 保存为文件后按下一行发布   |
+| 本地 Markdown 及其图片        | 本地 `publish_markdown_file`，传 `path`        | `publish_markdown_file_with_access` | `mote report.md --json`    |
+| 自包含的 HTML 文本            | `publish_html`，传 `html`                      | `publish_html_with_access`          | 保存为单文件后按下一行发布 |
+| 单个 HTML 文件                | 本地 `publish_html_file`，传 `path`            | `publish_html_file_with_access`     | `mote page.html --json`    |
+| 多页站点或带本地资源的 HTML   | 本地 `publish_site`，传构建目录的 `path`       | `publish_site_with_access`          | `mote ./dist --json`       |
+
+例如，用户要求把构建目录发到新子域名 `weekly`、七天后过期、本人稍后设密。CLI 用 `mote ./dist --subdomain weekly --lock-until-set --expires-in 7d --json`。如果选择本地 MCP，只调用一次 `publish_site_with_access`，将以下内容放入 `params.arguments`，替换实际路径。
+
+```json
+{
+  "path": "/absolute/path/to/dist",
+  "subdomain": "weekly",
+  "access": { "passwordMode": "pending", "expiresIn": "7d" }
+}
+```
 
 - Markdown 文件按原位置解析相对图片路径。需要临时落盘时，保留图片与文档的相对位置。CLI 和本地文件工具会校验、去重并上传图片，保留远程图片 URL，不会自动发布链接指向的其他文档。
 - HTML 文本和单文件只发布为 `index.html`。有本地 CSS、JS、字体、图片或子页面时，发布根目录含 `index.html` 的完整静态产物。目录名恰好是 `mcp` 时，使用 `mote ./mcp --json` 或 `mote publish mcp --json`。
@@ -41,7 +58,6 @@ description: Publish Markdown, standalone HTML or a static build with Mote, or u
 
 - 仅在用户明确要求新建并指定子域名时申请。先确认 CLI 帮助中有 `--subdomain` 或 MCP 工具声明了 `subdomain`。例如 `mote ./dist --subdomain weekly --json`，MCP 把 `"subdomain": "weekly"` 和 `path` 或 `html` 一起放在 `params.arguments`。只传前缀，不能同时传站点 ID。
 - 别名易被猜到。名称不可用或服务端不支持时停止，不擅自换名或去掉参数重试。更新时只使用已确认的 `siteId`。用户只给别名且没有可靠的对应 ID 时，先请本人在后台核对。绑定、更换、移除现有站点的别名也在后台操作。
-
 - Markdown 不可变。改稿后再次发布会得到新 URL。
 - 新建 Site 时省略 `siteId` 和 `--site`。只有用户明确要求更新指定站点时，才使用上次返回的 `siteId` 或已核实的固定网址 `https://<siteId>.<实例域名>/` 中的站点 ID。核对实例，目标不明确时先询问。不能用预览地址、部署 ID 或文档 ID 代替。
 - 更新会在固定地址**完整替换**当前版本。未提供的文件不再可用。用单文件替换目录前确认用户希望移除其余文件。同一空间中不同发布凭据可接续更新。更新失败时保留指定目标，禁止省略 ID 改为新建。
