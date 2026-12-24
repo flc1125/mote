@@ -53,7 +53,9 @@ The Workers deploy independently: a temporary mixed-version window is expected, 
 
 Production API and Viewer use `managed` storage. They share the `mote-catalog` D1 database and the private `mote-documents` R2 bucket. Existing Markdown URLs and R2 keys are unchanged. The Viewer checks the catalog before serving documents and assets, with early caching disabled. Keep the owner mapping in the API's `MOTE_PUBLISHERS` secret.
 
-[Production Admin](https://admin.mote.pub/) runs in read-only mode (`adminMode: "migrating"`). A separate Cloudflare Access application allows only the owner to sign in. The owner can search the production catalog, view details and copy links. Keep management writes disabled until cache revocation has been verified. Site remains disabled.
+[Production Admin](https://admin.mote.pub/) runs in managed mode (`adminMode: "managed"`). Its dedicated Access application restricts sign-in to the owner. The owner can edit private metadata, organize Markdown links, disable and restore access, and permanently delete documents. Site remains disabled.
+
+To pause management writes, redeploy only Admin with `adminMode: "migrating"` or restore its last read-only version. Keep the API and Viewer in `managed` mode so disabled links remain inaccessible.
 
 In `access-test`, API, Viewer and Admin share the managed `mote-test-catalog` database and `mote-test-documents` bucket. Admin and Site keep local fixtures for development. Site remains disabled in both environments. Run `pnpm --filter @mote/site --filter @mote/admin build` at the repository root. It dry-runs both fixtures and both target environments. A log marked `(simulation)` uses temporary bindings because the corresponding Worker is disabled. The preparation command refuses to generate a deployment file for a disabled Worker.
 

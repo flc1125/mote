@@ -13,7 +13,7 @@
     "production": {
       "admin": "mote-admin",
       "site": "mote-site",
-      "adminMode": "migrating",
+      "adminMode": "managed",
       "adminAud": "d5a3f67060179bf4a1e37d47620dd9d5617487d817fbc094e79df9a59790b2ba",
       "siteEnabled": false
     },

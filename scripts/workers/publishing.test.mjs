@@ -19,7 +19,7 @@ const storage = {
 const plan = (overrides = {}, changes = {}) =>
   publishingPlan('access-test', { ...workers, ...overrides }, { ...storage, ...changes });
 
-it('keeps the production Admin read-only on its exact hostname with Site disabled', () => {
+it('keeps the production Admin managed on its exact hostname with Site disabled', () => {
   const { admin, site } = publishingPlan('production');
   const { storage } = targetFor('production');
   expect(site).toBeNull();
@@ -34,12 +34,24 @@ it('keeps the production Admin read-only on its exact hostname with Site disable
     secrets: { required: ['MOTE_ADMIN_SUBJECT', 'MOTE_CSRF_SECRET'] },
   });
   expect(admin.vars).toEqual({
-    MOTE_STORAGE_MODE: 'migrating',
+    MOTE_STORAGE_MODE: 'managed',
     MOTE_SITE_DOMAIN: 'mote.pub',
     MOTE_ACCESS_HOSTNAME: 'admin.mote.pub',
     MOTE_ACCESS_ISSUER: targets.issuer,
     MOTE_ACCESS_AUD: targets.publishingWorkers.production.adminAud,
     MOTE_SPACE_ID: 'mote-production',
+  });
+});
+
+it('can return production Admin to read-only without changing storage or routes', () => {
+  const { admin } = publishingPlan('production');
+  const fallback = publishingPlan('production', {
+    ...targets.publishingWorkers.production,
+    adminMode: 'migrating',
+  });
+  expect(fallback).toEqual({
+    admin: { ...admin, vars: { ...admin.vars, MOTE_STORAGE_MODE: 'migrating' } },
+    site: null,
   });
 });
 
