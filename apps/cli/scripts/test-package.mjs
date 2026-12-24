@@ -4,7 +4,7 @@ import { log } from 'node:console';
 import { access, mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
-import { argv, execPath, platform } from 'node:process';
+import { argv, env as parentEnv, execPath, platform } from 'node:process';
 import { parseArgs, promisify } from 'node:util';
 import { fileURLToPath } from 'node:url';
 import { verifyMcpCommand } from '../../mcp/scripts/verify-cli.mjs';
@@ -92,13 +92,36 @@ try {
     )
       throw new Error('Installed CLI did not expose management commands');
   }
+  const project = join(installDir, 'project');
+  await mkdir(join(project, 'dist'), { recursive: true });
+  await writeFile(join(project, 'dist/index.html'), '<link rel="stylesheet" href="style.css">');
+  await writeFile(join(project, 'dist/style.css'), '@import "theme.css";');
+  await writeFile(join(project, 'dist/theme.css'), 'body{color:blue}');
+  const env = {
+    ...Object.fromEntries(Object.entries(parentEnv).filter(([key]) => !key.startsWith('MOTE_'))),
+    XDG_CONFIG_HOME: installDir,
+    MOTE_API_URL: 'https://package.example',
+  };
+  const localSite = async (...args) =>
+    JSON.parse(
+      (await execFileAsync(bin, ['site', ...args, '--json'], { cwd: project, env })).stdout,
+    );
+  const checked = await localSite('check', 'dist');
+  if (!checked.ok || checked.fileCount !== 3 || checked.coverage.runtime !== false)
+    throw new Error('Installed Site checker failed');
+  const siteId = 'a'.repeat(20);
+  const linked = await localSite('link', siteId, '--directory', 'dist');
+  if (!linked.changed || (await localSite('status')).link?.siteId !== siteId)
+    throw new Error('Installed CLI did not retain the local association');
   await verifyMcpCommand(bin, installDir, expectedVersion);
+  if (!(await localSite('unlink', '--if-site', siteId)).changed)
+    throw new Error('Installed CLI did not remove the local association');
 
   const importCheck = join(installDir, 'check-import.mjs');
   await writeFile(
     importCheck,
-    `import { CLI_VERSION, buildSiteBundle, publishSite } from ${JSON.stringify(expectedName)};\n` +
-      `if (typeof buildSiteBundle !== 'function' || typeof publishSite !== 'function') throw new Error('missing site exports');\n` +
+    `import { CLI_VERSION, buildSiteBundle, publishSite, checkSiteFiles, siteProject } from ${JSON.stringify(expectedName)};\n` +
+      `if (typeof buildSiteBundle !== 'function' || typeof publishSite !== 'function' || typeof checkSiteFiles !== 'function' || typeof siteProject !== 'function') throw new Error('missing site exports');\n` +
       `if (CLI_VERSION !== ${JSON.stringify(expectedVersion)}) throw new Error('version mismatch');\n`,
   );
   await execFileAsync(execPath, [importCheck], { cwd: installDir });
@@ -106,12 +129,14 @@ try {
   const typeCheck = join(installDir, 'check-types.ts');
   await writeFile(
     typeCheck,
-    `import { CLI_VERSION, buildBundle, buildSiteBundle, publishSite, type Bundle, type SiteBundle, type SitePublishResult } from ${JSON.stringify(expectedName)};\n` +
+    `import { CLI_VERSION, buildBundle, buildSiteBundle, publishSite, checkSiteFiles, siteProject, type SiteCheck, type ProjectStatus, type Bundle, type SiteBundle, type SitePublishResult } from ${JSON.stringify(expectedName)};\n` +
       'const version: string = CLI_VERSION;\n' +
       'const build: (path: string) => Promise<Bundle> = buildBundle;\n' +
       'const buildSite: (path: string) => Promise<SiteBundle> = buildSiteBundle;\n' +
       'const publish: (options: {apiUrl: string}, bundle: SiteBundle) => Promise<SitePublishResult> = publishSite;\n' +
-      'void version; void build; void buildSite; void publish;\n',
+      'const check: (path: string) => Promise<SiteCheck> = checkSiteFiles;\n' +
+      'const project: (request: {action: "status", projectRoot: string}, options: {apiUrl: string}) => Promise<ProjectStatus> = siteProject;\n' +
+      'void version; void build; void buildSite; void publish; void check; void project;\n',
   );
   const typeCheckConfig = join(installDir, 'tsconfig.json');
   await writeFile(

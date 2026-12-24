@@ -1,3 +1,10 @@
+import {
+  isLocalSiteCommand,
+  localSiteFailure,
+  LOCAL_SITE_HELP,
+  runLocalSite,
+} from './site-commands.js';
+import { SiteProjectError } from './site-project.js';
 import { MANAGEMENT_HELP, runManagement } from './manage.js';
 import { lstat } from 'node:fs/promises';
 import { resolve } from 'node:path';
@@ -58,6 +65,8 @@ Usage:
   mote publish <markdown-file> [options]
   mote <html-file> [options]        Publish one file as index.html
   mote <directory> [options]        Publish a directory with a root index.html
+  mote site check <path>           Check HTML and CSS references offline
+  mote site status|link|unlink     Manage a local association (see mote site --help)
   mote site subdomain <action>      Check, bind or detach a site name
   mote access <action>              Show settings, manage passwords, sessions and expiry
   mote mcp                          Start the local MCP server over stdio
@@ -153,6 +162,9 @@ export async function run(argv: string[], io: CliIO, deps: RunDeps = {}): Promis
       args: argv,
       allowPositionals: true,
       options: {
+        project: { type: 'string' },
+        directory: { type: 'string' },
+        'if-site': { type: 'string' },
         yes: { type: 'boolean' },
         'if-revision': { type: 'string' },
         api: { type: 'string' },
@@ -183,27 +195,29 @@ export async function run(argv: string[], io: CliIO, deps: RunDeps = {}): Promis
     const isMcp = positionals[0] === 'mcp';
     const management = positionals[0] === 'site' || positionals[0] === 'access';
     if (values.help) {
-      io.stdout(
-        management
-          ? MANAGEMENT_HELP
-          : isMcp
-            ? 'Usage: mote mcp\nStart the local MCP server over stdio. Run mote login separately or configure the environment.'
-            : USAGE,
-      );
+      if (positionals[0] === 'site') io.stdout(LOCAL_SITE_HELP + '\n\n' + MANAGEMENT_HELP);
+      else if (management) io.stdout(MANAGEMENT_HELP);
+      else if (isMcp)
+        io.stdout(
+          'Usage: mote mcp\nStart the local MCP server over stdio. Run mote login separately or configure the environment.',
+        );
+      else io.stdout(USAGE);
       return 0;
     }
     if (values.version) {
       io.stdout(CLI_VERSION);
       return 0;
     }
+    const flags = tokens.filter((t) => t.kind === 'option').map((t) => t.name);
+    if (isLocalSiteCommand(positionals)) return runLocalSite(positionals, values, flags, io, deps);
     if (management && positionals.length > 1)
-      return runManagement(
-        positionals,
-        values,
-        tokens.filter((t) => t.kind === 'option').map((t) => t.name),
-        io,
-        deps,
-      );
+      return runManagement(positionals, values, flags, io, deps);
+    if (
+      values.project !== undefined ||
+      values.directory !== undefined ||
+      values['if-site'] !== undefined
+    )
+      throw new CliError('Use local Site options only with site status, link or unlink');
     if (values.yes || values['if-revision'] !== undefined)
       throw new CliError('Use management options with a management command');
     if (isMcp) {
@@ -511,6 +525,14 @@ export async function run(argv: string[], io: CliIO, deps: RunDeps = {}): Promis
     }
     return 0;
   } catch (error) {
+    const command = argv[0] === '--json' ? argv.slice(1) : argv;
+    if (parsing && isLocalSiteCommand(command))
+      return localSiteFailure(
+        io,
+        argv.includes('--json'),
+        command[1] === 'check',
+        new SiteProjectError('INVALID_ARGUMENT'),
+      );
     // Parsing can fail before dispatch. Never reflect raw management arguments.
     if (parsing && (argv[0] === 'site' || argv[0] === 'access') && argv.length > 1) {
       const message =

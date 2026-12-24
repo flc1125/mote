@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { join } from 'node:path';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
 
@@ -9,7 +10,7 @@ export async function verifyMcpCommand(command, cwd, version) {
     command,
     args: ['mcp'],
     cwd,
-    env: { XDG_CONFIG_HOME: cwd },
+    env: { XDG_CONFIG_HOME: cwd, MOTE_API_URL: 'https://package.example' },
     stderr: 'pipe',
   });
   const errors = [];
@@ -20,9 +21,12 @@ export async function verifyMcpCommand(command, cwd, version) {
     assert.deepEqual(client.getServerVersion(), { name: 'mote', version });
     const { tools } = await client.listTools();
     assert.deepEqual(tools.map((tool) => tool.name).sort(), [
+      'check_site_files',
       'check_site_subdomain',
       'clear_publication_expiry',
       'get_publication_settings',
+      'get_site_link',
+      'link_site',
       'publish_html',
       'publish_html_file',
       'publish_html_file_with_access',
@@ -39,6 +43,7 @@ export async function verifyMcpCommand(command, cwd, version) {
       'set_publication_expiry',
       'set_publication_password',
       'set_site_subdomain',
+      'unlink_site',
     ]);
     for (const tool of tools.filter(
       (tool) => tool.name.startsWith('publish_') && !tool.name.startsWith('publish_markdown'),
@@ -47,11 +52,32 @@ export async function verifyMcpCommand(command, cwd, version) {
       assert.equal(tool.outputSchema?.properties?.customUrl?.type, 'string');
     }
     for (const tool of tools.filter((t) => !t.name.startsWith('publish_'))) {
-      const readOnly = ['get_publication_settings', 'check_site_subdomain'].includes(tool.name);
+      const readOnly = [
+        'get_publication_settings',
+        'check_site_subdomain',
+        'get_site_link',
+        'check_site_files',
+      ].includes(tool.name);
       assert.equal(tool.annotations?.readOnlyHint, readOnly, tool.name);
       assert.equal(tool.inputSchema.properties?.password, undefined, tool.name);
-      if (!readOnly) assert.ok(tool.inputSchema.required?.includes('revision'), tool.name);
+      if (['link_site', 'unlink_site'].includes(tool.name)) {
+        assert.equal(tool.annotations?.openWorldHint, false);
+        assert.ok(tool.inputSchema.required?.includes('projectRoot'));
+        assert.ok(
+          tool.inputSchema.required?.includes(tool.name === 'link_site' ? 'siteId' : 'ifSiteId'),
+        );
+      } else if (!readOnly) assert.ok(tool.inputSchema.required?.includes('revision'), tool.name);
     }
+    const projectRoot = join(cwd, 'project');
+    const status = await client.callTool({ name: 'get_site_link', arguments: { projectRoot } });
+    assert.equal(status.structuredContent?.status, 'linked');
+    assert.equal(status.structuredContent?.link.siteId, 'a'.repeat(20));
+    const report = await client.callTool({
+      name: 'check_site_files',
+      arguments: { path: join(projectRoot, 'dist') },
+    });
+    assert.equal(report.structuredContent?.ok, true);
+    assert.equal(report.structuredContent?.fileCount, 3);
     for (const tool of tools.filter((tool) => tool.name.endsWith('_with_access'))) {
       assert.ok(tool.inputSchema.required?.includes('access'), tool.name);
       assert.equal(tool.inputSchema.properties?.siteId, undefined, tool.name);

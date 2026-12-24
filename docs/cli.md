@@ -249,6 +249,45 @@ mote access expiry set site "$SITE_ID" --expires-in 7d --if-revision 12 --yes --
 
 Use the revision returned by each successful write, even when `changed` is false. On a conflict or an uncertain response, stop and read the settings again before deciding whether to retry. You cannot recover a generated password by reading settings. Use Admin if the server lacks management support. To publish a directory named `access` or `site`, use an explicit path such as `mote ./site`.
 
+## Local Site checks and project links
+
+These commands are available in the source build. Check `mote site --help` on an installed client. They do not log in, upload files, contact the instance or change a live Site.
+
+### Check a static build
+
+```sh
+mote site check ./dist --json
+mote site check ./page.html
+```
+
+Check exactly what you plan to publish. A single HTML file becomes `index.html` by itself, even if sibling assets exist on disk. For a directory the checker uses the actual bundle, including its entry requirement, exclusions and upload limits. It inspects all HTML and CSS files, including nested pages, `srcset` candidates, inline styles, `url()` and `@import`. Paths are case sensitive. `/help/` maps to `help/index.html` while `/help` needs an exact match.
+
+| Exit | Meaning                                                                                                 |
+| ---- | ------------------------------------------------------------------------------------------------------- |
+| 0    | `ok: true`. Review any warnings about excluded files, external resources or unresolved references.      |
+| 1    | `ok: false`. Fix the bundle, missing pages or assets, path casing or development URLs before uploading. |
+| 2    | Invalid arguments or an interrupted check. Inspect `error` and run the check again.                     |
+
+`--json` prints a single report on stdout. Inspect `issues` by severity and code. Paths are relative to the bundle. `BUNDLE_INVALID` can include a reason such as `MISSING_ENTRY` or `SIZE_LIMIT`. Counts can be null when packaging failed. `CHECK_LIMIT` blocks an incomplete scan after 50,000 references or 200 distinct reference issues. `externalLinks` counts outgoing links separately from `externalResources`. The checker never fetches remote URLs or executes scripts. `coverage.runtime` stays false. Use a browser for dynamic imports, API calls, navigation and interactions. Recheck after changing the files. The normal publish command still performs its own bundle validation.
+
+### Remember a Site for this project
+
+Use one project root per Site. The default is the current directory. Pass `--project <root>` to select another root. There is no parent lookup. Use the same independently configured API as the publication, with `--api <origin>` if needed.
+
+```sh
+# After a confirmed publication, use the Site ID from its receipt
+mote site link "$SITE_ID" --directory dist --json
+mote site status --json
+```
+
+`link` stores the local association only. Use a relative output directory without symlinks or parent traversal. Reserve `.` for a dedicated static root. Repeating a confirmed association returns `changed: false`. To replace a different association, verify the old target and explicitly run `mote site unlink --if-site "$SITE_ID" --json` first. This leaves the live site, custom name and access policy intact.
+
+- `unlinked` means there is no project record. `unverified` means this profile cannot confirm the record. After copying, moving or editing a project, verify the original receipt independently before explicitly linking it again.
+- For `linked`, check `link.api`, `link.siteId` and `link.directory`. If `directoryExists` is false, rebuild the missing output. A saved association grants no permissions. An agent using it to recover a target must read current owner settings with `mote access show site "$SITE_ID" --json` before updating. If that read fails, stop automatic target selection.
+- **Only an explicit `mote ./dist --site "$SITE_ID" --json` updates the Site.** `mote ./dist` still creates another Site. Neither command saves or replaces the association. If publication succeeds but linking fails, keep the receipt and repair only the link.
+
+Keep `.mote/site.json` private. Its four fields are `schemaVersion`, API origin, Site ID and relative directory. A separate local confirmation under the Mote configuration directory binds those values to this project root. Mote checks Git tracking and ignore rules and writes a local `.mote/.gitignore` only when creating the metadata directory. If Git reports a conflict, resolve tracking or ignore rules before continuing. Do not commit the record or use its API value to switch accounts. An invalid record or an instance mismatch stops the operation.
+
 ## Static sites
 
 Use a managed instance with Site publishing enabled. Omit `--site` to create a site with a random hostname and version 1. To keep that URL, use the `siteId` from the first result with `--site` on subsequent uploads.

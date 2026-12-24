@@ -1,4 +1,4 @@
-import { mkdtemp, rm, writeFile, truncate } from 'node:fs/promises';
+import { mkdir, mkdtemp, rm, writeFile, truncate } from 'node:fs/promises';
 import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
@@ -114,6 +114,7 @@ beforeAll(async () => {
   // MCP server wired to the local API through the real build/publish chain.
   const deps: McpDeps = {
     ...realDeps,
+    projectConfigPath: join(workDir, 'empty.json'),
     resolveConfig: async () => ({ apiUrl, token: TOKEN, authMode: 'token' }),
   };
   mcpServer = createMoteMcpServer(deps);
@@ -260,6 +261,62 @@ it('updates a CLI site from local and remote MCP, then updates an MCP site from 
     .bind(siteId)
     .all();
   expect(actors.results).toEqual([{ id: 'cli' }, { id: 'agent' }, { id: 'agent' }]);
+});
+
+it('reuses the verified CLI receipt across clients and keeps one-off copies separate', async () => {
+  const projectRoot = await mkdtemp(join(workDir, 'project-'));
+  const path = join(projectRoot, 'dist');
+  await mkdir(path);
+  const file = join(path, 'index.html');
+  await writeFile(file, 'original');
+  const start = siteRequests;
+  const { siteId, url } = await cli(path);
+  const saved = await client.callTool({
+    name: 'link_site',
+    arguments: { projectRoot, siteId, directory: 'dist' },
+  });
+  expect(saved.structuredContent).toMatchObject({ status: 'linked', changed: true });
+  let status = '';
+  expect(
+    await run(
+      ['site', 'status', '--project', projectRoot, '--api', apiUrl, '--json'],
+      {
+        stdout: (text) => {
+          status = text;
+        },
+        stderr: (text) => {
+          throw new Error(text);
+        },
+      },
+      { env: {}, configPath: join(workDir, 'empty.json') },
+    ),
+  ).toBe(0);
+  const project = JSON.parse(status);
+  expect(project).toEqual({
+    status: 'linked',
+    directoryExists: true,
+    link: { schemaVersion: 1, api: apiUrl, siteId, directory: 'dist' },
+  });
+  await writeFile(file, 'updated');
+  const checked = await client.callTool({ name: 'check_site_files', arguments: { path } });
+  expect(checked.structuredContent).toMatchObject({ ok: true });
+  expect(siteRequests).toBe(start + 1);
+  const updated = await client.callTool({
+    name: 'publish_site',
+    arguments: { path, siteId: project.link.siteId },
+  });
+  expect(updated.structuredContent).toMatchObject({ siteId, url, version: 2 });
+  expect(await (await readSite(url)).text()).toBe('updated');
+  await writeFile(file, 'copy');
+  const copy = await client.callTool({ name: 'publish_site', arguments: { path } });
+  expect(copy.structuredContent).toMatchObject({ siteId: expect.any(String), version: 1 });
+  expect(copy.structuredContent).not.toMatchObject({ siteId });
+  expect(await (await readSite(url)).text()).toBe('updated');
+  expect(
+    (await client.callTool({ name: 'get_site_link', arguments: { projectRoot } }))
+      .structuredContent,
+  ).toEqual(project);
+  expect(siteRequests).toBe(start + 3);
 });
 
 it('keeps file and directory selection distinct and enforces all site limits before upload', async () => {

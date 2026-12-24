@@ -54,9 +54,12 @@ describe('MCP server (protocol level)', () => {
     const client = await connect(okDeps);
     const { tools } = await client.listTools();
     expect(tools.map((tool) => tool.name).sort()).toEqual([
+      'check_site_files',
       'check_site_subdomain',
       'clear_publication_expiry',
       'get_publication_settings',
+      'get_site_link',
+      'link_site',
       'publish_html',
       'publish_html_file',
       'publish_html_file_with_access',
@@ -73,6 +76,7 @@ describe('MCP server (protocol level)', () => {
       'set_publication_expiry',
       'set_publication_password',
       'set_site_subdomain',
+      'unlink_site',
     ]);
   });
 

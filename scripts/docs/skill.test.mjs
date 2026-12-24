@@ -1,4 +1,12 @@
-import { cpSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  cpSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { URL } from 'node:url';
@@ -73,6 +81,51 @@ it('maps the owner tools to their actual permissions and sends a revision for re
     subdomain: 'report',
     revision: 12,
   });
+});
+
+it('runs the four local Site examples without login, upload or an existing profile', async () => {
+  const examples = guideTokens('sites')
+    .flatMap((token) => token.children ?? [])
+    .filter((token) => token.type === 'code_inline' && token.content.startsWith('mote site '))
+    .map((token) => token.content.split(/\s+/));
+  const root = mkdtempSync(join(tmpdir(), 'mote-skill-project-'));
+  const project = join(root, 'project');
+  const dist = join(project, 'dist');
+  const fetchImpl = vi.fn();
+  async function example(action) {
+    const [, ...args] = examples.find(([, , verb]) => verb === action);
+    const argv = args.map((arg) => {
+      if (arg === '"$SITE_ID"') return siteId;
+      if (arg === './dist') return dist;
+      return arg;
+    });
+    if (action !== 'check') argv.push('--project', project);
+    const stdout = vi.fn();
+    const stderr = vi.fn();
+    const code = await run(
+      argv,
+      { stdout, stderr },
+      { env: { MOTE_API_URL: api }, configPath: join(root, 'config.json'), fetchImpl },
+    );
+    expect(code, action).toBe(0);
+    expect(stderr).not.toHaveBeenCalled();
+    expect(stdout).toHaveBeenCalledTimes(1);
+    return JSON.parse(stdout.mock.calls[0][0]);
+  }
+  try {
+    mkdirSync(dist, { recursive: true });
+    writeFileSync(join(dist, 'index.html'), '<h1>Weekly</h1>');
+    expect(await example('check')).toMatchObject({ ok: true, fileCount: 1 });
+    expect(await example('link')).toMatchObject({ changed: true, status: 'linked' });
+    expect(await example('status')).toMatchObject({
+      link: { api, siteId, directory: 'dist' },
+      directoryExists: true,
+    });
+    expect(await example('unlink')).toEqual({ changed: true, status: 'unlinked' });
+    expect(fetchImpl).not.toHaveBeenCalled();
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
 });
 
 it.each([

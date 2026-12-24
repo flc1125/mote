@@ -8,3 +8,7 @@ export * from './auth/manager.js';
 export * from './auth/store.js';
 export * from './auth/types.js';
 export * from './site-bundle.js';
+
+export * from './site-check.js';
+export * from './site-project.js';
+export { describeProject } from './site-commands.js';
