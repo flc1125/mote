@@ -206,9 +206,48 @@ mote report.html --expires-at 2030-01-15T18:00:00+08:00
 - Choose one password option. `--password` prompts twice without echo. For automation, pipe a single line to `--password-stdin` from a private source. Never put the password in arguments or a URL. Use 1–256 UTF-8 bytes with at least one non-space character and no line breaks.
 - `--generate-password` displays a random password once on an interactive terminal. It rejects redirected output and `--json`. `--lock-until-set` blocks all reads until you choose a password in Admin or explicitly allow link access.
 - Choose a positive integer with `m`, `h` or `d` for `--expires-in`, or a timestamp including a time zone for `--expires-at`. Either works with or without a password. The returned `access.expiresAt` is UTC or null. A browser remembers verification for up to 24 hours, capped by the sharing deadline.
-- Use Admin to protect existing links, rotate passwords, revoke sessions and renew expired shares. Expiration keeps files and URLs. A Site's main address, alias, previews and files share the policy. Updates with `--site` preserve it and reject access flags.
+- Use [owner commands](#manage-existing-links) or Admin to protect existing links, rotate passwords, revoke sessions and renew expired shares. Expiration keeps files and URLs. A Site's main address, alias, previews and files share the policy. Updates with `--site` preserve it and reject access flags.
 
 If the server rejects protection or the response is uncertain, check Admin before trying again. Never retry without the requested restrictions.
+
+## Manage existing links
+
+On an instance with [owner management](deployment.md#owner-management) enabled, sign in as the owner with OAuth. Check `mote access --help` and `mote site --help`. Version 0.9.1 supports creation options only. Use the publication receipt's `id` for a document or `siteId` for a Site. Look up a missing ID in Admin. No source files or new deployment are needed.
+
+```sh
+mote access show site "$SITE_ID" --json
+mote site subdomain check "$SITE_ID" weekly
+mote site subdomain set "$SITE_ID" weekly
+mote site subdomain remove "$SITE_ID"
+```
+
+`check` does not reserve the name. `set` binds or replaces it in one change. On rename or removal the old custom URL stops working and the name stays reserved for this Site. The original URL and content version stay the same.
+
+Choose one operation below. Each accepts either `document "$DOC_ID"` or `site "$SITE_ID"`.
+
+```sh
+mote access show document "$DOC_ID"
+mote access password set document "$DOC_ID"
+mote access password set site "$SITE_ID" --generate-password
+mote access password set document "$DOC_ID" --lock-until-set
+mote access sessions revoke site "$SITE_ID"
+mote access password remove document "$DOC_ID"
+mote access expiry set site "$SITE_ID" --expires-in 7d
+mote access expiry set document "$DOC_ID" --expires-at 2030-01-15T18:00:00+08:00
+mote access expiry clear site "$SITE_ID"
+```
+
+- Password setup prompts twice without echo. Automation can supply one line privately with `--password-stdin`. Generated passwords appear once on an interactive terminal and cannot be redirected or used with `--json`. Locking blocks readers until setup and cannot replace an existing password.
+- Resetting the password invalidates reader sessions. Revoking sessions keeps the password. Removing the password permits link access when active and unexpired.
+- Relative deadlines start when the server saves the change. To extend a future deadline by seven days, add seven days to the recorded date and send the result with `--expires-at`. Renewing or clearing a deadline can reopen access. Check `state`, `expired` and `access.mode` together.
+
+Interactive changes show the current settings and ask for confirmation. For automation, read `revision` with `show --json` first. Every non-interactive write, including `--json` and `--password-stdin`, requires both flags below. Here the last confirmed revision was 12.
+
+```sh
+mote access expiry set site "$SITE_ID" --expires-in 7d --if-revision 12 --yes --json
+```
+
+Use the revision returned by each successful write, even when `changed` is false. On a conflict or an uncertain response, stop and read the settings again before deciding whether to retry. You cannot recover a generated password by reading settings. Use Admin if the server lacks management support. To publish a directory named `access` or `site`, use an explicit path such as `mote ./site`.
 
 ## Static sites
 
@@ -236,7 +275,7 @@ Build with `pnpm --filter @mote/cli build` and substitute `node apps/cli/dist/cl
 Check `mote --help` for `--subdomain` and confirm the instance has [enabled subdomains](deployment.md#site-subdomains). To publish a new weekly report with a memorable address, run `mote ./dist --subdomain weekly --json`. A single HTML file works too. Share `customUrl` when present. Keep the original `url` and the returned `siteId` for automation. After rebuilding the report, run `mote ./dist --site "$SITE_ID"` with the saved ID. Both addresses now serve the new version.
 
 - Supply a single label of 3–63 ASCII letters, digits or hyphens. Letters fold to lowercase. Start and end with a letter or digit. System names, `v-`, `xn--` and names matching a random Site ID are reserved. Short names are easy to guess. Both URLs follow the same access settings.
-- Only request a name on creation. A conflict never updates another Site or silently creates an unnamed Site. If the result is uncertain, check Admin before trying again.
+- Use the publishing flag `--subdomain` only on creation. A conflict never updates another Site or silently creates an unnamed Site. If the result is uncertain, check Admin before trying again.
 - In Admin, the owner can search by label or URL and bind, rename or remove the one optional subdomain. An old name returns 404 and remains reserved for that Site. Deletion retires all names. Each host has its own browser storage. Relative links work on either host.
 
 ## How assets are handled

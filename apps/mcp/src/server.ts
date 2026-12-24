@@ -2,6 +2,13 @@ import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { z } from 'zod';
 
 import {
+  managementCall,
+  managementTools,
+  managementToolConfig,
+  managementToolResult,
+  managementErrorResult,
+  requestManagement,
+  ManagementError,
   shareText,
   mcpAccess,
   protectedMarkdown,
@@ -23,6 +30,7 @@ import {
 } from '@mote/protocol';
 
 import {
+  publishOptions,
   publishSiteInput,
   publishMarkdown,
   publishMarkdownFile,
@@ -48,8 +56,24 @@ export function createMoteMcpServer(deps: McpDeps = realDeps): McpServer {
       'publish_markdown_file for local Markdown files (local images are ' +
       'uploaded automatically). Use publish_html for HTML text, publish_html_file for a single file, ' +
       'or publish_site for a complete static directory. Supply siteId only for an explicit whole-site update. ' +
-      'Return the URL to the user and keep it private.',
+      'For management of a known ID, read get_publication_settings first and use the confirmed revision. Never republish to change settings. Return the URL to the user and keep it private.',
   });
+
+  for (const tool of managementTools) {
+    server.registerTool(tool.name, managementToolConfig(tool), async (args) => {
+      const input = managementCall(tool, args);
+      if (!input) return managementErrorResult(new ManagementError('INVALID_ARGUMENT'));
+      try {
+        const options = await publishOptions(deps).catch(() => {
+          throw new ManagementError('UNAUTHORIZED');
+        });
+        const result = await requestManagement({ ...options, fetchImpl: deps.fetchImpl }, input);
+        return managementToolResult(result);
+      } catch (error) {
+        return managementErrorResult(error);
+      }
+    });
+  }
 
   // Tool definition shared with the remote endpoint (@mote/protocol), see plan 002.
   server.registerTool(

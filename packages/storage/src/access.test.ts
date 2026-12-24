@@ -1,9 +1,11 @@
 import { beforeAll, afterAll, it, expect, vi } from 'vitest';
-import { generateDocumentId, sha256Hex } from '@mote/core';
+import { aliasPolicy, generateDocumentId, sha256Hex } from '@mote/core';
 import { deadline, validateAccess } from '@mote/protocol';
 import { openTestDatabase } from './test-db.js';
 import {
   activateDocument,
+  managePublication,
+  editPublication,
   reserveDocument,
   prepareAccess,
   setPublicationAccess,
@@ -171,6 +173,68 @@ it('binds a document grant to one browser and revision, caps it on shortening, r
         .bind(id)
         .first(),
     ).toBeNull();
+});
+it('shares the Admin revision and revokes both issued and unfinished reader grants', async () => {
+  const { db } = fixture;
+  const { id, op } = await create();
+  await activateDocument(db, op, owner.spaceId);
+  const scope = {
+    ...owner,
+    db,
+    domain,
+    sites: true,
+    aliases: aliasPolicy({}),
+    canEditAliases: false,
+    canEditAccess: true,
+  };
+  const target = { kind: 'document' as const, id };
+  const policy = async () => {
+    const state = await createCatalog(db).lookupPublication('document', id);
+    if (state.status !== 'active') throw new Error('Missing test document');
+    return state.policy;
+  };
+  const read = async (session = '') =>
+    checkReader(db, page(origin + '/' + id, session), await policy(), domain, true);
+  expect(await read()).toBeNull();
+  await managePublication(scope, { ...target, revision: 2, action: 'lock' });
+  expect((await read())?.status).toBe(404);
+  await managePublication(scope, { ...target, revision: 3, action: 'password', password });
+  const challenge = async () => {
+    const start = (await read())!;
+    const session = cookie(start);
+    const login = start.headers.get('location')!;
+    const form = await (await unlock(db, page(login, session))).text();
+    const csrf = form.match(/name="csrf" value="([^"]+)"/)![1]!;
+    return { session, verify: () => unlock(db, post(login, session, { csrf, password })) };
+  };
+  const signedIn = await challenge();
+  await signedIn.verify();
+  expect(await read(signedIn.session)).toBeNull();
+  const pending = await challenge();
+  await managePublication(scope, { ...target, revision: 4, action: 'revoke' });
+  expect((await read(signedIn.session))?.status).toBe(303);
+  await pending.verify();
+  expect((await read(pending.session))?.status).toBe(303);
+  const fresh = await challenge();
+  await fresh.verify();
+  expect(await read(fresh.session)).toBeNull();
+  // The web owner and API owner must compete for the same publication revision.
+  const [admin, client] = await Promise.all([
+    editPublication(db, { id, ...owner, revision: 5 }, { action: 'favorite', value: true }),
+    managePublication(scope, { ...target, revision: 5, action: 'expiry', expiresIn: '7d' }).catch(
+      (e: unknown) => {
+        expect(e).toMatchObject({ code: 'REVISION_CONFLICT' });
+        return null;
+      },
+    ),
+  ]);
+  expect([admin, client].filter(Boolean)).toHaveLength(1);
+  expect(await managePublication(scope, { ...target, action: 'settings' })).toMatchObject({
+    revision: 6,
+    access: { mode: 'password' },
+  });
+  await managePublication(scope, { ...target, revision: 6, action: 'remove-password' });
+  expect(await read()).toBeNull();
 });
 it('exchanges one ticket on its original host and browser only, with a shared non-sliding deadline across hosts', async () => {
   const { db, bucket } = fixture;

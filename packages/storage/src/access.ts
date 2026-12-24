@@ -115,7 +115,7 @@ export function activation(db: CatalogDatabase, op: string, access?: PreparedAcc
 
 export type PolicyChange =
   | { action: 'password'; password: string }
-  | { action: 'generate' | 'remove-password' | 'revoke' | 'clear-expiry' }
+  | { action: 'generate' | 'lock' | 'remove-password' | 'revoke' | 'clear-expiry' }
   | { action: 'expiry'; expiresAt?: string; expiresIn?: string };
 
 export async function setPublicationAccess(
@@ -139,9 +139,11 @@ export async function setPublicationAccess(
     : 'access_revision=access_revision+1' +
       (hash
         ? ",access_mode='password'"
-        : action === 'remove-password'
-          ? ",access_mode='link'"
-          : '');
+        : action === 'lock'
+          ? ",access_mode='pending'"
+          : action === 'remove-password'
+            ? ",access_mode='link'"
+            : '');
   const result = await mutatePublication(
     db,
     target,

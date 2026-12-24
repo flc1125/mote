@@ -45,8 +45,9 @@ function withRepository(test) {
     // Explicit leaf fixtures satisfy the local links in copied sections.
     write(
       'docs/deployment.md',
-      '# Deployment fixture\n\n## Site subdomains\n\n## Publication access\n',
+      '# Deployment fixture\n\n## Site subdomains\n\n## Publication access\n\n## Owner management\n',
     );
+    write('docs/cli.md', '# CLI fixture\n\n## Manage existing links\n');
     write('docs/zh-CN/cli.md', '# CLI fixture\n\n## 自定义子域名\n');
     write('docs/self-hosting.md', '# Self-hosting fixture\n\n## Deployment automation\n');
     write('docs/authentication.md', '# Authentication fixture\n');

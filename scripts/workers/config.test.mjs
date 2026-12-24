@@ -367,3 +367,28 @@ describe('Workers Builds migration contract', () => {
     );
   });
 });
+
+it('keeps owner management off unless the managed API explicitly enables it', () => {
+  for (const env of ['production', 'access-test']) {
+    const base = targets.environments[env];
+    const config = (role, management, extra = {}) =>
+      expectedConfig(role, env, { ...base, storage: { ...base.storage, management, ...extra } })
+        .vars;
+    expect(config('api', 'off')).not.toHaveProperty('MOTE_MANAGEMENT_MODE');
+    for (const mode of ['read', 'write']) {
+      expect(config('api', mode).MOTE_MANAGEMENT_MODE).toBe(mode);
+      expect(config('api', mode)).not.toHaveProperty('MOTE_MANAGEMENT_SUBJECT');
+      expect(config('viewer', mode)).not.toHaveProperty('MOTE_MANAGEMENT_MODE');
+    }
+    expect(() => config('api', 'enabled')).toThrow();
+    expect(() =>
+      config('api', 'write', {
+        api: 'migrating',
+        viewer: 'migrating',
+        sites: false,
+        aliases: 'off',
+        accessWrites: false,
+      }),
+    ).toThrow(/management requires/);
+  }
+});

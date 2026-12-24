@@ -71,6 +71,37 @@ This example requests the optional name `weekly` on an instance with subdomains 
 
 Only request `generate` with explicit permission. Tool history may retain the result. Never pass a password to MCP. Choose at most one of `expiresIn` and `expiresAt`. Report the confirmed mode and deadline with the URL. If support is missing or results are unclear, stop and check Admin. Never fall back to public creation. Update a Site through its regular tool and `siteId` to keep the current policy.
 
+## Manage existing links
+
+These tools operate on one known ID without sending content. The remote server lists tools for the current identity and enabled features. Local stdio registers all nine and checks the instance on every call. Both require [owner management](deployment.md#owner-management) and the designated owner's OAuth login. Publishing credentials alone cannot manage links.
+
+Start with `get_publication_settings`. Use `kind` (`document` or `site`) and the publication receipt's `id` or `siteId` as `id`. Only subdomain tools use `siteId` directly. Every write requires the last confirmed `revision`, separate from the content version.
+
+| Tool                          | Arguments besides the revision for writes            | Effect                                                             |
+| ----------------------------- | ---------------------------------------------------- | ------------------------------------------------------------------ |
+| `get_publication_settings`    | `kind`, `id`                                         | Read the current address, settings, revision and available actions |
+| `check_site_subdomain`        | `siteId`, `subdomain`                                | Check without reserving                                            |
+| `set_site_subdomain`          | `siteId`, `subdomain`                                | Bind or rename in one change                                       |
+| `remove_site_subdomain`       | `siteId`                                             | Detach the name and keep the original URL                          |
+| `set_publication_password`    | `kind`, `id`, `passwordMode`, consent for generation | Lock pending setup or generate a new password                      |
+| `remove_publication_password` | `kind`, `id`                                         | Permit link access subject to state and expiry                     |
+| `revoke_publication_sessions` | `kind`, `id`                                         | Require readers to verify again with the same password             |
+| `set_publication_expiry`      | `kind`, `id`, either `expiresIn` or `expiresAt`      | Set a new deadline, potentially reopening an expired share         |
+| `clear_publication_expiry`    | `kind`, `id`                                         | Remove the deadline                                                |
+
+For example, if the user asked to rename a Site and the settings returned revision 12, send these `tools/call` parameters.
+
+```json
+{
+  "name": "set_site_subdomain",
+  "arguments": { "siteId": "aaaaaaaaaaaaaaaaaaaa", "subdomain": "weekly", "revision": 12 }
+}
+```
+
+Check `structuredContent` for the confirmed URL (`customUrl` if present, otherwise `url`), `state`, `expired` and `access`. The previous alias stops working. Apply protection before making a link easier to discover or renewing it. Use the returned revision for each subsequent change. A no-op has `changed: false`. On conflict, timeout or an unrecognized receipt, stop and read the settings again. Never replay a write automatically.
+
+For a link without a password, `passwordMode: "pending"` blocks reading until private setup in the CLI or Admin. Only use `passwordMode: "generate"` with explicit permission to expose the result in chat and tool history. Pass `allowPasswordInChat: true` in that case. The new password appears once in `structuredContent.generatedPassword`. A later read cannot recover it or confirm which password is active. Never send a custom password through MCP.
+
 ## Remote MCP
 
 The Streamable HTTP endpoint is **stateless**: it has no MCP sessions or SSE stream.

@@ -78,6 +78,20 @@ try {
     throw new Error(`mote --version returned ${versionResult.stdout.trim()}`);
   }
   await execFileAsync(bin, ['--help']);
+  for (const group of ['site', 'access']) {
+    const { stdout } = await execFileAsync(bin, [group, '--help'], { cwd: installDir });
+    if (
+      ![
+        'site subdomain',
+        'access show',
+        'access password',
+        'access expiry',
+        'access sessions',
+        '--if-revision',
+      ].every((flag) => stdout.includes(flag))
+    )
+      throw new Error('Installed CLI did not expose management commands');
+  }
   await verifyMcpCommand(bin, installDir, expectedVersion);
 
   const importCheck = join(installDir, 'check-import.mjs');

@@ -20,6 +20,8 @@ export function mcpMessageLimit(sites: boolean): number {
 }
 
 export function misplacedSiteArgument(params: Record<string, unknown>) {
+  if (['revision', 'kind', 'id', 'action', 'allowPasswordInChat'].some((k) => k in params))
+    return 'Management fields belong in arguments';
   if (['access', 'password', 'expiresAt', 'expiresIn', 'passwordMode'].some((k) => k in params))
     return 'Use arguments.access on a protected creation tool';
   if ('subdomain' in params) return 'subdomain belongs in arguments';

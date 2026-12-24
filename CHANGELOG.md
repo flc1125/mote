@@ -6,6 +6,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Manage published links from the CLI and MCP
+
+- Check, bind, rename or remove a Site subdomain without uploading a new version. The original address keeps working.
+- Protect existing documents and Sites, rotate passwords, revoke reader sessions and renew or clear deadlines. Every change checks the last confirmed revision.
+- Owner management is opt-in. The local and remote MCP servers share nine management tools. See [CLI examples](docs/cli.md#manage-existing-links) and the [deployment checklist](docs/deployment.md#owner-management).
+
 ## [0.9.1] - 2026-12-24
 
 **Give a Site a memorable address and control who can open it.** Mote 0.9.1 adds custom Site subdomains and lets you protect both Sites and Markdown with a password, an expiration date, or both. Existing links keep their current access settings.

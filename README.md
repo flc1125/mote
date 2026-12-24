@@ -35,6 +35,7 @@
 - 🔒 **Immutable Markdown** — each publish creates a new URL for the document and its uploaded images
 - 🌐 **Static sites** — on enabled instances, publish HTML, CSS, JavaScript and assets to a random subdomain and update it in place
 - 🔑 **Sharing controls** — anyone with a link can read by default. On enabled instances, set a [password or expiration](docs/cli.md#passwords-and-expiration) for individual Markdown documents and Sites
+- 🔗 **[Manage existing links](docs/cli.md#manage-existing-links)** — on enabled instances, the owner can rename Sites, rotate passwords, revoke reader sessions and renew links from the CLI or MCP
 - 🖼️ **Local images** — referenced images are uploaded automatically, deduplicated, and served from opaque URLs
 - ⚡ **Server rendering** — Markdown runs on Workers and R2 alone. Managed publishing adds a D1 catalog.
 - 🤖 **Agent-ready** — CLI `--json` output, plus remote and local MCP servers

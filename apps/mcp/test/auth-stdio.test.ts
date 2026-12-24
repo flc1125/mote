@@ -58,6 +58,12 @@ globalThis.fetch = async (input,init={})=>{
  const user=headers.get('Authorization')==='Bearer new-access';
  const service=headers.get('CF-Access-Client-Id')==='machine.access'&&headers.get('CF-Access-Client-Secret')==='machine-secret'&&!headers.has('Authorization');
  if(url===${JSON.stringify(api + '/api/auth/session')})return json({authenticated:true,publisher:{kind:'user',subject:'user-1'}});
+ if(url===${JSON.stringify(api + '/api/v1/management')}){
+   const args=JSON.parse(init.body);
+   await record({event:'manage',authorized:user});
+   if(!user||args.action!=='lock'||args.revision!==7||args.kind!=='document')return json({},403);
+   return json({kind:'document',id:args.id,url:${JSON.stringify(api)}+'/'+args.id,state:'active',expired:false,actions:['password','generate'],access:{mode:'pending',expiresAt:null},revision:8,changed:true});
+ }
  if(url===${JSON.stringify(api + '/api/v1/sites')})await record({event:'create'});
  if(url===${JSON.stringify(api + '/api/v1/sites/aaaaaaaaaaaaaaaaaaaa/deployments')}&&init.method==='POST'){
    await record({event:'deploy',authorized:service});
@@ -142,6 +148,9 @@ async function connect(extra: Record<string, string> = {}) {
   });
   await client.connect(transport);
   expect((await client.listTools()).tools.map((t) => t.name).sort()).toEqual([
+    'check_site_subdomain',
+    'clear_publication_expiry',
+    'get_publication_settings',
     'publish_html',
     'publish_html_file',
     'publish_html_file_with_access',
@@ -152,9 +161,29 @@ async function connect(extra: Record<string, string> = {}) {
     'publish_markdown_with_access',
     'publish_site',
     'publish_site_with_access',
+    'remove_publication_password',
+    'remove_site_subdomain',
+    'revoke_publication_sessions',
+    'set_publication_expiry',
+    'set_publication_password',
+    'set_site_subdomain',
   ]);
   return { client, env };
 }
+it('uses the installed stdio transport to manage a known document without uploading', async () => {
+  await store.locked(api, () => store.save(credential(), 'file'));
+  const { client } = await connect();
+  const result = await client.callTool({
+    name: 'set_publication_password',
+    arguments: { kind: 'document', id: '7Vk3mQ9x2NFaP4Ls', revision: 7, passwordMode: 'pending' },
+  });
+  expect(result.structuredContent).toMatchObject({
+    revision: 8,
+    actions: ['generate'],
+    access: { mode: 'pending' },
+  });
+  expect(await events()).toEqual([{ event: 'refresh' }, { event: 'manage', authorized: true }]);
+});
 it('shares file credentials and one refresh across CLI and real MCP stdio, deduplicating images', async () => {
   await store.locked(api, () => store.save(credential(), 'file'));
   const { client, env } = await connect();

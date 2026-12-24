@@ -53,7 +53,7 @@ mote report.md --password --expires-in 7d
 mote ./dist --lock-until-set --json
 ```
 
-Use `--expires-in 7d` alone for a time-limited link. For a fixed deadline, use `--expires-at` with a time zone. Check the returned access mode and expiration before sharing. Manage existing links in Admin. See [passwords and expiration](https://github.com/flc1125/mote/blob/main/docs/cli.md#passwords-and-expiration) for automation options.
+Use `--expires-in 7d` alone for a time-limited link. For a fixed deadline, use `--expires-at` with a time zone. Check the returned access mode and expiration before sharing. Manage existing links with [owner commands](#manage-existing-links) or Admin. See [passwords and expiration](https://github.com/flc1125/mote/blob/main/docs/cli.md#passwords-and-expiration) for automation options.
 
 ## Static sites
 
@@ -67,6 +67,19 @@ mote ./dist --site "$SITE_ID" --json
 ```
 
 Omit `--subdomain` for a random address. Share `customUrl` when present, otherwise share `url`. An update replaces the entire site at the same addresses and preserves the current password and expiration settings. To publish a directory named `mcp`, use `mote ./mcp`.
+
+## Manage existing links
+
+With owner OAuth and server support, use a publication ID to change sharing settings without uploading content.
+
+```sh
+mote access show site "$SITE_ID" --json
+mote site subdomain set "$SITE_ID" weekly
+mote access password set document "$DOC_ID"
+mote access expiry set site "$SITE_ID" --expires-in 7d
+```
+
+Writes ask for confirmation. Scripts must pass `--if-revision <n> --yes` using the last verified revision. See [manage existing links](https://github.com/flc1125/mote/blob/main/docs/cli.md#manage-existing-links) for reader sessions, password delivery and conflict handling.
 
 ## Local MCP
 

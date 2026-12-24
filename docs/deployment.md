@@ -116,6 +116,17 @@ The production configuration enables password and expiration changes in the API 
 
 To stop new policy writes, remove both settings and redeploy the compatible writers. Retain the migration and current readers. After any protected publication exists, never revert to R2-only reads or an older Worker that ignores policies. Keep withdrawal and deletion available. A database restore must reconcile restrictions and revocations made since the backup before traffic resumes.
 
+## Owner management
+
+Management is off by default. Treat test and production as separate approvals. No additional migration is needed after the alias and access migrations.
+
+1. Confirm that the API and Viewer use managed storage, that `VIEWER_BASE_URL` matches the HTTPS API origin and that `MOTE_PUBLISHERS` maps the owner. Review **all** clients and automation using that API user. They will share the same management permissions. Use a separate identity for publish-only automation.
+2. After separate Access review, protect the exact `/api/v1/management` path in the same API Access application as `/api/mcp` and verify API routing. Configure the API Worker's `MOTE_MANAGEMENT_SUBJECT` secret with the verified **API Access user subject**. Keep it out of the repository. Do not substitute an email or the Admin application's subject.
+3. Set `storage.management` to `"read"` in the chosen environment in `scripts/workers/targets.json` and mirror `MOTE_MANAGEMENT_MODE = "read"` in the corresponding `apps/api/wrangler.toml` variables. Verify owner reads on an approved ID, empty `actions`, denied writes and denied access for other identities. Only `get_publication_settings` should appear among remote management tools.
+4. After approval change both settings to `"write"`. Subdomain checks and changes also require the matching Site domain and `MOTE_SITE_ALIASES = "write"`. Access changes require `MOTE_ACCESS_WRITES = "enabled"`. Verify with an approved sample over CLI and both MCP transports. Check that a stale revision fails and older publishing clients still preserve settings.
+
+To pause writes, switch both settings back to `"read"`. To disable management, omit both settings. Preserve all reader checks and stored policies. The owner can complete pending password setup in Admin.
+
 ## Markdown release checklist
 
 Use this checklist for changes to Markdown syntax or reading interactions. Keep
