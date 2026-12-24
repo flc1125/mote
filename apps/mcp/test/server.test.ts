@@ -1,3 +1,6 @@
+import { copyFile, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -181,6 +184,91 @@ describe('MCP server (protocol level)', () => {
       expect(first.text).toContain('no publish token');
     }
   });
+});
+
+it('runs Skill examples for a Markdown file with images, a locked site and a site update', async () => {
+  const siteId = 'a'.repeat(20);
+  const dir = await mkdtemp(join(tmpdir(), 'mote-skill-mcp-'));
+  closers.push(() => rm(dir, { recursive: true, force: true }));
+  await mkdir(join(dir, 'dist'));
+  await writeFile(join(dir, 'dist/index.html'), '<link rel="stylesheet" href="site.css">');
+  await writeFile(join(dir, 'dist/site.css'), 'body { color: green }');
+  await writeFile(join(dir, 'report.md'), '![Cover](cover.png)');
+  await copyFile(
+    new URL('../../../skills/mote/assets/icon.png', import.meta.url),
+    join(dir, 'cover.png'),
+  );
+
+  const docAccess = {
+    mode: 'link',
+    expiresAt: new Date(Date.now() + 48 * 3600000).toISOString(),
+  } as const;
+  const siteAccess = {
+    mode: 'pending',
+    expiresAt: new Date(Date.now() + 7 * 86400000).toISOString(),
+  } as const;
+  const publishBundle = vi.fn<McpDeps['publishBundle']>(async () => ({
+    id: DOC_ID,
+    url: DOC_URL,
+    access: docAccess,
+  }));
+  const publishSite = vi.fn<McpDeps['publishSite']>(async (_options, _bundle, target) => ({
+    siteId,
+    url: 'https://' + siteId + '.mote.example',
+    deploymentId: (target ? 'c' : 'b').repeat(20),
+    version: target ? 2 : 1,
+    customUrl: 'https://weekly.mote.example',
+    ...(!target && { access: siteAccess }),
+  }));
+  const client = await connect({
+    ...okDeps,
+    buildBundle: realDeps.buildBundle,
+    publishBundle,
+    publishSite,
+  });
+  for (const [guide, expected] of [
+    ['markdown', { id: DOC_ID, assetCount: 1, access: docAccess }],
+    ['access-control', { siteId, version: 1, access: siteAccess }],
+    ['sites', { siteId, version: 2 }],
+  ] as const) {
+    const source = await readFile(
+      new URL('../../../skills/mote/references/' + guide + '.md', import.meta.url),
+      'utf8',
+    );
+    const example = source.split('```json\n')[1]?.split('```')[0];
+    if (!example) throw new Error('Missing MCP example in ' + guide);
+    const params = JSON.parse(example.replace('<siteId>', siteId));
+    const file = guide === 'markdown' ? 'report.md' : 'dist';
+    expect(params.arguments.path).toBe('/project/' + file);
+    params.arguments.path = join(dir, file);
+    const result = await client.callTool(params);
+    expect(result.isError, guide).not.toBe(true);
+    expect(result.structuredContent).toMatchObject(expected);
+  }
+
+  expect(publishBundle).toHaveBeenCalledExactlyOnceWith(
+    expect.objectContaining({ access: { passwordMode: 'none', expiresIn: '48h' } }),
+    expect.objectContaining({ assets: [expect.objectContaining({ references: ['cover.png'] })] }),
+  );
+  expect(publishSite).toHaveBeenCalledTimes(2);
+  expect(publishSite).toHaveBeenNthCalledWith(
+    1,
+    expect.objectContaining({ access: { passwordMode: 'pending', expiresIn: '7d' } }),
+    expect.objectContaining({
+      files: [
+        expect.objectContaining({ path: 'index.html' }),
+        expect.objectContaining({ path: 'site.css' }),
+      ],
+    }),
+    undefined,
+    'weekly',
+  );
+  expect(publishSite).toHaveBeenNthCalledWith(
+    2,
+    expect.not.objectContaining({ access: expect.anything() }),
+    expect.anything(),
+    siteId,
+  );
 });
 
 it('publishes inline HTML with an explicit target and no local reads', async () => {
