@@ -19,7 +19,7 @@ const projectRoot = z
   .refine(isAbsolute, 'Supply an absolute local project root')
   .optional()
   .describe(
-    'Optional absolute project root for matching pending operations locally. Never selects a Site.',
+    'Optional absolute project root. Use the same root at submission and lookup. Local only, never selects a Site.',
   );
 export const localOperation = { ...optionalOperation, projectRoot };
 
@@ -55,7 +55,7 @@ export function registerOperationTools(server: McpServer, deps: McpDeps) {
     'list_pending_publication_operations',
     {
       description:
-        'List unconfirmed operations in the selected local Mote profile and instance, optionally filtered by exact project root. No login or network. Query each ID to learn its server status.',
+        'List unconfirmed operations in this local profile and instance without login or network. A projectRoot filter only finds operations recorded with that root. If missing, list with {} and match the original ID. Never infer failure from an empty list.',
       annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: false },
       inputSchema: z.strictObject({ projectRoot }),
       outputSchema: z.strictObject({

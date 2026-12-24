@@ -38,8 +38,10 @@ after changing it. The existing brand check also verifies the skill's icon copie
 
 Installing the skill gives the agent instructions. Choose an available publishing tool for the content you want to share.
 
+Check the actual client before following a guide. A source build and an installed release can report the same version. Check `mote site --help` for local checks, links and drafts, and look for `operation` in `mote --help` before using recovery. For MCP, inspect the tool and its input fields with `tools/list`. Drafts and tracking also require support on the instance. See [publication recovery](mcp.md#publication-recovery) for project filters and missing records.
+
 - The **CLI** supports HTML and static directories starting with `mote-cli` 0.9.0. Check `mote --version` and `mote --help` for Site support. Older versions can still publish Markdown.
-- **Managing existing links** requires owner OAuth, an enabled instance and a client that lists `get_publication_settings` or supports `mote access show`. Version 0.9.1 only includes creation options.
+- **Managing existing links** requires owner OAuth, an enabled instance and a client that lists `get_publication_settings` or supports `mote access show`. The published `mote-cli@0.9.1` package only includes creation options for these settings.
 - **Custom subdomains, passwords and expiration at creation** require `mote-cli` 0.9.1 or later for CLI and local MCP, plus support on the target instance. After upgrading, restart the local MCP server and refresh the tool list.
 - For **local MCP**, set the client command to `mote` and the arguments to `["mcp"]`. This starts a stdio server that shares the CLI login and can read local paths. To publish a directory named `mcp` directly, run `mote ./mcp --json`.
 - For **remote MCP**, keep the configured endpoint and use the client's own authorization. Check `tools/list` for `publish_html`. The remote endpoint accepts text only. Local images, files and directories require a local tool.

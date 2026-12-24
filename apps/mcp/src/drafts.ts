@@ -15,9 +15,8 @@ import {
   saveHtmlDraftTool,
   type DraftRequest,
 } from '@mote/protocol';
-import { htmlBundle, publishOptions, type McpDeps } from './tools.js';
+import { htmlBundle, publishOptions, type McpDeps, type Tracking } from './tools.js';
 
-type Tracking = { operationId?: string; projectRoot?: string };
 type Save = Tracking & { siteId: string } & ({ html: string } | { path: string });
 
 export function registerDraftTools(server: McpServer, deps: McpDeps) {
@@ -60,7 +59,7 @@ export function registerDraftTools(server: McpServer, deps: McpDeps) {
     saveHtmlDraftTool.name,
     {
       ...saveHtmlDraftTool,
-      inputSchema: saveHtmlDraftTool.inputSchema.extend(optionalOperation),
+      inputSchema: saveHtmlDraftTool.inputSchema.extend(localOperation),
       outputSchema: saveHtmlDraftTool.outputSchema.extend(optionalOperation),
     },
     (args) => execute(args),
@@ -83,8 +82,15 @@ export function registerDraftTools(server: McpServer, deps: McpDeps) {
   for (const tool of draftTools) {
     const config = draftToolConfig(tool);
     if (tool.action === 'promote-draft') {
-      server.registerTool(tool.name, trackedTool(config), ({ operationId, ...args }) =>
-        execute(draftCall(tool, args), { operationId: operationId as string | undefined }),
+      const tracked = trackedTool(config);
+      server.registerTool(
+        tool.name,
+        {
+          ...tracked,
+          inputSchema: tracked.inputSchema.extend({ projectRoot: localOperation.projectRoot }),
+        },
+        ({ operationId, projectRoot, ...args }) =>
+          execute(draftCall(tool, args), { operationId, projectRoot } as Tracking),
       );
     } else server.registerTool(tool.name, config, (args) => execute(draftCall(tool, args)));
   }

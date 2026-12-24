@@ -21,6 +21,7 @@ mote ./dist --subdomain weekly --lock-until-set --expires-in 7d --json
 {
   "name": "publish_site_with_access",
   "arguments": {
+    "projectRoot": "/project",
     "path": "/project/dist",
     "subdomain": "weekly",
     "access": { "passwordMode": "pending", "expiresIn": "7d" }

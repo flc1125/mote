@@ -453,6 +453,7 @@ it('advertises remote capabilities by mode, issues random IDs and rejects mispla
   ];
   for (const mode of ['off', 'read', 'write']) {
     const list = await tools(mode);
+    expect(list.some((t) => 'projectRoot' in t.inputSchema.properties)).toBe(false);
     expect(list.some((t) => t.name === 'new_publication_operation_id')).toBe(mode === 'write');
     expect(list.some((t) => t.name === 'get_publication_operation')).toBe(mode !== 'off');
     expect(list.some((t) => t.name === 'list_pending_publication_operations')).toBe(false);
@@ -474,6 +475,7 @@ it('advertises remote capabilities by mode, issues random IDs and rejects mispla
     { ...plain, params: { ...plain.params, operationId } },
     { ...plain, params: { ...plain.params, _meta: { operationId } } },
     call('publish_markdown', { ...args, operationId: null }),
+    call('publish_markdown', { ...args, operationId, projectRoot: '/private' }),
     call('get_publication_operation', { operationId, projectRoot: '/private' }),
     call('new_publication_operation_id', { operationId }),
     call('list_site_drafts', { siteId: 'a'.repeat(20), operationId }),

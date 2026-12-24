@@ -10,9 +10,11 @@ export const OPERATION_HELP = `Publication recovery:
   mote operation status <uuid> [--api <origin>] [--json]
   mote operation forget <uuid> --yes [--api <origin>] [--json]
 
-Use a fresh private --operation-id <uuid-v4> for each write, or let Mote
-assign one when supported. After interruption check pending records locally,
-then query status with the original account. Do not repeat an uncertain write.
+Mote tracks publications, draft saves and promotions when supported.
+Use a fresh private --operation-id <uuid-v4> to require tracking.
+Pending records are local. A project filter only matches records tagged
+with that root. Omit --project to include untagged records.
+Query status with the original account. Do not repeat an uncertain write.
 Forget only removes the selected local record. It never cancels a publication.`;
 
 interface Options {

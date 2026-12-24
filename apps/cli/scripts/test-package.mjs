@@ -8,6 +8,7 @@ import { argv, env as parentEnv, execPath, platform } from 'node:process';
 import { parseArgs, promisify } from 'node:util';
 import { fileURLToPath } from 'node:url';
 import { verifyMcpCommand } from '../../mcp/scripts/verify-cli.mjs';
+import { verifyRecovery } from './verify-recovery.mjs';
 
 const execFileAsync = promisify(execFile);
 const packageDir = resolve(dirname(fileURLToPath(import.meta.url)), '..');
@@ -123,6 +124,7 @@ try {
   const checked = await localSite('check', 'dist');
   if (!checked.ok || checked.fileCount !== 3 || checked.coverage.runtime !== false)
     throw new Error('Installed Site checker failed');
+  await verifyRecovery(bin, project, env);
   const siteId = 'a'.repeat(20);
   const linked = await localSite('link', siteId, '--directory', 'dist');
   if (!linked.changed || (await localSite('status')).link?.siteId !== siteId)

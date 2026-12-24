@@ -1,4 +1,5 @@
 import { legacyApi } from '../../cli/test/legacy-api.js';
+import { randomUUID } from 'node:crypto';
 import { copyFile, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -253,6 +254,8 @@ it('runs Skill examples for a Markdown file with images, a locked site and a sit
     const params = JSON.parse(example.replace('<siteId>', siteId));
     const file = guide === 'markdown' ? 'report.md' : 'dist';
     expect(params.arguments.path).toBe('/project/' + file);
+    expect(params.arguments.projectRoot).toBe('/project');
+    params.arguments.projectRoot = dir;
     params.arguments.path = join(dir, file);
     const result = await client.callTool(params);
     expect(result.isError, guide).not.toBe(true);
@@ -260,10 +263,14 @@ it('runs Skill examples for a Markdown file with images, a locked site and a sit
   }
 
   expect(publishBundle).toHaveBeenCalledExactlyOnceWith(
-    expect.objectContaining({ access: { passwordMode: 'none', expiresIn: '48h' } }),
+    expect.objectContaining({
+      access: { passwordMode: 'none', expiresIn: '48h' },
+      recovery: expect.objectContaining({ projectRoot: dir }),
+    }),
     expect.objectContaining({ assets: [expect.objectContaining({ references: ['cover.png'] })] }),
   );
   expect(publishSite).toHaveBeenCalledTimes(2);
+  for (const [options] of publishSite.mock.calls) expect(options.recovery?.projectRoot).toBe(dir);
   expect(publishSite).toHaveBeenNthCalledWith(
     1,
     expect.objectContaining({ access: { passwordMode: 'pending', expiresIn: '7d' } }),
@@ -529,6 +536,9 @@ it('shares operation recovery between local tools and fresh clients without repl
       t.name === 'promote_site_draft',
   )) {
     expect(tool.inputSchema.properties?.operationId, tool.name).toBeDefined();
+    expect(tool.inputSchema.properties?.projectRoot, tool.name).toBeDefined();
+    expect(tool.inputSchema.required ?? []).not.toContain('projectRoot');
+    expect(tool.outputSchema?.properties?.projectRoot).toBeUndefined();
     expect(tool.outputSchema?.properties?.operationId, tool.name).toBeDefined();
   }
   const fresh = await client.callTool({ name: 'new_publication_operation_id', arguments: {} });
@@ -584,6 +594,112 @@ it('shares operation recovery between local tools and fresh clients without repl
   expect(fetchImpl).toHaveBeenCalledTimes(6);
 });
 
+it('probes the instance before local publication and only uses the ordinary route when allowed', async () => {
+  const apiUrl = 'https://mote.pub';
+  const off = () => Response.json({ mode: 'off', actions: [], retentionDays: 30 });
+  const fetchImpl = vi
+    .fn<typeof fetch>()
+    .mockResolvedValueOnce(off())
+    .mockResolvedValueOnce(Response.json({ id: DOC_ID, url: DOC_URL }, { status: 201 }))
+    .mockResolvedValueOnce(off())
+    .mockResolvedValueOnce(Response.json({ mode: 'read', actions: [], retentionDays: 30 }))
+    .mockResolvedValueOnce(new Response(null, { status: 401 }));
+  const client = await connect({
+    ...realDeps,
+    fetchImpl,
+    resolveConfig: async () => ({ apiUrl, token: TOKEN, authMode: 'token' }),
+  });
+  const publish = (extra = {}) =>
+    client.callTool({ name: 'publish_markdown', arguments: { markdown: '# example', ...extra } });
+  expect((await publish()).structuredContent).toEqual({ id: DOC_ID, url: DOC_URL });
+  expect((await publish({ operationId: randomUUID() })).isError).toBe(true);
+  expect((await publish()).isError).toBe(true);
+  expect((await publish()).isError).toBe(true);
+  const probe = apiUrl + '/api/v1/operations';
+  expect(fetchImpl.mock.calls.map(([url]) => url)).toEqual([
+    probe,
+    apiUrl + '/api/v1/publish',
+    probe,
+    probe,
+    probe,
+  ]);
+});
+
+it('finds interrupted inline writes by project across sessions and keeps untagged records visible without a filter', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'mote-recovery-scope-'));
+  closers.push(() => rm(root, { recursive: true, force: true }));
+  const other = join(root, 'other');
+  await mkdir(other);
+  const siteId = 'a'.repeat(20);
+  const access = { passwordMode: 'pending' };
+  const writes = [
+    ['publish_markdown', { markdown: '# hello' }],
+    ['publish_markdown_with_access', { markdown: '# hello', access }],
+    ['publish_html', { html: 'hello' }],
+    ['publish_html_with_access', { html: 'hello', access }],
+    ['save_html_draft', { siteId, html: 'draft' }],
+    ['promote_site_draft', { siteId, deploymentId: 'b'.repeat(20), version: 5, revision: 13 }],
+  ] as const;
+  const fetchImpl = vi.fn<typeof fetch>(async (url) => {
+    if (String(url).endsWith('/operations'))
+      return Response.json({
+        mode: 'write',
+        actions: ['create-document', 'create-site', 'save-draft', 'promote-draft'],
+        retentionDays: 30,
+      });
+    throw new Error('connection interrupted');
+  });
+  const deps: McpDeps = {
+    ...realDeps,
+    projectConfigPath: join(root, 'config.json'),
+    resolveConfig: async () => ({ apiUrl: 'https://mote.example' }),
+    prepareAuth: async () => ({ mode: 'oauth', headers: { Authorization: 'Bearer fixture' } }),
+    fetchImpl,
+  };
+  const writer = await connect(deps);
+  const ids: string[] = [];
+  for (const [name, args] of writes) {
+    const invalid = await writer.callTool({
+      name,
+      arguments: { ...args, projectRoot: 'relative' },
+    });
+    expect(invalid.isError, name).toBe(true);
+    const operationId = randomUUID();
+    ids.push(operationId);
+    const result = await writer.callTool({
+      name,
+      arguments: { ...args, projectRoot: root, operationId },
+    });
+    expect(result.isError).toBe(true);
+    expect(fetchImpl, name).toHaveBeenCalledTimes(ids.length * 2);
+    const [url, init] = fetchImpl.mock.lastCall!;
+    const headers = new Headers(init?.headers);
+    expect(headers.get('Mote-Operation-Id'), name).toBe(operationId);
+    const body = init?.body instanceof FormData ? Array.from(init.body.entries()) : init?.body;
+    expect(JSON.stringify([url, Array.from(headers.entries()), body])).not.toContain(root);
+  }
+  const automatic = await writer.callTool({
+    name: 'publish_markdown',
+    arguments: { markdown: '# previous task' },
+  });
+  expect(automatic.isError).toBe(true);
+  const untagged = new Headers(fetchImpl.mock.lastCall![1]?.headers).get('Mote-Operation-Id');
+  expect(untagged).toBeTruthy();
+  const reader = await connect(deps);
+  const pending = async (args: { projectRoot?: string }) => {
+    const r = await reader.callTool({
+      name: 'list_pending_publication_operations',
+      arguments: args,
+    });
+    const { operations } = r.structuredContent as { operations: { operationId: string }[] };
+    return operations.map((item) => item.operationId).sort();
+  };
+  expect(await pending({ projectRoot: other })).toEqual([]);
+  expect(await pending({ projectRoot: root })).toEqual(ids.sort());
+  expect(await pending({})).toEqual([...ids, untagged].sort());
+  expect(fetchImpl).toHaveBeenCalledTimes((writes.length + 1) * 2);
+});
+
 it('tracks a local draft save and promotion with distinct headers and the original strict bodies', async () => {
   const dir = await mkdtemp(join(tmpdir(), 'mote-mcp-recovery-drafts-'));
   closers.push(() => rm(dir, { recursive: true, force: true }));
@@ -632,13 +748,13 @@ it('tracks a local draft save and promotion with distinct headers and the origin
   });
   const saved = await client.callTool({
     name: 'save_html_draft',
-    arguments: { siteId, html: 'v5', operationId: saveId },
+    arguments: { siteId, html: 'v5', operationId: saveId, projectRoot: dir },
   });
   expect(saved.structuredContent).toMatchObject({ ...target, operationId: saveId });
   expect(fetchImpl).toHaveBeenCalledTimes(2);
   const promoted = await client.callTool({
     name: 'promote_site_draft',
-    arguments: { ...target, operationId: promoteId },
+    arguments: { ...target, operationId: promoteId, projectRoot: dir },
   });
   expect(promoted.structuredContent).toMatchObject({
     siteId,

@@ -59,10 +59,14 @@ export function createMoteMcpServer(deps: McpDeps = realDeps): McpServer {
       'Use publish_markdown for content you have in memory and ' +
       'publish_markdown_file for local Markdown files (local images are ' +
       'uploaded automatically). Use publish_html for HTML text, publish_html_file for a single file, ' +
-      'or publish_site for a complete static directory. Supply siteId only for an explicit whole-site update. ' +
-      'For an explicitly requested private upload, use save_html_draft or save_site_draft. Keep owner previews private. ' +
+      'or publish_site for a complete static directory. On publish tools, supply siteId only for an explicit whole-site update. ' +
+      'For a new share with a password or expiry, use the matching _with_access tool. For local review alone, do not upload. ' +
+      'For an explicitly requested online draft of an existing Site, supply siteId to save_html_draft or save_site_draft. Keep owner previews private. ' +
       'Only promote or discard an explicitly approved draft from list_site_drafts. Never fall back to publishing. ' +
-      'Use one fresh private operationId per approved write. If interrupted, list pending operations and check get_publication_operation. Never retry an uncertain write. A response without operationId cannot be recovered. ' +
+      'Only publications, draft saves and promotions support tracking. These tools track automatically when supported. ' +
+      'To require tracking, save and pass a fresh private operationId. Instances with recovery disabled reject explicit IDs. ' +
+      'For project filtering, pass the same absolute projectRoot on submission and to list_pending_publication_operations. If missing, list with {} to include untagged records. ' +
+      'After an interruption, check get_publication_operation with the original ID. Never retry an uncertain write. ' +
       'Use check_site_files before publishing local sites. A local association never authorizes an update. For management of a known ID, read get_publication_settings first and use the confirmed revision. Never republish to change settings. Return the URL to the user and keep it private.',
   });
 
@@ -90,14 +94,18 @@ export function createMoteMcpServer(deps: McpDeps = realDeps): McpServer {
     PUBLISH_MARKDOWN_TOOL_NAME,
     {
       description: PUBLISH_MARKDOWN_TOOL_DESCRIPTION,
-      inputSchema: publishMarkdownInputSchema.extend(optionalOperation),
+      inputSchema: publishMarkdownInputSchema.extend(localOperation),
       outputSchema: { ...publishMarkdownOutputShape, ...optionalOperation },
     },
-    async ({ markdown, name, operationId }) => {
+    async ({ markdown, name, ...tracking }) => {
       try {
-        const result = await publishMarkdown(markdown, name ?? 'document.md', deps, undefined, {
-          operationId,
-        });
+        const result = await publishMarkdown(
+          markdown,
+          name ?? 'document.md',
+          deps,
+          undefined,
+          tracking,
+        );
         return {
           content: [{ type: 'text', text: shareText(result) }],
           structuredContent: result,
@@ -159,12 +167,12 @@ export function createMoteMcpServer(deps: McpDeps = realDeps): McpServer {
     PUBLISH_HTML_TOOL_NAME,
     {
       description: PUBLISH_HTML_TOOL_DESCRIPTION,
-      inputSchema: publishHtmlInputSchema.extend(optionalOperation),
+      inputSchema: publishHtmlInputSchema.extend(localOperation),
       outputSchema: publishSiteOutputSchema.extend(optionalOperation),
     },
-    async ({ html, siteId, subdomain, operationId }) => {
+    async ({ siteId, ...input }) => {
       try {
-        return await publishSiteInput({ html, subdomain, operationId }, siteId, deps);
+        return await publishSiteInput(input, siteId, deps);
       } catch (error) {
         return errorResult(error);
       }
@@ -227,15 +235,19 @@ export function createMoteMcpServer(deps: McpDeps = realDeps): McpServer {
     'publish_markdown_with_access',
     {
       description: 'Publish Markdown text. ' + protectedDescription,
-      inputSchema: protectedMarkdown.extend(optionalOperation),
+      inputSchema: protectedMarkdown.extend(localOperation),
       outputSchema: { ...publishMarkdownOutputShape, ...receiptShape, ...optionalOperation },
     },
-    async ({ markdown, name, access, operationId }) => {
+    async ({ markdown, name, access, ...tracking }) => {
       try {
         validateAccess(access);
-        const result = await publishMarkdown(markdown, name ?? 'document.md', deps, access, {
-          operationId,
-        });
+        const result = await publishMarkdown(
+          markdown,
+          name ?? 'document.md',
+          deps,
+          access,
+          tracking,
+        );
         return { content: [{ type: 'text', text: shareText(result) }], structuredContent: result };
       } catch (error) {
         return errorResult(error);
@@ -276,7 +288,7 @@ export function createMoteMcpServer(deps: McpDeps = realDeps): McpServer {
     'publish_html_with_access',
     {
       description: 'Publish HTML text. ' + protectedDescription,
-      inputSchema: protectedHtml.extend(optionalOperation),
+      inputSchema: protectedHtml.extend(localOperation),
       outputSchema: siteOutput,
     },
     async (input) => {

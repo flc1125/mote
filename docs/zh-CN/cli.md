@@ -144,7 +144,7 @@ Waiting for authorization…
 
 | 参数                 | 说明                                                   |
 | -------------------- | ------------------------------------------------------ |
-| `--json`             | stdout 只输出结果 JSON，Markdown 返回 `id` 和 `url`    |
+| `--json`             | stdout 只输出一份发布回执 JSON                         |
 | `--token`            | 发布 token，覆盖 `MOTE_TOKEN`                          |
 | `--auth-mode`        | 选择 `token`、`oauth` 或 `service`，不隐式回退         |
 | `--api`              | API 基础地址，覆盖 `MOTE_API_URL`                      |
@@ -177,7 +177,7 @@ https://mote.example.com/7Vk3mQ9x2NFaP4Ls
 
 stderr 不是终端时默认隐藏进度，可用 `--verbose` 将其写入日志。仅重定向 stdout 不会隐藏终端 stderr 上的进度。`--json` 抑制所有进度，即使同时使用 `--verbose`。扫描失败会输出错误，不显示内容摘要；上传失败不会输出 `Published`。
 
-机器输出（`--json`，stdout 上唯一的内容）：
+以下为未设置访问限制且未追踪的 Markdown 发布回执（`--json`）。
 
 ```json
 { "id": "7Vk3mQ9x2NFaP4Ls", "url": "https://mote.example.com/7Vk3mQ9x2NFaP4Ls" }
@@ -208,7 +208,7 @@ mote report.html --expires-at 2030-01-15T18:00:00+08:00
 
 ## 管理已有链接
 
-在[启用本人管理](deployment.md#本人管理接口)的实例上，用本人 OAuth 登录。通过 `mote access --help` 和 `mote site --help` 核对支持情况。v0.9.1 的发布选项仅限新建。文档使用发布回执的 `id`，站点用 `siteId`，遗失 ID 时在后台查询。更改分享设置无需源文件，也不会创建新版本。
+在[启用本人管理](deployment.md#本人管理接口)的实例上，用本人 OAuth 登录。通过 `mote access --help` 和 `mote site --help` 核对支持情况。npm 已发布的 `mote-cli@0.9.1` 仅支持在新建时设置子域名、密码和有效期。文档使用发布回执的 `id`，站点用 `siteId`，遗失 ID 时在后台查询。更改分享设置无需源文件，也不会创建新版本。
 
 ```sh
 mote access show site "$SITE_ID" --json
@@ -295,7 +295,7 @@ mote operation pending --json
 mote operation status "$OPERATION_ID" --json
 ```
 
-使用原登录身份。自托管实例另加 `--api "$API_ORIGIN"`。第一行只读本机所选实例的待核对记录，不登录、不联网。私有配置目录中仅存编号、实例、动作、创建时间及必要的项目和目标摘要。默认按发起时的工作目录记录项目，也可显式传入 `--project <root>`。给 `pending` 加同一选项可精确过滤。切勿直接选最近一条。
+使用原登录身份。自托管实例另加 `--api "$API_ORIGIN"`。第一行只读本机所选实例的待核对记录，不登录、不联网。私有配置目录中仅存编号、实例、动作、创建时间及必要的项目和目标摘要。默认按发起时的工作目录记录项目，也可显式传入 `--project <root>`。给 `pending` 加同一选项可精确过滤。若找不到本次记录，去掉筛选条件，查找本地 MCP 未标记项目的记录。查空不能证明发布失败，切勿直接选最近一条。
 
 | 查询退出码 | 含义                                  | 如何处理                                                                  |
 | ---------- | ------------------------------------- | ------------------------------------------------------------------------- |
@@ -375,7 +375,7 @@ CLI 解析 Markdown 的**抽象语法树（AST）**，收集本地图片引用�
 上传限额使用二进制单位：Markdown ≤ 2 MiB、每张图片 ≤ 10 MiB、文档包 ≤ 20 MiB、上传资产最多 50 个。数量按 CLI 去重后计算，远程图片不计入。字节值与服务端错误见[发布协议](../protocol.md#大小与数量限额)。
 
 发布在读取输入文档包前准备鉴权，不会打开浏览器。
-成功时，`--json` 向 stdout 写入只含 `id` 和 `url` 的 JSON 对象。
+Markdown 发布成功时，`--json` 向 stdout 写入一个包含 `id` 和 `url` 的 JSON 对象。设置了访问限制时还会返回 `access`，[已追踪的发布](#发布结果查询)还会返回 `operationId`。
 失败时，错误写入 stderr，退出码为 1。不要自动重试结果未知的发布。
 
 ## 故障排查

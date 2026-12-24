@@ -10,6 +10,10 @@ npm install -g mote-cli
 
 Requires Node.js 20.19.0 or newer.
 
+Check `mote --help` and `mote site --help` for the features in your installed package. The repository can be ahead of npm. When available, `mote site check` validates a build offline and `mote site link` associates a project with an existing Site locally.
+
+[Private drafts](https://github.com/flc1125/mote/blob/main/docs/cli.md#private-site-drafts) and [publication recovery](https://github.com/flc1125/mote/blob/main/docs/cli.md#recover-a-publication) also require support on the target instance. If a response is lost, check the original operation and avoid resubmitting while its outcome is unknown.
+
 ## Usage
 
 Log in to an Access-enabled instance and publish:

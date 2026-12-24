@@ -75,7 +75,7 @@ mote ./dist --site "$SITE_ID" --json
 ```json
 {
   "name": "publish_site",
-  "arguments": { "path": "/project/dist", "siteId": "<siteId>" }
+  "arguments": { "projectRoot": "/project", "path": "/project/dist", "siteId": "<siteId>" }
 }
 ```
 
