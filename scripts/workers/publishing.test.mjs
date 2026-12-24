@@ -31,7 +31,11 @@ it('keeps production Admin on its exact hostname alongside the Site wildcard', (
     r2_buckets: [{ binding: 'DOCUMENTS', bucket_name: 'mote-documents' }],
   });
   expect(site.routes).toEqual([{ pattern: '*.mote.pub/*', zone_name: 'mote.pub' }]);
-  expect(site.vars).toEqual({ MOTE_STORAGE_MODE: 'managed', MOTE_SITE_DOMAIN: 'mote.pub' });
+  expect(site.vars).toEqual({
+    MOTE_STORAGE_MODE: 'managed',
+    MOTE_SITE_DOMAIN: 'mote.pub',
+    MOTE_SITE_ALIASES: 'write',
+  });
   expect(site).not.toHaveProperty('secrets');
   expect(admin.routes).toEqual([{ pattern: 'admin.mote.pub/*', zone_name: 'mote.pub' }]);
   expect(admin).toMatchObject({
@@ -46,6 +50,7 @@ it('keeps production Admin on its exact hostname alongside the Site wildcard', (
   expect(admin.vars).toEqual({
     MOTE_STORAGE_MODE: 'managed',
     MOTE_SITE_DOMAIN: 'mote.pub',
+    MOTE_SITE_ALIASES: 'write',
     MOTE_ACCESS_HOSTNAME: 'admin.mote.pub',
     MOTE_ACCESS_ISSUER: targets.issuer,
     MOTE_ACCESS_AUD: targets.publishingWorkers.production.adminAud,
@@ -63,10 +68,12 @@ it('can prepare a read-only production Admin before enabling Site', () => {
   const fallback = publishingPlan(
     'production',
     { ...targets.publishingWorkers.production, adminMode: 'migrating', siteEnabled: false },
-    { ...targetFor('production').storage, sites: false },
+    { ...targetFor('production').storage, sites: false, aliases: 'off' },
   );
+  const vars = { ...admin.vars, MOTE_STORAGE_MODE: 'migrating' };
+  delete vars.MOTE_SITE_ALIASES;
   expect(fallback).toEqual({
-    admin: { ...admin, vars: { ...admin.vars, MOTE_STORAGE_MODE: 'migrating' } },
+    admin: { ...admin, vars },
     site: null,
   });
 });
@@ -79,7 +86,7 @@ it('keeps disabled production Workers out of the deployment plan', () => {
     siteEnabled: false,
   };
   expect(() => publishingPlan('production', off)).toThrow(/before the Site API/);
-  const storage = { ...targetFor('production').storage, sites: false };
+  const storage = { ...targetFor('production').storage, sites: false, aliases: 'off' };
   expect(publishingPlan('production', off, storage)).toEqual({ admin: null, site: null });
 });
 
@@ -93,6 +100,7 @@ it('keeps the test Admin managed and its Site disabled', () => {
     MOTE_SPACE_ID: 'mote-test',
   });
   expect(admin.vars).not.toHaveProperty('MOTE_ACCESS_PREVIOUS_HOSTNAME');
+  expect(admin.vars).not.toHaveProperty('MOTE_SITE_ALIASES');
   expect(admin.routes).toEqual([
     { pattern: 'admin.test.mote.pub/*', zone_name: 'mote.pub' },
     { pattern: 'admin.test.mote.pub', custom_domain: true },

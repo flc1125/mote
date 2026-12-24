@@ -15,6 +15,7 @@ routes = [{ pattern = "mote.pub/api/*", zone_name = "mote.pub" }]
 [vars]
 MOTE_STORAGE_MODE = "managed"
 MOTE_SITE_DOMAIN = "mote.pub"
+MOTE_SITE_ALIASES = "write"
 VIEWER_BASE_URL = "https://mote.pub"
 MOTE_AUTH_MODE = "cloudflare-access"
 # Production Access application; these identifiers are not credentials.

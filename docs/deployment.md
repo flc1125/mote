@@ -98,7 +98,7 @@ The generator checks the repository configuration only. Verify DNS, TLS, Access,
 
 ### Site subdomains
 
-The repository leaves custom subdomains off by default. No extra route is needed on an instance that already serves Sites on a proxied wildcard with valid HTTPS. Recheck wildcard coverage, exact routes and authentication cookie scope before rollout. Keep your existing service names reserved.
+Production enables custom subdomains on `mote.pub`. The `access-test` environment keeps Site publishing disabled. Other installations opt in explicitly. No extra route is needed on an instance that already serves Sites on a proxied wildcard with valid HTTPS. Recheck wildcard coverage, exact routes and authentication cookie scope before rollout. Keep your existing service names reserved.
 
 1. Back up D1 and apply migrations through `0005_site_aliases.sql`. No Site or R2 backfill is needed. Upgrade the readers, API and Admin cleanup code before allowing writes.
 2. In the environment's `storage` settings in `scripts/workers/targets.json`, set `aliases` to `read` with `sites: true`. Optional `reservedSubdomains` is an array of additional lowercase labels. Mirror the mode in the matching API Wrangler vars under `MOTE_SITE_ALIASES` and the nonempty list as comma-separated `MOTE_RESERVED_SUBDOMAINS`. The Site and Admin generators use these same settings. Deploy Site first, then Admin and API.
