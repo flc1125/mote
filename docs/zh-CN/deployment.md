@@ -51,7 +51,9 @@
 
 ## 托管模式上线检查
 
-生产 API 和 Viewer 已切换到 `managed`，共用 D1 数据库 `mote-catalog` 和私有 R2 桶 `mote-documents`。历史 Markdown 的 URL 和 R2 路径保持不变。Viewer 已关闭执行前缓存，每次读取文档和附件前都会查询索引。API 通过 `MOTE_PUBLISHERS` 密钥映射本人身份。生产 Admin 和 Site 暂未启用。
+生产 API 和 Viewer 已切换到 `managed`，共用 D1 数据库 `mote-catalog` 和私有 R2 桶 `mote-documents`。历史 Markdown 的 URL 和 R2 路径保持不变。Viewer 已关闭执行前缓存，每次读取文档和附件前都会查询索引。API 通过 `MOTE_PUBLISHERS` 密钥映射本人身份。
+
+[生产后台](https://admin.mote.pub/) 使用只读模式（`adminMode: "migrating"`）。独立的 Cloudflare Access 应用仅允许本人登录。登录后可以搜索生产发布记录、查看详情和复制链接。完成缓存撤回验证后再开启管理写入。Site 仍关闭。
 
 `access-test` 的 API、Viewer 和 Admin 已切换到 `managed`，共用 `mote-test-catalog` 和 `mote-test-documents`。Admin 和 Site 保留本地开发配置。两个环境都未启用 Site。在仓库根目录执行 `pnpm --filter @mote/site --filter @mote/admin build`，分别验证本地、测试和生产配置。日志标有 `(simulation)` 时，对应 Worker 尚未启用，构建使用临时绑定。此时准备命令会拒绝生成部署文件。
 
