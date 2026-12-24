@@ -18,6 +18,7 @@ MOTE_STORAGE_MODE = "managed"
 MOTE_SITE_DOMAIN = "mote.pub"
 MOTE_SITE_ALIASES = "write"
 MOTE_ACCESS_WRITES = "enabled"
+MOTE_MANAGEMENT_MODE = "write"
 VIEWER_BASE_URL = "https://mote.pub"
 MOTE_AUTH_MODE = "cloudflare-access"
 # Production Access application; these identifiers are not credentials.
