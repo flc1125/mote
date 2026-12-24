@@ -2,7 +2,7 @@
 
 [简体中文](zh-CN/cli.md)
 
-The `mote` CLI publishes a local Markdown file and prints its URL. Builds from this branch also support [static sites](#static-sites) on instances that enable them.
+Use `mote` to publish Markdown or [static sites](#static-sites) and print the resulting URL. The same package includes a [local MCP server](mcp.md#local-mcp-stdio).
 
 Use an Access-enabled deployment for OAuth/service authentication. See [authentication](authentication.md) for setup, secure storage and mode selection, and the [changelog](../CHANGELOG.md) for version-specific upgrade notes.
 
@@ -35,6 +35,10 @@ Verify:
 ```bash
 mote --help
 ```
+
+## Local MCP server
+
+Run `mote login` in a terminal. Configure your MCP client to run `mote` with `["mcp"]` as its arguments. The process uses stdio and reads the same configuration and credentials as the CLI. Set any overrides in the client environment. Run `mote mcp --help` for usage. To publish a directory named `mcp`, use `mote ./mcp` or `mote publish mcp`.
 
 ## Configuration
 
@@ -190,7 +194,7 @@ URL=$(mote report.md --json | jq -r .url)
 
 ## Static sites
 
-Use a CLI built from this source tree and a managed instance with Site publishing enabled. Omit `--site` to create a site with a random hostname and version 1. To keep that URL, use the `siteId` from the first result with `--site` on subsequent uploads.
+Use a managed instance with Site publishing enabled. Omit `--site` to create a site with a random hostname and version 1. To keep that URL, use the `siteId` from the first result with `--site` on subsequent uploads.
 
 ```bash
 mote report.html

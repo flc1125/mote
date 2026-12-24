@@ -1,12 +1,14 @@
 # mote-cli
 
-> **Mote = Markdown in, URL out.** Publish Markdown as browser-readable web pages with hard-to-guess URLs.
+Publish Markdown, HTML or a static site with `mote`. Start a local MCP server with `mote mcp`.
 
 ## Install
 
 ```bash
 npm install -g mote-cli
 ```
+
+Requires Node.js 20.19.0 or newer.
 
 ## Usage
 
@@ -37,7 +39,31 @@ https://mote.example.com/7Vk3mQ9x2NFaP4Ls
 
 Local images referenced by Markdown or supported HTML are uploaded automatically (deduplicated, opaque URLs). In a terminal, publishing shows scanning progress and a content summary on stderr before uploading. Use `--verbose` to include progress in redirected logs, `--json` for machine-readable output without progress, `--no-assets` to skip local-image uploads while retaining their references, and `--help` for everything else.
 
-Every publish creates a new URL. Stored Markdown and uploaded assets are immutable; presentation can change with Viewer updates, and remote images remain dependent on their hosts. Anyone with the URL can read the document. Availability depends on the instance and its storage remaining operational.
+Each Markdown publication gets a new URL. Stored Markdown and uploaded assets are immutable. Anyone with the URL can read the document while it is active.
+
+## Static sites
+
+On a Site-enabled instance, publish a single HTML file as `index.html` or a complete build directory with a root `index.html`. Scripts can run in the browser. Review the files before publishing.
+
+```bash
+mote ./dist --json
+# Save the returned siteId as SITE_ID to update that site.
+mote ./dist --site "$SITE_ID" --json
+```
+
+An update replaces the entire site at the same URL. Keep the URL private. To publish a directory named `mcp`, use `mote ./mcp`.
+
+## Local MCP
+
+Run `mote login` in a terminal, then configure your MCP client to launch the installed command over stdio. The server shares the CLI login and can publish Markdown, HTML and local directories.
+
+```json
+{
+  "mcpServers": {
+    "mote": { "command": "mote", "args": ["mcp"] }
+  }
+}
+```
 
 Full documentation: [github.com/flc1125/mote](https://github.com/flc1125/mote) — [CLI reference](https://github.com/flc1125/mote/blob/main/docs/cli.md) · [Self-hosting](https://github.com/flc1125/mote/blob/main/docs/self-hosting.md) · [MCP](https://github.com/flc1125/mote/blob/main/docs/mcp.md)
 

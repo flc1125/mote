@@ -18,10 +18,70 @@ describe('run — argument handling', () => {
     const help = capture();
     expect(await run(['--help'], help.io, { env: {} })).toBe(0);
     expect(help.out.join()).toContain('mote <markdown-file>');
+    expect(help.out.join()).toContain('mote mcp');
 
     const version = capture();
     expect(await run(['--version'], version.io, { env: {} })).toBe(0);
     expect(version.out).toEqual([packageJson.version]);
+  });
+
+  it('starts stdio before resolving publishing credentials and leaves stdout to MCP', async () => {
+    const { io, out, err } = capture();
+    let started = 0;
+    const code = await run(['mcp'], io, {
+      env: { MOTE_AUTH_MODE: 'invalid' },
+      startMcp: async () => {
+        started++;
+      },
+    });
+    expect({ code, started, out, err }).toEqual({ code: 0, started: 1, out: [], err: [] });
+  });
+
+  it('rejects extra mcp arguments without starting stdio or publishing a directory', async () => {
+    for (const args of [
+      ['mcp', 'README.md'],
+      ['mcp', '--json'],
+      ['--api', 'https://example.org', 'mcp'],
+      ['mcp', '--site', 'b'.repeat(20)],
+    ]) {
+      const { io, err, out } = capture();
+      const code = await run(args, io, {
+        env: { MOTE_AUTH_MODE: 'invalid' },
+        startMcp: async () => {
+          throw new Error('unexpected stdio start');
+        },
+      });
+      expect(code).toBe(1);
+      expect(err.join()).toContain('usage: mote mcp');
+      expect(out).toEqual([]);
+    }
+  });
+
+  it('shows MCP help and version without connecting a transport', async () => {
+    for (const [flag, text] of [
+      ['--help', 'stdio'],
+      ['--version', packageJson.version],
+    ] as const) {
+      const { io, out, err } = capture();
+      expect(await run(['mcp', flag], io, { env: {} })).toBe(0);
+      expect(out.join()).toContain(text);
+      expect(err).toEqual([]);
+    }
+  });
+
+  it('accepts explicit publication paths named mcp', async () => {
+    for (const args of [['publish', 'mcp'], ['./mcp']]) {
+      const { io, err } = capture();
+      const code = await run(args, io, {
+        env: {},
+        configPath: '/nonexistent/config.json',
+        startMcp: async () => {
+          throw new Error('unexpected stdio start');
+        },
+      });
+      expect(code).toBe(1);
+      expect(err.join()).toMatch(/no publish token/);
+    }
   });
 
   it('fails without a file argument', async () => {

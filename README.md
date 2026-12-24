@@ -84,7 +84,7 @@ Point your agent at the remote MCP endpoint — on Access-enabled instances it a
 }
 ```
 
-The [MCP guide](docs/mcp.md) covers text tools and the local stdio tools for files and directories.
+For local files and directories, configure the MCP client with `"command": "mote"` and `"args": ["mcp"]`. The [MCP guide](docs/mcp.md) covers all five local tools and the remote text tools.
 
 ### Skill
 
@@ -98,12 +98,12 @@ The skill drives the CLI or MCP tools — details: [docs/skill.md](docs/skill.md
 
 ## 🌐 Static sites
 
-Use the [source CLI](docs/cli.md) with a configured, Site-enabled instance. Check your deployed version and the remote MCP tool list before use. These examples assume a built CLI at the repository root.
+Use the installed [CLI](docs/cli.md) with a Site-enabled instance. Publish the build directory, then use the returned site ID for updates.
 
 ```bash
-node apps/cli/dist/cli.js ./dist --json
+mote ./dist --json
 # Set SITE_ID to the returned siteId when replacing this site.
-node apps/cli/dist/cli.js ./dist --site "$SITE_ID" --json
+mote ./dist --site "$SITE_ID" --json
 ```
 
 A single HTML file becomes `index.html`. To include local resources, publish the entire build directory with a root `index.html`. Scripts run as supplied. Review the files before sharing. Each update replaces the whole snapshot at the same URL, counting every path including the entry. The owner can manage links and roll back versions in Admin. Uploads stay in the CLI or MCP.
