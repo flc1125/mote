@@ -14,6 +14,7 @@ import MarkdownIt from 'markdown-it';
 import { expect, it, vi } from 'vitest';
 import { run } from '../../apps/cli/src/run.ts';
 import { managementCall, managementTools } from '../../packages/protocol/src/management.ts';
+import { draftTools, draftCall, saveHtmlDraftTool } from '../../packages/protocol/src/drafts.ts';
 import { checkDocuments } from './documents.mjs';
 
 const source = new URL('../../skills/mote/', import.meta.url);
@@ -180,6 +181,65 @@ it.each([
     expect(manifest.access).toEqual(
       creating ? { passwordMode: 'pending', expiresIn: '7d' } : undefined,
     );
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+it('keeps the Skill draft commands and tool names aligned with the owner interfaces', async () => {
+  const examples = guideTokens('sites')
+    .flatMap((t) => t.children ?? [])
+    .filter((t) => t.type === 'code_inline')
+    .map((t) => t.content);
+  for (const tool of [...draftTools, saveHtmlDraftTool, { name: 'save_site_draft' }])
+    expect(examples).toContain(tool.name);
+  const examplesForDraft = examples.filter((value) =>
+    /^mote (?:\.\/dist .*--draft |site (?:drafts|promote|discard) )/.test(value),
+  );
+  expect(examplesForDraft).toHaveLength(4);
+  const root = mkdtempSync(join(tmpdir(), 'mote-example-draft-'));
+  try {
+    writeFileSync(join(root, 'index.html'), '<h1>draft</h1>');
+    for (const example of examplesForDraft) {
+      const args = example
+        .split(' ')
+        .slice(1)
+        .map((v) => (v === '"$SITE_ID"' ? siteId : v === './dist' ? root : v));
+      const change = ['promote', 'discard'].includes(args[1]);
+      if (change) args.push('--if-revision', '13', '--yes', '--json');
+      const fetchImpl = vi.fn();
+      const stderr = vi.fn();
+      const code = await run(
+        args,
+        { stdout: vi.fn(), stderr },
+        {
+          interactive: false,
+          fetchImpl,
+          env: { MOTE_API_URL: api, MOTE_AUTH_MODE: 'token', MOTE_TOKEN: 'fixture-only' },
+          configPath: join(root, 'no-config.json'),
+        },
+      );
+      expect(code).toBe(1);
+      expect(JSON.parse(stderr.mock.calls[0][0])).toMatchObject({ error: { code: 'FORBIDDEN' } });
+      expect(fetchImpl).not.toHaveBeenCalled();
+    }
+    const call = JSON.parse(
+      markdown
+        .parse(readFileSync(new URL('../../docs/mcp.md', source), 'utf8'), {})
+        .find(
+          (t) =>
+            t.type === 'fence' && t.info === 'json' && t.content.includes('"promote_site_draft"'),
+        ).content,
+    );
+    const tool = draftTools.find((t) => t.name === call.name);
+    expect(draftCall(tool, call.arguments)).toEqual({
+      action: 'promote-draft',
+      kind: 'site',
+      id: siteId,
+      deploymentId: 'b'.repeat(20),
+      version: 5,
+      revision: 13,
+    });
   } finally {
     rmSync(root, { recursive: true, force: true });
   }

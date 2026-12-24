@@ -89,6 +89,8 @@ export const managementErrors = {
   FORBIDDEN: 'Owner management is unavailable for this identity or instance. Check Admin.',
   TARGET_UNAVAILABLE: 'The requested publication is unavailable.',
   MANAGEMENT_UNAVAILABLE: 'This instance does not support management. Check Admin.',
+  DRAFT_STALE:
+    'The live Site changed after this draft was saved. Review the current version and save a new draft.',
   REVISION_CONFLICT: 'Settings changed. Read the latest settings before confirming again.',
   SUBDOMAIN_UNAVAILABLE: 'That subdomain is unavailable. Choose another name.',
   STATE_CONFLICT: 'This action is unavailable in the current state. Check the settings.',

@@ -58,6 +58,22 @@ export function aliasVars(storage) {
       : {}),
   };
 }
+export function draftVars(storage, preview = false) {
+  const { drafts = 'off' } = storage;
+  assert(['off', 'read', 'write'].includes(drafts), 'Unknown Site draft mode');
+  if (drafts === 'off') return {};
+  assert(
+    storage.sites === true && ['read', 'write'].includes(storage.management),
+    'Drafts require Site publishing and owner management',
+  );
+  // Each prepared Site build rejects grants issued before it was prepared.
+  // Re-enabling the same mode cannot revive an old session or unused ticket.
+  return {
+    MOTE_SITE_DRAFTS: drafts,
+    ...(preview ? { MOTE_SITE_DRAFTS_EPOCH: String(Date.now()) } : {}),
+  };
+}
+
 export function accessVars(storage) {
   const writes = storage.accessWrites ?? false;
   assert(typeof writes === 'boolean', 'Explicit publication access switch required');
@@ -150,6 +166,7 @@ export function expectedConfig(component, environment, target = targetFor(enviro
             MOTE_STORAGE_MODE: mode,
             ...(storage.sites ? { MOTE_SITE_DOMAIN: target.hostname } : {}),
             ...aliasVars(storage),
+            ...draftVars(storage),
             ...access,
             ...(management === 'off' ? {} : { MOTE_MANAGEMENT_MODE: management }),
             VIEWER_BASE_URL: `https://${target.hostname}`,

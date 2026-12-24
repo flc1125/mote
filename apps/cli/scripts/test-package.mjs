@@ -70,6 +70,13 @@ try {
       throw new Error(`published ${field} contain workspace references`);
     }
   }
+  const dist = join(installedPackageDir, 'dist');
+  for (const path of await readdir(dist, { recursive: true })) {
+    if (!path.endsWith('.d.ts')) continue;
+    const declaration = await readFile(join(dist, path), 'utf8');
+    if (/['"](?:@mote\/|zod['"/])/.test(declaration))
+      throw new Error('Published declarations reference unpublished workspace types: ' + path);
+  }
 
   const bin = join(installDir, 'node_modules', '.bin', platform === 'win32' ? 'mote.cmd' : 'mote');
   await access(bin);
@@ -80,6 +87,13 @@ try {
   await execFileAsync(bin, ['--help']);
   for (const group of ['site', 'access']) {
     const { stdout } = await execFileAsync(bin, [group, '--help'], { cwd: installDir });
+    if (
+      group === 'site' &&
+      !['--draft', 'site drafts', 'site promote', 'site discard'].every((flag) =>
+        stdout.includes(flag),
+      )
+    )
+      throw new Error('Installed CLI did not expose site drafts');
     if (
       ![
         'site subdomain',

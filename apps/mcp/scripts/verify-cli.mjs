@@ -24,9 +24,12 @@ export async function verifyMcpCommand(command, cwd, version) {
       'check_site_files',
       'check_site_subdomain',
       'clear_publication_expiry',
+      'discard_site_draft',
       'get_publication_settings',
       'get_site_link',
       'link_site',
+      'list_site_drafts',
+      'promote_site_draft',
       'publish_html',
       'publish_html_file',
       'publish_html_file_with_access',
@@ -40,6 +43,8 @@ export async function verifyMcpCommand(command, cwd, version) {
       'remove_publication_password',
       'remove_site_subdomain',
       'revoke_publication_sessions',
+      'save_html_draft',
+      'save_site_draft',
       'set_publication_expiry',
       'set_publication_password',
       'set_site_subdomain',
@@ -57,6 +62,7 @@ export async function verifyMcpCommand(command, cwd, version) {
         'check_site_subdomain',
         'get_site_link',
         'check_site_files',
+        'list_site_drafts',
       ].includes(tool.name);
       assert.equal(tool.annotations?.readOnlyHint, readOnly, tool.name);
       assert.equal(tool.inputSchema.properties?.password, undefined, tool.name);
@@ -66,6 +72,14 @@ export async function verifyMcpCommand(command, cwd, version) {
         assert.ok(
           tool.inputSchema.required?.includes(tool.name === 'link_site' ? 'siteId' : 'ifSiteId'),
         );
+      } else if (tool.name.startsWith('save_')) {
+        assert.ok(tool.inputSchema.required?.includes('siteId'));
+        assert.ok(
+          tool.inputSchema.required?.includes(tool.name === 'save_site_draft' ? 'path' : 'html'),
+        );
+        assert.ok(tool.outputSchema?.required?.includes('previewUrl'));
+        assert.equal(tool.outputSchema?.properties?.url, undefined);
+        assert.equal(tool.outputSchema?.properties?.customUrl, undefined);
       } else if (!readOnly) assert.ok(tool.inputSchema.required?.includes('revision'), tool.name);
     }
     const projectRoot = join(cwd, 'project');

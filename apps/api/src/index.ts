@@ -9,6 +9,7 @@ import {
   PUBLISH_PATH,
   SITE_PUBLISH_PATH,
   deploymentSiteId,
+  draftSiteId,
   type PublishResponse,
 } from '@mote/protocol';
 
@@ -89,9 +90,11 @@ async function handleRequest(
   }
 
   const siteId = deploymentSiteId(pathname);
+  const draftTarget = draftSiteId(pathname);
   const siteRequest = pathname === SITE_PUBLISH_PATH || siteId !== undefined;
   if (
     !siteRequest &&
+    draftTarget === undefined &&
     pathname !== MANAGEMENT_PATH &&
     pathname !== PUBLISH_PATH &&
     pathname !== '/api/mcp' &&
@@ -128,6 +131,9 @@ async function handleRequest(
     (siteRequest || pathname === PUBLISH_PATH || pathname === '/api/mcp') &&
     (accessFields.some((field) => searchParams.has(field)) ||
       searchParams.has('subdomain') ||
+      searchParams.has('draft') ||
+      searchParams.has('drafts') ||
+      searchParams.has('deploymentId') ||
       searchParams.has('siteId') ||
       searchParams.has('siteID'))
   )
@@ -148,8 +154,8 @@ async function handleRequest(
           aliases: aliasPolicy(env),
         }
       : undefined;
-  if (pathname === MANAGEMENT_PATH)
-    return handleManagement(request, managementScope(env, publisher, target, url));
+  if (pathname === MANAGEMENT_PATH || draftTarget !== undefined)
+    return handleManagement(request, managementScope(env, publisher, target, url), draftTarget);
   if (siteRequest) {
     if (request.method !== 'POST')
       return new Response(null, { status: 405, headers: { ...JSON_HEADERS, Allow: 'POST' } });

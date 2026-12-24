@@ -264,6 +264,33 @@ documents/{document-id}/
 
 参数错误返回 400，未认证或无权返回 401 或 403。目标不存在、已删除或跨空间统一为 404 `TARGET_UNAVAILABLE`。409 可为 `REVISION_CONFLICT`、`SUBDOMAIN_UNAVAILABLE` 或 `STATE_CONFLICT`。服务端错误、断线或回执不符时按 `RESULT_UNKNOWN` 处理，只读核对后再决定是否继续。旧版服务未提供此路由时不能据此判断原链接已删除。
 
+## Site 草稿
+
+草稿仅面向已有正式版的 managed Site，需启用[本人草稿权限](zh-CN/deployment.md#site-私有草稿)。`POST /api/v1/sites/<siteId>/drafts` 使用完整 Site multipart 快照。先验身份、空间和活动站点，再读正文。只接收 `version`、`entry` 和 `files` 的上传清单。拒绝查询参数、别名和创建时的保护选项。沿用 Site 上传限制，上传超限返回 413。示例为 HTTP 201 的响应，所有 ID 和域名均为虚构值。
+
+```json
+{
+  "status": "draft",
+  "siteId": "aaaaaaaaaaaaaaaaaaaa",
+  "deploymentId": "bbbbbbbbbbbbbbbbbbbb",
+  "version": 5,
+  "baseVersion": 4,
+  "liveVersion": 4,
+  "revision": 13,
+  "previewUrl": "https://admin.mote.example/#draft=cccccccccccccccccccc"
+}
+```
+
+查询及变更使用 `POST /api/v1/management`，仍限 8 KiB JSON，越界或参数非法均返回 400。公共字段为 `kind: "site"`、`id`（原始站点 ID）和以下 `action`。成功均返回 HTTP 200。
+
+| 动作            | 附加字段                                   | 响应                                                                                                                                                                                            |
+| --------------- | ------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `list-drafts`   | 可选 `before`，不包含该版本                | `status: "drafts"`、当前地址及访问状态、`liveVersion`、`revision`、最多 20 条倒序 `items` 和 `nextBefore`。每条含基准版本、文件统计、保存时间、过时标记、可用操作、清理状态，允许时另有本人入口 |
+| `promote-draft` | `deploymentId`、`version`、`revision`      | `status: "live"`、同一部署及版本、原始地址、可选别名地址、修订号、`access`、`expired`                                                                                                           |
+| `discard-draft` | 上述三个字段和相同的 `confirmDeploymentId` | `status: "discarded"`、站点和部署 ID、版本、修订号及 `cleanupPending`                                                                                                                           |
+
+目标不存在或跨空间返回 404。409 中 `REVISION_CONFLICT` 要求重新核对，`DRAFT_STALE` 表示正式版本曾切换，`STATE_CONFLICT` 表示版本、状态或文件完整性检查未通过。保存、上线和丢弃均不会自动重试。缺少回执时只读核对草稿列表与 Admin 历史。参见 [MCP 工具](mcp.md#private-site-drafts)。
+
 ## MCP 发布
 
 `POST /api/mcp` 先鉴权，再读取 JSON-RPC。通过 `tools/list` 查询可用工具。远程始终支持 `publish_markdown`。API 在 `managed` 模式下启用 Site 且域名与 Viewer 地址一致时，另提供 `publish_html`。参数为非空 `html` 文本和可选的 `siteId`，禁止传入本地路径字段。开放别名写入时还可在 `params.arguments` 中传新建专用的 `subdomain`，与 `siteId` 互斥。省略 ID 表示新建，指定 ID 表示整站替换为单个 `index.html`。

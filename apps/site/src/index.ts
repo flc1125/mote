@@ -8,9 +8,12 @@ import {
   type StorageBindings,
 } from '@mote/storage';
 import { siteRoute } from './route.js';
+import { draftRoute } from './drafts.js';
 
 export interface SiteBindings extends StorageBindings, AliasBindings {
   MOTE_SITE_DOMAIN?: string;
+  MOTE_SITE_DRAFTS?: string;
+  MOTE_SITE_DRAFTS_EPOCH?: string;
   DOCUMENTS: R2Bucket;
 }
 
@@ -36,7 +39,22 @@ async function serve(request: Request, env: SiteBindings) {
     !env.DOCUMENTS
   )
     return unavailable();
-  if (request.method === 'POST' && new URL(request.url).pathname === EXCHANGE)
+  const url = new URL(request.url);
+  // Reserve every draft label before the reader exchange and alias routes.
+  if (url.hostname.startsWith('v-d-')) {
+    if (env.MOTE_SITE_DRAFTS !== 'read' && env.MOTE_SITE_DRAFTS !== 'write') return missing();
+    const epoch = Number(env.MOTE_SITE_DRAFTS_EPOCH);
+    if (!Number.isSafeInteger(epoch) || epoch <= 0) return missing();
+    const result = await draftRoute(request, env.CATALOG, domain, epoch);
+    if (!result) return missing();
+    if (result.cookie !== undefined)
+      return new Response(null, {
+        status: 303,
+        headers: { ...headers, 'Set-Cookie': result.cookie, Location: '/' },
+      });
+    return serveFile(request, env.DOCUMENTS, result.deployment, result.path, true);
+  }
+  if (request.method === 'POST' && url.pathname === EXCHANGE)
     return exchange(env.CATALOG, request, domain);
   const aliases = aliasPolicy(env);
   const route = siteRoute(request, domain, aliases);
@@ -58,19 +76,35 @@ async function serve(request: Request, env: SiteBindings) {
     /\.html?$/i.test(route.path),
   );
   if (denied) return denied.status === 404 ? missing() : denied;
-  const manifest = await readSnapshotManifest(env.DOCUMENTS, deployment);
+  return serveFile(
+    request,
+    env.DOCUMENTS,
+    deployment,
+    route.path,
+    deployment.policy?.access_mode === 'password',
+  );
+}
+
+async function serveFile(
+  request: Request,
+  bucket: R2Bucket,
+  deployment: { siteId: string; deploymentId: string; prefix: string },
+  path: string,
+  sameOrigin: boolean,
+) {
+  const manifest = await readSnapshotManifest(bucket, deployment);
   if (!manifest) return missing();
-  const file = manifest.files.find((item) => item.path === route.path);
+  const file = manifest.files.find((item) => item.path === path);
   if (!file) return missing();
 
   // Never use user-controlled headers or return the bucket's metadata.
   const key = deployment.prefix + 'files/' + file.path;
   let body: ReadableStream<Uint8Array> | null = null;
   if (request.method === 'HEAD') {
-    const metadata = await env.DOCUMENTS.head(key);
+    const metadata = await bucket.head(key);
     if (metadata?.size !== file.size) return missing();
   } else {
-    const object = await env.DOCUMENTS.get(key);
+    const object = await bucket.get(key);
     if (!object) return missing();
     if (object.size !== file.size) {
       await object.body.cancel();
@@ -82,9 +116,7 @@ async function serve(request: Request, env: SiteBindings) {
   return new Response(body, {
     headers: {
       ...headers,
-      ...(deployment.policy?.access_mode === 'password'
-        ? { 'Cross-Origin-Resource-Policy': 'same-origin' }
-        : {}),
+      ...(sameOrigin ? { 'Cross-Origin-Resource-Policy': 'same-origin' } : {}),
       'Content-Type':
         type.startsWith('text/') || type === 'application/json' ? type + '; charset=utf-8' : type,
       'Content-Length': String(file.size),

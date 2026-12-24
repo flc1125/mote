@@ -70,6 +70,8 @@ export async function siteVersions(env: AdminBindings, owner: Owner, input: Inpu
     j.id jobId,j.state jobState,j.attempts
     FROM publications p JOIN sites s ON p.kind=s.kind AND s.site_id=p.public_id
     LEFT JOIN deployments d ON d.site_id=s.site_id AND d.state IN ('committed','deleting') AND (? IS NULL OR d.version<?)
+      AND NOT EXISTS (SELECT 1 FROM operations x WHERE d.state='deleting' AND x.publication_id=p.id AND x.action='discard-draft'
+        AND x.result='pending' AND x.previous_version=d.deployment_id)
     LEFT JOIN operations o ON d.state='deleting' AND o.publication_id=p.id AND o.action='delete-version'
       AND o.previous_version=d.deployment_id AND o.result='pending'
     LEFT JOIN cleanup_jobs j ON j.operation_id=o.operation_id

@@ -127,6 +127,16 @@ node scripts/workers/prepare.mjs site production && pnpm --filter @mote/site exe
 
 暂停写入时两处改回 `"read"`，完全关闭时移除两项配置。保留读者校验和已经生效的设置。待设密内容可在后台完成设密。
 
+## Site 私有草稿
+
+默认关闭。每个环境单独评审。使用隔离存储和明确获准的非敏感样本。
+
+1. 备份 D1 并演练恢复。在 0006 后应用 `packages/storage/migrations/0007_site_drafts.sql`，核对存量指针、别名、读者设置和历史预览。无需重写 R2。保持草稿关闭，先升级所有 API、Admin、Site 实例。直接更新和回滚都须递增 `live_generation`，整站删除须等待草稿写入结束。
+2. 核实托管存储、Site 已启用、后台精确路由、通配 HTTPS、本人独立 Access 和 API 对 `/api/v1/sites/*`、`/api/v1/management` 的保护。检查预览主机不会收到 API 和后台凭据。仅 HTTP 无法验收本人预览。
+3. 在 `scripts/workers/targets.json` 对应环境的 `storage` 中设 `drafts: "read"`，在 API 对应 Wrangler 配置的 `MOTE_SITE_DRAFTS` 同步填写。`management` 至少为 `read`。API 取两项权限交集，Admin 独立核对本人和托管模式。按 Site、Admin、API 的顺序生成配置并部署。每次生成 Site 配置时自动写入 UTC 毫秒值 `MOTE_SITE_DRAFTS_EPOCH`，此前签发的票据和会话失效。重新开启或回退时必须重新生成配置，不能复用旧部署产物。
+4. 在隔离的测试存储中为测试所有者预置一份用后可删除的草稿，包括 D1 目录记录和 R2 对象。保持草稿模式为 `read`，生产环境继续关闭草稿功能。在真实 HTTPS 浏览器中验证本人定位、预览交接、匿名访问 HTML 和资源及 HEAD 均被拒绝、停用测试站点后撤回预览。测试环境单独获批后，才能通过共享草稿模式为 Admin 和 API 开启 `write`。API 写入还需本人管理写权限。验收两份草稿与原地址互不影响、上线不重传、旧草稿阻止上线、丢弃及清理。
+5. 暂停写入时，将 API 和 Admin 的草稿模式切回 `read`，本人仍可从后台完成已受理的清理。需要撤销预览时同时关闭 Site 上的草稿开关。尚有草稿或任务时保留兼容写入器和清理器，防止遗漏正式变更或在途草稿。
+
 ## Markdown 发布检查清单
 
 Markdown 语法或阅读交互变更使用以下清单。版本差异与升级说明集中在

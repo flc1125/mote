@@ -4,6 +4,7 @@ import { dirname, join, relative } from 'node:path';
 import {
   aliasVars,
   accessVars,
+  draftVars,
   expectedConfig,
   root,
   targetFor,
@@ -86,6 +87,7 @@ export function publishingPlan(
       MOTE_STORAGE_MODE: adminMode,
       MOTE_SITE_DOMAIN: target.hostname,
       ...aliasVars(storage),
+      ...draftVars(storage, role === 'site'),
     },
   });
   const admin = base('admin');

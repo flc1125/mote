@@ -288,6 +288,22 @@ mote site status --json
 
 Keep `.mote/site.json` private. Its four fields are `schemaVersion`, API origin, Site ID and relative directory. A separate local confirmation under the Mote configuration directory binds those values to this project root. Mote checks Git tracking and ignore rules and writes a local `.mote/.gitignore` only when creating the metadata directory. If Git reports a conflict, resolve tracking or ignore rules before continuing. Do not commit the record or use its API value to switch accounts. An invalid record or an instance mismatch stops the operation.
 
+## Private Site drafts
+
+On an instance with [draft support enabled](deployment.md#private-site-drafts), sign in with owner OAuth. Check `mote site --help` for these source-build commands. Start with a verified Site ID and review the complete output directory, including scripts and external requests.
+
+```sh
+mote site check ./dist --json
+mote ./dist --site "$SITE_ID" --draft --json
+mote site drafts "$SITE_ID" --json
+```
+
+Saving uploads one snapshot to an existing active Site. Readers still see `liveVersion`. Open the returned Admin `previewUrl` as the owner and approve the preview. If login loses the selection, open the draft in the Site details. Preview access lasts up to 15 minutes. A single HTML file also works, but promoting it replaces the entire Site with that page. Markdown, new Sites, subdomains and access options cannot be combined with `--draft`.
+
+The list shows up to 20 drafts, newest version first. Use `--before <nextBefore>` for older pages. Choose the version you reviewed. For example, if that version is 5, run `mote site promote "$SITE_ID" --version 5`. To permanently remove an unpublished version instead, run `mote site discard "$SITE_ID" --version 5`. The two commands prompt for confirmation. Automation must also pass `--if-revision <revision> --yes --json` with the reviewed list revision. The CLI resolves the deployment ID at that revision and sends no files.
+
+Promotion keeps the original address, alias, password and expiration. Expired and pending shares remain unreadable. A live update, rollback or promotion makes previous drafts stale, even after a rollback to their base version. Review the current content before saving a new draft. If a receipt is lost, inspect the draft list and Admin history before taking further action. Continue pending file cleanup in Admin.
+
 ## Static sites
 
 Use a managed instance with Site publishing enabled. Omit `--site` to create a site with a random hostname and version 1. To keep that URL, use the `siteId` from the first result with `--site` on subsequent uploads.

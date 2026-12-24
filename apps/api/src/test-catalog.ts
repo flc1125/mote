@@ -27,3 +27,24 @@ export async function managedEnv() {
     CATALOG: db,
   };
 }
+
+export const ownerEnv = async () => ({
+  ...(await managedEnv()),
+  VIEWER_BASE_URL: 'https://mote.pub',
+  MOTE_SITE_DOMAIN: 'mote.pub',
+  MOTE_AUTH_MODE: 'cloudflare-access',
+  MOTE_STORAGE_MODE: 'managed',
+  MOTE_ACCESS_WRITES: 'enabled',
+  MOTE_SITE_ALIASES: 'write',
+  MOTE_MANAGEMENT_SUBJECT: 'fixture-owner',
+  MOTE_MANAGEMENT_MODE: 'write',
+  MOTE_PUBLISHERS: JSON.stringify({
+    spaceId: 'personal',
+    actors: {
+      'user:fixture-owner': 'alice',
+      'service:fixture-owner': 'machine',
+      token: 'static',
+      'user:other': 'bob',
+    },
+  }),
+});

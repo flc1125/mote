@@ -9,6 +9,7 @@ export function page(
   writable: boolean,
   aliases: AliasPolicy,
   accessWritable = false,
+  draftMode: 'off' | 'read' | 'write' = 'off',
 ) {
   return `<!doctype html>
 <html lang="zh-CN"><head>
@@ -17,7 +18,7 @@ export function page(
 <title>发布库 · Mote</title>
 <link rel="icon" href="data:image/svg+xml,${encodeURIComponent(ICON_SVG)}">
 <style nonce="${nonce}">${TOKENS_CSS}${BASE_CSS}${styles}</style></head>
-<body data-writable="${writable}" data-aliases="${aliases.writable && writable}">
+<body data-writable="${writable}" data-aliases="${aliases.writable && writable}" data-drafts="${draftMode}">
 <svg xmlns="http://www.w3.org/2000/svg" width="0" height="0" aria-hidden="true"><defs>
   <g id="i-lock"><rect x="5" y="10" width="14" height="11" rx="3"/><path d="M8 10V7a4 4 0 1 1 8 0v3M12 15v2"/></g>
   <g id="i-doc"><path d="M14 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9l-6-6ZM14 3v6h6M8 12h8M8 16h5"/></g>
@@ -77,6 +78,7 @@ export function page(
         </div>
       </section>
     </details>
+    <section id="drafts" hidden><h3>未上线草稿</h3><div id="draftRows" aria-live="polite"></div><button id="moreDrafts" class="btn" hidden>加载更早草稿</button></section>
     <section id="history" hidden><h3>历史版本</h3><div id="versions"></div><button id="moreVersions" class="btn" hidden>加载更早版本</button></section>
     <label>管理名称<input id="name" maxlength="160" placeholder="留空使用公开标题" autocomplete="off"></label>
     <label>备注<textarea id="note" rows="3" maxlength="4000" placeholder="仅自己可见"></textarea></label>
@@ -85,6 +87,7 @@ export function page(
   </section>
   <section id="confirmation" hidden>
     <p id="impact"></p>
+    <p id="draftWarning" class="danger" hidden>上线后读者仍无法访问。</p>
     <label id="confirmLabel"><span id="prompt">输入文档 ID 确认删除</span><input id="confirmId" autocomplete="off" autocapitalize="none" autocorrect="off" spellcheck="false"></label>
     <div class="between controls"><button class="btn" id="cancel">取消</button><button class="btn" id="confirm">确认</button></div>
   </section>

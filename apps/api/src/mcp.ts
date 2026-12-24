@@ -1,7 +1,13 @@
 import { readMessage } from './read-message.js';
-import { ownerTools, managementFailure } from './management.js';
-import { managePublication, type ManagementScope, latestSiteChange } from '@mote/storage';
+import { draftScope, ownerTools, managementFailure, type OwnerScope } from './management.js';
+import { manageDraft, managePublication, latestSiteChange } from '@mote/storage';
 import {
+  draftCall,
+  draftDescriptor,
+  draftSummary,
+  draftTools,
+  saveHtmlDraftDescriptor,
+  saveHtmlDraftTool,
   managementDescriptor,
   managementCall,
   managementTools,
@@ -27,7 +33,7 @@ import {
   publishMarkdownInputSchema,
 } from '@mote/protocol';
 
-import { publishSiteRequest, type SitePublisher } from './sites.js';
+import { publishSiteRequest, saveDraftRequest, type SitePublisher } from './sites.js';
 import { publishDocument, type PublishTarget, PublishError } from './publish.js';
 
 interface McpEnv {
@@ -78,6 +84,57 @@ function rpcError(id: unknown, code: number, message: string, httpStatus = 200):
     JSON.stringify({ jsonrpc: '2.0', id: id ?? null, error: { code, message } }),
     { status: httpStatus, headers: JSON_HEADERS },
   );
+}
+
+async function handleOwnerCall(
+  id: unknown,
+  params: Record<string, unknown>,
+  request: Request,
+  owner: OwnerScope | undefined,
+  beforeRead: number | null,
+): Promise<Response | undefined> {
+  const tool = managementTools.find((t) => t.name === params.name);
+  const draft = draftTools.find((t) => t.name === params.name);
+  const save = params.name === saveHtmlDraftTool.name;
+  if (!tool && !draft && !save) return;
+  try {
+    if (!owner || (tool && !ownerTools(owner).includes(tool)))
+      throw new ManagementError('FORBIDDEN');
+    if (
+      new URL(request.url).search ||
+      Object.keys(params).some((k) => !['name', 'arguments', '_meta'].includes(k))
+    )
+      return rpcError(id, INVALID_PARAMS, 'invalid management parameters');
+    if (tool) {
+      const input = managementCall(tool, params.arguments);
+      if (!input) return rpcError(id, INVALID_PARAMS, 'invalid management arguments');
+      return rpcResult(id, managementToolResult(await managePublication(owner, input)));
+    }
+    const scope = draftScope(owner, draft?.action ?? 'save-draft');
+    if (!scope) throw new ManagementError('FORBIDDEN');
+    let result;
+    if (draft) {
+      const input = draftCall(draft, params.arguments);
+      if (!input) return rpcError(id, INVALID_PARAMS, 'invalid draft arguments');
+      result = await manageDraft(scope, input);
+    } else {
+      const input = saveHtmlDraftTool.inputSchema.safeParse(params.arguments);
+      if (!input.success) return rpcError(id, INVALID_PARAMS, 'invalid HTML draft arguments');
+      if (beforeRead === null) throw new ManagementError('RESULT_UNKNOWN');
+      result = await saveDraftRequest(
+        { html: input.data.html, beforeRead },
+        scope,
+        input.data.siteId,
+      );
+    }
+    return rpcResult(id, {
+      structuredContent: result,
+      content: [{ type: 'text', text: draftSummary(result) }],
+    });
+  } catch (error) {
+    if (error instanceof PublishError) throw error;
+    return rpcResult(id, managementErrorResult(managementFailure(error)));
+  }
 }
 
 async function handleToolCall(
@@ -167,7 +224,7 @@ export async function handleMcp(
   env: McpEnv,
   target: PublishTarget,
   sites?: SitePublisher,
-  owner?: ManagementScope,
+  owner?: OwnerScope,
 ): Promise<Response> {
   if (request.method !== 'POST') {
     // Stateless mode: no SSE stream (baseline plan 002 §Phase 1).
@@ -182,7 +239,7 @@ export async function handleMcp(
     return rpcError(null, INVALID_REQUEST, 'Content-Type must be application/json', 400);
   }
 
-  // Unlike REST, the target is inside the body. Only the Site tool depends on
+  // Unlike REST, the target is inside the body. Only HTML uploads depend on
   // this read, so discovery and other calls remain independent of its outcome.
   const siteCall = sites
     ? { ...sites, beforeRead: await latestSiteChange(sites.db).catch(() => null) }
@@ -220,6 +277,8 @@ export async function handleMcp(
       return rpcResult(message.id, {
         tools: [
           ...ownerTools(owner).map(managementDescriptor),
+          ...draftTools.filter((tool) => draftScope(owner, tool.action)).map(draftDescriptor),
+          ...(draftScope(owner, 'save-draft') ? [saveHtmlDraftDescriptor] : []),
           PUBLISH_MARKDOWN_TOOL_DESCRIPTOR,
           ...(sites
             ? [sites.aliases.writable ? PUBLISH_HTML_WITH_SUBDOMAIN : PUBLISH_HTML_TOOL_DESCRIPTOR]
@@ -234,26 +293,14 @@ export async function handleMcp(
       try {
         const params = message.params;
         if (isRecord(params)) {
-          const tool = managementTools.find((t) => t.name === params.name);
-          if (tool) {
-            if (!owner || !ownerTools(owner).includes(tool))
-              return rpcResult(message.id, managementErrorResult(new ManagementError('FORBIDDEN')));
-            if (
-              new URL(request.url).search ||
-              Object.keys(params).some((k) => !['name', 'arguments', '_meta'].includes(k))
-            )
-              return rpcError(message.id, INVALID_PARAMS, 'invalid management parameters');
-            const input = managementCall(tool, params.arguments);
-            if (!input) return rpcError(message.id, INVALID_PARAMS, 'invalid management arguments');
-            try {
-              return rpcResult(
-                message.id,
-                managementToolResult(await managePublication(owner, input)),
-              );
-            } catch (error) {
-              return rpcResult(message.id, managementErrorResult(managementFailure(error)));
-            }
-          }
+          const response = await handleOwnerCall(
+            message.id,
+            params,
+            request,
+            owner,
+            siteCall?.beforeRead ?? null,
+          );
+          if (response) return response;
         }
         return await handleToolCall(message.id, message.params, env, target, siteCall);
       } catch (error) {

@@ -1,22 +1,35 @@
 import { aliasPolicy, isSiteDomain } from '@mote/core';
 import {
+  draftRequest,
   InvalidAccess,
   MANAGEMENT_BYTES,
   managementRequest,
   ManagementError,
   managementTools,
+  type DraftRequest,
   type ManagementCode,
   type ManagementTool,
 } from '@mote/protocol';
-import { managePublication, type ManagementScope } from '@mote/storage';
+import {
+  manageDraft,
+  managePublication,
+  type DraftScope,
+  type ManagementScope,
+} from '@mote/storage';
 import type { Env } from './index.js';
 import type { Publisher } from './auth.js';
-import type { PublishTarget } from './publish.js';
+import { PublishError, type PublishTarget } from './publish.js';
 import { readMessage } from './read-message.js';
+import { saveDraftRequest } from './sites.js';
 
 export interface ManagementBindings {
   MOTE_MANAGEMENT_MODE?: string;
   MOTE_MANAGEMENT_SUBJECT?: string;
+  MOTE_SITE_DRAFTS?: string;
+}
+
+export interface OwnerScope extends ManagementScope {
+  drafts?: DraftScope;
 }
 
 // The API Access assertion and a server-side publisher mapping have already
@@ -26,7 +39,7 @@ export function managementScope(
   publisher: Publisher,
   target: PublishTarget,
   url: URL,
-): ManagementScope | undefined {
+): OwnerScope | undefined {
   const mode = env.MOTE_MANAGEMENT_MODE;
   if (
     (mode !== 'read' && mode !== 'write') ||
@@ -43,13 +56,21 @@ export function managementScope(
     return;
   const sites = env.MOTE_SITE_DOMAIN === url.hostname;
   const aliases = aliasPolicy(env);
-  return {
+  const scope = {
     db: target.db,
     actorId: target.actor.actorId,
     spaceId: target.actor.spaceId,
     domain: url.hostname,
-    sites,
     aliases,
+  };
+  const drafts = env.MOTE_SITE_DRAFTS;
+  return {
+    ...scope,
+    sites,
+    drafts:
+      sites && (drafts === 'read' || drafts === 'write')
+        ? { ...scope, bucket: env.DOCUMENTS, writable: mode === 'write' && drafts === 'write' }
+        : undefined,
     canEditAliases: mode === 'write' && sites && aliases.writable,
     canEditAccess: mode === 'write' && target.accessEnabled === true,
   };
@@ -63,6 +84,15 @@ export function ownerTools(scope?: ManagementScope): ManagementTool[] {
       (t.action.endsWith('-subdomain') ? scope.canEditAliases : scope.canEditAccess),
   );
 }
+
+export function draftScope(
+  owner: OwnerScope | undefined,
+  action: DraftRequest['action'] | 'save-draft',
+) {
+  const scope = owner?.drafts;
+  if (scope && (action === 'list-drafts' || scope.writable)) return scope;
+}
+
 const statuses: Record<ManagementCode, number> = {
   INVALID_ARGUMENT: 400,
   UNAUTHORIZED: 401,
@@ -70,6 +100,7 @@ const statuses: Record<ManagementCode, number> = {
   TARGET_UNAVAILABLE: 404,
   MANAGEMENT_UNAVAILABLE: 404,
   REVISION_CONFLICT: 409,
+  DRAFT_STALE: 409,
   SUBDOMAIN_UNAVAILABLE: 409,
   STATE_CONFLICT: 409,
   RESULT_UNKNOWN: 500,
@@ -79,23 +110,35 @@ export function managementFailure(error: unknown) {
   return error instanceof ManagementError ? error : new ManagementError('RESULT_UNKNOWN');
 }
 
-export async function handleManagement(request: Request, scope?: ManagementScope) {
+export async function handleManagement(request: Request, scope?: OwnerScope, draftSiteId?: string) {
   const headers = { 'Cache-Control': 'no-store' };
   if (request.method !== 'POST')
     return new Response(null, { status: 405, headers: { ...headers, Allow: 'POST' } });
   try {
     if (!scope) throw new ManagementError('FORBIDDEN');
+    if (new URL(request.url).search) throw new ManagementError('INVALID_ARGUMENT');
+    if (draftSiteId !== undefined) {
+      const drafts = draftScope(scope, 'save-draft');
+      if (!drafts) throw new ManagementError('FORBIDDEN');
+      const saved = await saveDraftRequest(request, drafts, draftSiteId);
+      return Response.json(saved, { status: 201, headers });
+    }
     if (
-      new URL(request.url).search ||
       request.headers.get('Content-Type')?.split(';')[0]?.trim().toLowerCase() !==
-        'application/json'
+      'application/json'
     )
       throw new ManagementError('INVALID_ARGUMENT');
     const value = await readMessage(request, MANAGEMENT_BYTES).catch(() => undefined);
     const parsed = managementRequest.safeParse(value);
-    if (!parsed.success) throw new ManagementError('INVALID_ARGUMENT');
-    return Response.json(await managePublication(scope, parsed.data), { headers });
+    if (parsed.success)
+      return Response.json(await managePublication(scope, parsed.data), { headers });
+    const draft = draftRequest.safeParse(value);
+    if (!draft.success) throw new ManagementError('INVALID_ARGUMENT');
+    const drafts = draftScope(scope, draft.data.action);
+    if (!drafts) throw new ManagementError('FORBIDDEN');
+    return Response.json(await manageDraft(drafts, draft.data), { headers });
   } catch (error) {
+    if (error instanceof PublishError) throw error;
     const { code, message } = managementFailure(error);
     return Response.json({ error: { code, message } }, { status: statuses[code], headers });
   }

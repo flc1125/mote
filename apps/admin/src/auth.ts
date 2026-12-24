@@ -2,6 +2,7 @@ import { createAccessVerifier, type AccessConfig, type KeyResolver } from '@mote
 import { aliasPolicy, type AliasBindings, isSiteDomain } from '@mote/core';
 
 export interface AdminBindings extends AccessConfig, AliasBindings {
+  MOTE_SITE_DRAFTS?: string;
   MOTE_ACCESS_WRITES?: string;
   MOTE_SITE_DOMAIN?: string;
   MOTE_ADMIN_SUBJECT?: string;
@@ -54,9 +55,8 @@ export function createOwnerVerifier(keys?: KeyResolver) {
         const signature = await crypto.subtle.sign('HMAC', key, message);
         return btoa(String.fromCharCode(...new Uint8Array(signature)));
       },
-      async allowsPost() {
+      async allowsPost(token = request.headers.get('X-Mote-CSRF')) {
         if (request.headers.get('Origin') !== 'https://' + hostname) return false;
-        const token = request.headers.get('X-Mote-CSRF');
         if (!token || !/^[A-Za-z0-9+/]{43}=$/.test(token)) return false;
         return crypto.subtle.verify(
           'HMAC',

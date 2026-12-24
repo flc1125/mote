@@ -51,6 +51,15 @@
 - `unlinked`、`unverified` 或旧版缺少关联功能时，请从可信回执或本人独立确认的 ID 重新核实目标。不能直接重新关联来消除警告。仅有发布权限的客户端仍可用已独立核实的明确 ID 更新。
 - 只管理设置时按管理指引继续，无需本地产物。内容更新时按 `directory` 定位，`directoryExists: false` 表示需先准备产物，不能改传项目根。确认专用静态目录时才用 `.`。检查后若目录、关联或实例发生变化，重新核实。
 
+## 已有站点的线上草稿
+
+“先看看”只在本地预览。本人明确要求上传草稿后，核对同一实例的本人 OAuth、站点 ID、线上设置和完整产物。只有已上线且仍启用的 Site 可以保存。新站、Markdown、缺少草稿能力或无本人权限时停在本地。不要新建公开副本、使用普通发布工具或修改项目关联。
+
+1. **保存一次。** 目录用 `mote ./dist --site "$SITE_ID" --draft --json`，单页改用文件路径。本地 MCP 用 `save_site_draft`，传 `siteId` 和绝对 `path`。两种 MCP 均可用 `save_html_draft`，传 `siteId` 和独立 `html`。不带别名、密码或期限。单页上线后会移除其他文件，先核实影响。需要再改稿时另存一份。收到 `status: "draft"` 就交付本人入口，等待明确上线指令。
+2. **选定已审阅的内容。** `mote site drafts "$SITE_ID" --json` 或 `list_site_drafts`（`siteId`）。按需把 `nextBefore` 传给 `--before` 或 `before`，翻页时核对同一 `revision`。对照 `version`、`deploymentId`、保存时间和基准版本。目标不唯一时列出候选让本人选，不能默认最新。核对该条的 `actions`、`liveVersion`、原网址、别名与当前访问设置。已过期或待设密的站点上线后读者仍无法访问，操作前明确提醒并保留限制。
+3. **只执行获准的一步。** 本人确认后用 `mote site promote "$SITE_ID" --version 5` 上线选中的第 5 版，或用 `mote site discard "$SITE_ID" --version 5` 丢弃它。非交互操作还需 `--if-revision <r> --yes --json`，用已核对的修订号替换 `<r>`。MCP 对应 `promote_site_draft` 或 `discard_site_draft`，均传 `siteId`、`deploymentId`、`version` 和 `revision`，丢弃另传相同的 `confirmDeploymentId`。直接使用服务器快照，本地文件即便变化也不重新打包。
+4. **处理变化。** `stale: true` 表示正式版发生过切换，仍可按权限审阅或丢弃。先核对当前正式版，需要时经授权另存草稿。`cleanupPending: true` 表示已撤回、文件仍待清理，由本人从 Admin 继续。停用后可查记录或丢弃，恢复后重新打开预览。已上线过的版本走 Admin 历史管理。
+
 ## 在原网址更新
 
 从同一实例的可靠回执、本人核实的原始地址 `https://<siteId>.<实例域名>/` 或 Admin 获取 `siteId`。不同授权身份可以接续更新同一空间的站点。只有别名且没有明确关联的项目时，请本人从 Admin 核对 ID。用户已独立指定可靠目标时，无需为上传额外取得管理权限。从本地项目自动找回目标时，须先完成上节的线上核对。不能拿预览地址、`deploymentId` 或文档 ID 代替。

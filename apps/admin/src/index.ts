@@ -1,5 +1,5 @@
 import { aliasHostname, siteAlias, isSiteId } from '@mote/core';
-import { InvalidAccess } from '@mote/protocol';
+import { InvalidAccess, ManagementError } from '@mote/protocol';
 import {
   setPublicationAccess,
   type PolicyChange,
@@ -19,20 +19,8 @@ import {
 import { manageAccess } from './lifecycle.js';
 import { siteVersions, deleteVersion, retryVersion, rollbackVersion } from './versions.js';
 import { page } from './page.js';
-
-const privateHeaders = {
-  'Cache-Control': 'no-store',
-  'Referrer-Policy': 'no-referrer',
-  'X-Frame-Options': 'DENY',
-  'Cross-Origin-Resource-Policy': 'same-origin',
-  'Cross-Origin-Opener-Policy': 'same-origin',
-  'X-Content-Type-Options': 'nosniff',
-  'X-Robots-Tag': 'noindex, nofollow, noarchive',
-  'Content-Security-Policy': "default-src 'none'; frame-ancestors 'none'; base-uri 'none'",
-};
-function json(status: number, value: unknown = { error: status }) {
-  return Response.json(value, { status, headers: privateHeaders });
-}
+import { draftAction, draftError, draftPreview, draftScope } from './drafts.js';
+import { json, privateHeaders } from './headers.js';
 
 async function readInput(request: Request): Promise<Input> {
   if (
@@ -75,11 +63,21 @@ export function createAdminWorker(keys?: KeyResolver) {
         const owner = await verify(request, env);
         if (!owner) return json(403);
         if (!env.CATALOG || !env.DOCUMENTS) return json(503);
-        const { pathname } = new URL(request.url);
+        const { pathname, search } = new URL(request.url);
+        const drafts = draftScope(env, owner);
+        if (pathname === '/draft-preview')
+          return drafts && !search ? await draftPreview(request, owner, drafts) : json(404);
         if (pathname === '/' && request.method === 'GET') {
           const nonce = crypto.randomUUID();
           return new Response(
-            page(nonce, await owner.csrf(), owner.writable, owner.aliases, owner.accessWritable),
+            page(
+              nonce,
+              await owner.csrf(),
+              owner.writable,
+              owner.aliases,
+              owner.accessWritable,
+              drafts ? (drafts.writable ? 'write' : 'read') : 'off',
+            ),
             {
               headers: {
                 ...privateHeaders,
@@ -91,6 +89,14 @@ export function createAdminWorker(keys?: KeyResolver) {
         }
         if (request.method !== 'POST') return json(404);
         if (!(await owner.allowsPost())) return json(403);
+        if (
+          ['/api/sites/drafts', '/api/sites/preview-lookup', '/api/sites/retry-draft'].includes(
+            pathname,
+          )
+        ) {
+          if (!drafts || search) return json(404);
+          return await draftAction(drafts, pathname, await readInput(request));
+        }
         if (pathname === '/api/documents/search' || pathname === '/api/publications/search') {
           const input = await readInput(request);
           if (pathname === '/api/documents/search') input.kind = 'document';
@@ -202,6 +208,7 @@ export function createAdminWorker(keys?: KeyResolver) {
         if (!result) return json(409);
         return json('pending' in result && result.pending ? 202 : 200, result);
       } catch (error) {
+        if (error instanceof ManagementError) return draftError(error);
         return json(error instanceof InvalidRequest || error instanceof InvalidAccess ? 400 : 503);
       }
     },

@@ -69,6 +69,12 @@ Site 允许发布者提供原始 HTML 和 JavaScript。站点和预览各自使�
 
 如果文档 URL 可能被公开渠道（论坛、聊天记录归档）留存，应假定其内容最终可被访问。
 
+### Site 本人草稿
+
+`admin.<domain>/#draft=<ref>` 只用于定位。本人通过独立 Admin Access 和同源 CSRF 校验后，显式批准打开预览。专用交接页面只能向服务端选定的 `v-d-<ref>.<domain>` 提交 60 秒一次性票据。授权记录只保存票据或会话摘要。预览主机返回 303 和仅本主机可用的 `__Host-mote-draft` Cookie，带 `Secure`、`HttpOnly`、`SameSite=Strict`，最长 15 分钟。
+
+Site 在读取 R2 前逐请求验证授权、空间、精确主机、活动状态、授权时间和未提交的草稿。响应禁止缓存、索引和跨源嵌入，拒绝 Service Worker 脚本请求。上线、丢弃、停用或删除均会撤回预览，私有主机永久保留。重新部署须生成[新的授权起始时间](zh-CN/deployment.md#site-私有草稿)。已下载的内容无法撤回。草稿允许执行 JavaScript，审阅前需确认外部依赖可信，日志中禁止记录票据、Cookie、表单或私人链接。
+
 ## 2. 防泄露：Referrer 与搜索引擎
 
 文档中允许引用第三方远程图片，浏览器加载时可能把文档 URL 作为 Referer 泄露给第三方。防护：

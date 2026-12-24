@@ -45,12 +45,16 @@ interface Options {
 }
 const passwordFlags = ['password', 'password-stdin', 'generate-password', 'lock-until-set'];
 const expiryFlags = ['expires-in', 'expires-at'];
-class ManagementPromptError extends Error {
-  constructor(readonly code: 'CONFIRMATION_REQUIRED' | 'CANCELLED') {
+export class ManagementPromptError extends Error {
+  constructor(
+    readonly code: 'CONFIRMATION_REQUIRED' | 'CANCELLED',
+    hint?: string,
+  ) {
     super(
       code === 'CANCELLED'
         ? 'Change cancelled.'
-        : 'Read the revision with access show, then supply --if-revision <n> --yes for non-interactive writes.',
+        : (hint ??
+            'Read the revision with access show, then supply --if-revision <n> --yes for non-interactive writes.'),
     );
   }
 }
@@ -148,7 +152,7 @@ function confirmationText(current: PublicationSettings, cmd: ReturnType<typeof c
   return managementSummary(current) + '\n' + consequences[action] + '\nConfirm this change? [y/N]';
 }
 
-async function confirm(message: string, io: CliIO) {
+export async function confirm(message: string, io: CliIO) {
   const lines = createInterface({ input: process.stdin, terminal: false });
   try {
     io.stderr(message);
@@ -157,6 +161,37 @@ async function confirm(message: string, io: CliIO) {
   } finally {
     lines.close();
   }
+}
+
+export async function managementOptions(values: Options, deps: RunDeps) {
+  const store = deps.store ?? defaultCredentialStore(deps.env, deps.configPath);
+  const config = await resolveConfig({
+    api: values.api,
+    authMode: values['auth-mode'],
+    env: deps.env,
+    configPath: deps.configPath,
+    store,
+  });
+  if ((await authMode(config, store)) !== 'oauth')
+    throw new ManagementError(!config.authMode && !config.token ? 'UNAUTHORIZED' : 'FORBIDDEN');
+  const auth = await prepareAuth(config, store, deps.fetchImpl).catch(() => {
+    throw new ManagementError('UNAUTHORIZED');
+  });
+  return {
+    apiUrl: config.apiUrl,
+    authMode: auth.mode,
+    headers: auth.headers,
+    fetchImpl: deps.fetchImpl,
+  };
+}
+
+export function managementFailure(io: CliIO, json: boolean, error: unknown) {
+  const { code, message } =
+    error instanceof ManagementError || error instanceof ManagementPromptError
+      ? error
+      : new ManagementError('INVALID_ARGUMENT');
+  io.stderr(json ? JSON.stringify({ error: { code, message } }) : 'error: ' + code + ' ' + message);
+  return 1;
 }
 
 export async function runManagement(
@@ -181,25 +216,7 @@ export async function runManagement(
       invalid();
     if (values['password-stdin'] && !deps.passwordInput && process.stdin.isTTY) invalid();
 
-    const store = deps.store ?? defaultCredentialStore(deps.env, deps.configPath);
-    const config = await resolveConfig({
-      api: values.api,
-      authMode: values['auth-mode'],
-      env: deps.env,
-      configPath: deps.configPath,
-      store,
-    });
-    if ((await authMode(config, store)) !== 'oauth')
-      throw new ManagementError(!config.authMode && !config.token ? 'UNAUTHORIZED' : 'FORBIDDEN');
-    const auth = await prepareAuth(config, store, deps.fetchImpl).catch(() => {
-      throw new ManagementError('UNAUTHORIZED');
-    });
-    const options = {
-      apiUrl: config.apiUrl,
-      authMode: auth.mode,
-      headers: auth.headers,
-      fetchImpl: deps.fetchImpl,
-    };
+    const options = await managementOptions(values, deps);
     let revision = cmd.revision;
     let previousUrl: string | undefined;
     if (cmd.write && !values.yes) {
@@ -216,7 +233,7 @@ export async function runManagement(
         throw new ManagementError('STATE_CONFLICT');
       if (cmd.action === 'set-subdomain' || cmd.action === 'remove-subdomain')
         previousUrl = current.customUrl;
-      const message = terminalText(config.apiUrl) + '\n' + confirmationText(current, cmd);
+      const message = terminalText(options.apiUrl) + '\n' + confirmationText(current, cmd);
       if (!(await (deps.confirmManagement ?? confirm)(message, io)))
         throw new ManagementPromptError('CANCELLED');
       revision = current.revision;
@@ -245,13 +262,6 @@ export async function runManagement(
     }
     return 0;
   } catch (error) {
-    const { code, message } =
-      error instanceof ManagementError || error instanceof ManagementPromptError
-        ? error
-        : new ManagementError('INVALID_ARGUMENT');
-    io.stderr(
-      values.json ? JSON.stringify({ error: { code, message } }) : 'error: ' + code + ' ' + message,
-    );
-    return 1;
+    return managementFailure(io, !!values.json, error);
   }
 }

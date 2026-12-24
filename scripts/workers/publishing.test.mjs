@@ -225,6 +225,37 @@ it('keeps alias policy consistent across the three Site components, excluded fro
   ).toThrow();
 });
 
+it('keeps drafts off by default and renews the Site preview cutoff on every preparation', () => {
+  const target = targetFor('access-test');
+  for (const worker of Object.values(plan()))
+    expect(worker.vars).not.toHaveProperty('MOTE_SITE_DRAFTS');
+  for (const drafts of ['read', 'write']) {
+    const settings = {
+      ...storage,
+      sites: true,
+      management: 'read',
+      drafts,
+    };
+    const start = Date.now();
+    const { site, admin } = plan({}, settings);
+    for (const worker of [site, admin]) expect(worker.vars.MOTE_SITE_DRAFTS).toBe(drafts);
+    expect(admin.vars).not.toHaveProperty('MOTE_SITE_DRAFTS_EPOCH');
+    expect(Number(site.vars.MOTE_SITE_DRAFTS_EPOCH)).toBeGreaterThanOrEqual(start);
+    expect(Number(site.vars.MOTE_SITE_DRAFTS_EPOCH)).toBeLessThanOrEqual(Date.now());
+    const api = expectedConfig('api', 'access-test', { ...target, storage: settings });
+    expect(api.vars.MOTE_SITE_DRAFTS).toBe(drafts);
+    expect(api.vars).not.toHaveProperty('MOTE_SITE_DRAFTS_EPOCH');
+    expect(
+      expectedConfig('viewer', 'access-test', { ...target, storage: settings }).vars,
+    ).not.toHaveProperty('MOTE_SITE_DRAFTS');
+  }
+  for (const changes of [{ drafts: 'bad' }, { sites: false }, { management: 'off' }]) {
+    expect(() =>
+      plan({}, { sites: true, management: 'write', drafts: 'read', ...changes }),
+    ).toThrow();
+  }
+});
+
 it('enables access writes only on the two managed writers after explicit review', () => {
   const changes = { accessWrites: true };
   const { admin, site } = plan({}, changes);

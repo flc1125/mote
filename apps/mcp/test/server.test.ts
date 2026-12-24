@@ -57,9 +57,12 @@ describe('MCP server (protocol level)', () => {
       'check_site_files',
       'check_site_subdomain',
       'clear_publication_expiry',
+      'discard_site_draft',
       'get_publication_settings',
       'get_site_link',
       'link_site',
+      'list_site_drafts',
+      'promote_site_draft',
       'publish_html',
       'publish_html_file',
       'publish_html_file_with_access',
@@ -73,6 +76,8 @@ describe('MCP server (protocol level)', () => {
       'remove_publication_password',
       'remove_site_subdomain',
       'revoke_publication_sessions',
+      'save_html_draft',
+      'save_site_draft',
       'set_publication_expiry',
       'set_publication_password',
       'set_site_subdomain',
@@ -342,4 +347,154 @@ it('rejects invalid or mistyped update targets and avoids retrying an uncertain 
   const response = await client.callTool({ name: 'publish_html', arguments: { html: 'hello' } });
   expect(response.isError).toBe(true);
   expect(upload).toHaveBeenCalledTimes(1);
+});
+
+it('saves private drafts from HTML, one local file or a directory, without publishing', async () => {
+  const siteId = 'a'.repeat(20);
+  const dir = await mkdtemp(join(tmpdir(), 'mote-mcp-draft-'));
+  closers.push(() => rm(dir, { recursive: true, force: true }));
+  const path = join(dir, 'index.html');
+  await writeFile(path, '<h1>file</h1>');
+  await writeFile(join(dir, 'style.css'), 'body{}');
+  const saved = {
+    status: 'draft',
+    siteId,
+    deploymentId: 'b'.repeat(20),
+    version: 5,
+    liveVersion: 4,
+    baseVersion: 4,
+    revision: 13,
+    previewUrl: 'https://admin.mote.example/#draft=' + 'c'.repeat(20),
+  };
+  const fetchImpl = vi.fn<typeof fetch>(async () => Response.json(saved, { status: 201 }));
+  const publishSite = vi.fn<McpDeps['publishSite']>();
+  const client = await connect({
+    ...okDeps,
+    publishSite,
+    fetchImpl,
+    resolveConfig: async () => ({ apiUrl: 'https://mote.example' }),
+    prepareAuth: async () => ({ mode: 'oauth', headers: { Authorization: 'Bearer fixture' } }),
+  });
+  for (const [name, args, files] of [
+    ['save_html_draft', { siteId, html: '<h1>inline</h1>' }, 1],
+    ['save_site_draft', { siteId, path }, 1],
+    ['save_site_draft', { siteId, path: dir }, 2],
+  ] as const) {
+    const result = await client.callTool({ name, arguments: args });
+    expect(result.structuredContent).toEqual(saved);
+    expect(JSON.stringify(result.content)).toContain('Owner preview');
+    const [url, options] = fetchImpl.mock.lastCall!;
+    expect(url).toBe('https://mote.example/api/v1/sites/' + siteId + '/drafts');
+    const body = options?.body as FormData;
+    expect(JSON.parse(String(body.get('manifest'))).files).toHaveLength(files);
+    expect(await (body.get('file_0') as File).text()).toBe(
+      'html' in args ? args.html : '<h1>file</h1>',
+    );
+  }
+  const tooBig = await client.callTool({
+    name: 'save_html_draft',
+    arguments: { siteId, html: '好'.repeat(3495254) },
+  });
+  expect(tooBig.isError).toBe(true);
+  expect(JSON.stringify(tooBig.content)).not.toContain('好');
+  expect(fetchImpl).toHaveBeenCalledTimes(3);
+  expect(publishSite).not.toHaveBeenCalled();
+});
+
+it('validates local draft tools strictly before requests and never downgrades draft intent', async () => {
+  const siteId = 'a'.repeat(20);
+  const deploymentId = 'b'.repeat(20);
+  const target = { siteId, deploymentId, version: 5, revision: 13 };
+  const fetchImpl = vi.fn<typeof fetch>();
+  const publishSite = vi.fn<McpDeps['publishSite']>();
+  const buildSiteBundle = vi.fn<McpDeps['buildSiteBundle']>();
+  const client = await connect({ ...okDeps, fetchImpl, publishSite, buildSiteBundle });
+  for (const [name, args] of [
+    ['save_html_draft', { html: 'test' }],
+    ['save_html_draft', { siteId, html: 'test', path: '/example' }],
+    ['save_html_draft', { siteId, html: 'test', subdomain: 'weekly' }],
+    ['save_site_draft', { siteId, path: 'relative' }],
+    ['save_site_draft', { siteId, path: '/example', html: 'test' }],
+    ['list_site_drafts', { siteId, before: -1 }],
+    ['promote_site_draft', { siteId, version: 5, revision: 13 }],
+    ['promote_site_draft', { ...target, html: 'test' }],
+    ['discard_site_draft', target],
+    ['discard_site_draft', { ...target, confirmDeploymentId: siteId }],
+    ['publish_html', { html: 'test', siteId, draft: true }],
+    ['publish_site', { path: '/example', siteId, draft: true }],
+  ] as const) {
+    expect((await client.callTool({ name, arguments: args })).isError, name).toBe(true);
+  }
+  for (const [name, args] of [
+    ['save_html_draft', { siteId, html: 'test' }],
+    ['save_site_draft', { siteId, path: join(tmpdir(), 'example.html') }],
+    ['list_site_drafts', { siteId }],
+    ['promote_site_draft', target],
+  ] as const) {
+    const result = await client.callTool({ name, arguments: args });
+    expect(JSON.stringify(result.content)).toContain('FORBIDDEN');
+  }
+  expect(fetchImpl).not.toHaveBeenCalled();
+  expect(buildSiteBundle).not.toHaveBeenCalled();
+  expect(publishSite).not.toHaveBeenCalled();
+});
+
+it('sends exactly the approved draft management request and verifies the response identity', async () => {
+  const siteId = 'a'.repeat(20);
+  const deploymentId = 'b'.repeat(20);
+  const current = {
+    siteId,
+    revision: 13,
+    url: 'https://' + siteId + '.mote.example',
+    access: { mode: 'link', expiresAt: null },
+    expired: false,
+  };
+  const target = { siteId, deploymentId, version: 5, revision: 13 };
+  const listed = {
+    ...current,
+    status: 'drafts',
+    state: 'active',
+    liveVersion: 4,
+    items: [],
+    nextBefore: null,
+  };
+  const live = { ...current, ...target, revision: 14, status: 'live' };
+  const discarded = { ...target, revision: 14, status: 'discarded', cleanupPending: true };
+  const fetchImpl = vi
+    .fn<typeof fetch>()
+    .mockResolvedValueOnce(Response.json(listed))
+    .mockResolvedValueOnce(Response.json(live))
+    .mockResolvedValueOnce(Response.json(discarded))
+    .mockResolvedValueOnce(Response.json({ ...live, version: 6 }));
+  const client = await connect({
+    ...okDeps,
+    fetchImpl,
+    resolveConfig: async () => ({ apiUrl: 'https://mote.example' }),
+    prepareAuth: async () => ({ mode: 'oauth', headers: { Authorization: 'Bearer fixture' } }),
+  });
+  for (const [name, action, fields, reply] of [
+    ['list_site_drafts', 'list-drafts', { before: 6 }, listed],
+    ['promote_site_draft', 'promote-draft', { deploymentId, version: 5, revision: 13 }, live],
+    [
+      'discard_site_draft',
+      'discard-draft',
+      { deploymentId, confirmDeploymentId: deploymentId, version: 5, revision: 13 },
+      discarded,
+    ],
+  ] as const) {
+    const result = await client.callTool({ name, arguments: { siteId, ...fields } });
+    expect(result.structuredContent).toEqual(reply);
+    const [url, options] = fetchImpl.mock.lastCall!;
+    expect(url).toBe('https://mote.example/api/v1/management');
+    expect(JSON.parse(String(options?.body))).toEqual({
+      kind: 'site',
+      id: siteId,
+      action,
+      ...fields,
+    });
+  }
+  const wrong = await client.callTool({ name: 'promote_site_draft', arguments: target });
+  expect(JSON.stringify(wrong.content)).toContain('RESULT_UNKNOWN');
+  expect(wrong.structuredContent).toBeUndefined();
+  expect(fetchImpl).toHaveBeenCalledTimes(4);
 });

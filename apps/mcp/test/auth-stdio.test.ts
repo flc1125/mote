@@ -151,9 +151,12 @@ async function connect(extra: Record<string, string> = {}) {
     'check_site_files',
     'check_site_subdomain',
     'clear_publication_expiry',
+    'discard_site_draft',
     'get_publication_settings',
     'get_site_link',
     'link_site',
+    'list_site_drafts',
+    'promote_site_draft',
     'publish_html',
     'publish_html_file',
     'publish_html_file_with_access',
@@ -167,6 +170,8 @@ async function connect(extra: Record<string, string> = {}) {
     'remove_publication_password',
     'remove_site_subdomain',
     'revoke_publication_sessions',
+    'save_html_draft',
+    'save_site_draft',
     'set_publication_expiry',
     'set_publication_password',
     'set_site_subdomain',
@@ -338,6 +343,8 @@ it('rejects misplaced Site options before publication', async () => {
   await expect(client.callTool(misplaced)).rejects.toThrow('siteId belongs in arguments');
   const alias = { name: 'publish_html', arguments: { html: 'create' }, subdomain: 'weekly' };
   await expect(client.callTool(alias)).rejects.toThrow('subdomain belongs in arguments');
+  const draft = { name: 'publish_html', arguments: { html: 'create' }, draft: true };
+  await expect(client.callTool(draft)).rejects.toThrow('arguments');
   for (const request of [
     { name: 'publish_markdown', arguments: { markdown: 'test', subdomain: 'weekly' } },
     { name: 'publish_markdown_file', arguments: { path: 'test.md', subdomain: 'weekly' } },

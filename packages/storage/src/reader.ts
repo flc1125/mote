@@ -133,7 +133,7 @@ export async function checkReader(
   return remember(redirect('https://' + domain + '/unlock?r=' + handle), session);
 }
 
-async function form(request: Request, origin: string) {
+export async function readOriginForm(request: Request, origin: string) {
   if (
     request.method !== 'POST' ||
     request.headers.get('Origin') !== origin ||
@@ -247,7 +247,7 @@ export async function unlock(db: CatalogDatabase, request: Request) {
   const csrf = await digest(token + handle);
   let auth = await grant(db, c, token, url.hostname);
   if (request.method === 'POST') {
-    const fields = await form(request, url.origin);
+    const fields = await readOriginForm(request, url.origin);
     if (!fields || fields.get('csrf') !== csrf) return deny();
     const ip = request.headers.get('CF-Connecting-IP') ?? 'local';
     if (
@@ -298,7 +298,7 @@ export async function exchange(db: CatalogDatabase, request: Request, domain: st
   const token = browser(request);
   if (!token || here.protocol !== 'https:' || here.port || !here.hostname.endsWith('.' + domain))
     return deny();
-  const ticket = (await form(request, 'https://' + domain))?.get('ticket');
+  const ticket = (await readOriginForm(request, 'https://' + domain))?.get('ticket');
   if (!ticket || !/^[0-9a-f]{64}$/.test(ticket)) return deny();
   const hash = await digest(ticket);
   const key = await digest(token);

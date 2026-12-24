@@ -1,7 +1,7 @@
 interface:
   display_name: 'Mote'
-  short_description: 'Publish and manage Mote links, subdomains and access'
+  short_description: 'Publish Sites, review private drafts and manage Mote links'
   icon_small: './assets/icon.png'
   icon_large: './assets/icon.svg'
   brand_color: '#EF5552'
-  default_prompt: 'Use $mote to publish or manage this link as requested. For existing links, check the ID and settings before changing them. Report the confirmed URL and access conditions.'
+  default_prompt: 'Use $mote to publish or manage this link as requested. For existing links, check the ID and settings before changing them. Save an online draft only when requested and wait for approval to promote it. Report the confirmed result and access conditions.'

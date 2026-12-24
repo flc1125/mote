@@ -284,6 +284,22 @@ mote site status --json
 
 `.mote/site.json` 仅含 `schemaVersion`、API 地址、站点 ID 和相对目录。Mote 配置目录另存针对项目根的本机确认记录。项目文件按私密信息处理，不要提交。工具会核实 Git 跟踪和忽略状态，仅在新建 `.mote/` 时写入局部 `.gitignore`。记录损坏、实例不符或 Git 规则冲突时停止，核实后再处理。不能用项目文件里的 API 地址自动切换实例。
 
+## Site 私有草稿
+
+使用已[启用草稿](deployment.md#site-私有草稿)的实例和本人 OAuth 登录。源码版可用 `mote site --help` 查看命令。核对站点 ID，检查完整产物、脚本和外部请求。
+
+```sh
+mote site check ./dist --json
+mote ./dist --site "$SITE_ID" --draft --json
+mote site drafts "$SITE_ID" --json
+```
+
+保存时上传一份完整快照，读者仍看到 `liveVersion`。本人打开回执中的 Admin `previewUrl` 并确认预览。登录后若丢失定位，从站点详情重新打开。预览最长 15 分钟。也可指定独立 HTML 文件，上线后它会替换整站。仅支持已有正式版且启用的站点。`--draft` 不能与 Markdown、新建、别名或访问选项混用。
+
+列表按版本倒序，每页最多 20 条。将 `nextBefore` 的值传给 `--before` 查看更早的草稿。例如确认第 5 版后，用 `mote site promote "$SITE_ID" --version 5` 上线。若要永久丢弃未上线的第 5 版，用 `mote site discard "$SITE_ID" --version 5`。两者均需确认。非交互执行还要加 `--if-revision <revision> --yes --json`，修订号取已核对的列表值。CLI 在该修订下查找确切的部署 ID，全程不重传文件。
+
+上线保留原网址、别名、密码与截止时间。已到期或待设密的分享仍不可读。正式更新、回滚或其他草稿上线后，旧草稿会过时，即使回到原基准版本也需核对后另存。回执未知时先只读核对草稿列表和 Admin 历史。清理未完成时可在 Admin 续办。
+
 ## 静态站点
 
 请连接已启用 Site 发布的管理模式实例。省略 `--site` 会新建随机子域名的站点，初始版本为 1。保存首次发布返回的 `siteId`，下次通过 `--site` 指定它即可保留原链接。

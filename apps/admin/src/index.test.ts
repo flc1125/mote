@@ -1,9 +1,10 @@
 import { env } from 'cloudflare:workers';
 import { createLocalJWKSet, exportJWK, generateKeyPair, SignJWT, type JWTPayload } from 'jose';
 import { beforeAll, beforeEach, expect, it, vi } from 'vitest';
-import { createSite, siteUpdateTarget, updateSite } from '@mote/storage';
-import { generateSiteId, sha256Hex } from '@mote/core';
+import { createSite, prepareDraft, saveDraft, siteUpdateTarget, updateSite } from '@mote/storage';
+import { aliasPolicy, generateSiteId, sha256Hex } from '@mote/core';
 import api from '../../api/src/index.js';
+import siteWorker from '../../site/src/index.js';
 import viewer from '../../viewer/src/index.js';
 import { createAdminWorker } from './index.js';
 
@@ -953,4 +954,187 @@ it('uses owner checks, exact revisions and explicit writes for password rotation
   expect((await apply({ ...target, revision: 4, action: 'remove-password' })).status).toBe(200);
   expect((await search({ state: 'link' })).items).toHaveLength(1);
   expect(await db.prepare('SELECT 1 FROM publication_passwords').first()).toBeNull();
+});
+
+async function siteDraft() {
+  const { siteId } = await versionedSite();
+  const scope = {
+    db,
+    bucket: bindings.DOCUMENTS,
+    domain: bindings.MOTE_SITE_DOMAIN,
+    aliases: aliasPolicy({}),
+    spaceId: bindings.MOTE_SPACE_ID,
+    actorId: 'owner',
+    writable: true,
+  };
+  const bytes = new TextEncoder().encode('<h1>never render this on admin</h1>');
+  return saveDraft(scope, await prepareDraft(scope, siteId), [
+    {
+      bytes,
+      path: 'index.html',
+      contentType: 'text/html',
+      size: bytes.length,
+      sha256: await sha256Hex(bytes),
+    },
+  ]);
+}
+
+const draftsEnv = { ...bindings, MOTE_SITE_DRAFTS: 'write', MOTE_SITE_DRAFTS_EPOCH: '1' };
+const readDrafts = { ...draftsEnv, MOTE_SITE_DRAFTS: 'read' };
+const draftsPath = '/api/sites/drafts';
+it('keeps Admin CSP locked and grants preview only on explicit owner approval, scoped to this session and space', async () => {
+  const draft = await siteDraft();
+  const ref = new URL(draft.previewUrl).hash.slice('#draft='.length);
+  const path = '/draft-preview';
+  const lookup = '/api/sites/preview-lookup';
+  const root = await worker.fetch(req('/'), readDrafts);
+  expect(root.headers.get('Content-Security-Policy')).toContain("form-action 'none'");
+  const html = await root.text();
+  expect(html).toContain('data-drafts="read"');
+  for (const label of ['未上线草稿', '确认上线', '本人预览', '丢弃草稿', '读者仍无法访问'])
+    expect(html).toContain(label);
+  expect(html).not.toContain('never render this');
+  expect((await worker.fetch(req(path), bindings)).status).toBe(404);
+  const page = await worker.fetch(req(path), readDrafts);
+  expect(page.headers.get('Content-Security-Policy')).toContain("form-action 'self'");
+  const preview = await page.text();
+  expect(preview).toContain('打开本人预览');
+  expect(preview).toContain('name="csrf" value="' + csrf + '"');
+  expect(preview).not.toMatch(/name="ticket"|never render this/);
+  expect(await (await worker.fetch(req(lookup, { ref }), readDrafts)).json()).toEqual({
+    siteId: draft.siteId,
+    version: draft.version,
+  });
+  const post = (input: Record<string, string>, headers = {}) =>
+    new Request(origin + path, {
+      method: 'POST',
+      headers: {
+        Origin: origin,
+        'Cf-Access-Jwt-Assertion': jwt,
+        'Content-Type': 'application/x-www-form-urlencoded',
+        ...headers,
+      },
+      body: new URLSearchParams(input),
+    });
+  for (const headers of [
+    { Origin: 'null' },
+    { Origin: 'https://sibling.mote.pub' },
+    { 'Cf-Access-Jwt-Assertion': await sign({ sub: 'other' }) },
+    { 'Cf-Access-Jwt-Assertion': await sign({ jti: 'different-session' }) },
+  ])
+    expect((await worker.fetch(post({ ref, csrf }, headers), readDrafts)).status).toBe(403);
+  expect((await worker.fetch(post({ ref, csrf: 'invalid' }), readDrafts)).status).toBe(403);
+  expect(
+    (await worker.fetch(post({ ref, csrf, redirect: 'https://elsewhere.test' }), readDrafts))
+      .status,
+  ).toBe(400);
+  const foreign = { ...readDrafts, MOTE_SPACE_ID: 'other' };
+  const otherCsrf = (await (await worker.fetch(req('/'), foreign)).text()).match(
+    /name="csrf" content="([^"]+)"/,
+  )![1]!;
+  expect((await worker.fetch(post({ ref, csrf: otherCsrf }), foreign)).status).toBe(404);
+  expect(await db.prepare('SELECT 1 FROM draft_grants WHERE ref=?').bind(ref).first()).toBeNull();
+  const response = await worker.fetch(post({ ref, csrf }), readDrafts);
+  const host = 'https://v-d-' + ref + '.mote.pub';
+  expect(response.status).toBe(200);
+  expect(response.headers.get('Content-Security-Policy')).toContain('form-action ' + host + ';');
+  expect(response.headers.get('Referrer-Policy')).toBe('strict-origin');
+  expect(response.headers.get('Cache-Control')).toBe('no-store');
+  const handoff = await response.text();
+  expect(handoff).toContain('method="post" action="' + host + '/_mote/draft"');
+  for (const secret of [csrf, jwt, draft.siteId, 'never render this'])
+    expect(handoff).not.toContain(secret);
+  const ticket = handoff.match(/name="ticket" value="([a-f0-9]{64})"/)![1]!;
+  const exchange = () =>
+    siteWorker.fetch(
+      new Request(host + '/_mote/draft', {
+        method: 'POST',
+        headers: { Origin: origin, 'Content-Type': 'application/x-www-form-urlencoded' },
+        body: new URLSearchParams({ ticket }),
+      }),
+      readDrafts,
+    );
+  const redirect = await exchange();
+  expect(redirect.status).toBe(303);
+  expect((await exchange()).status).toBe(404);
+  const headers = {
+    Cookie: redirect.headers.get('Set-Cookie')!.split(';')[0]!,
+    'Sec-Fetch-Site': 'same-site',
+    'Sec-Fetch-Dest': 'document',
+    'Sec-Fetch-Mode': 'navigate',
+  };
+  const result = await siteWorker.fetch(new Request(host + '/', { headers }), readDrafts);
+  expect(await result.text()).toBe('<h1>never render this on admin</h1>');
+});
+
+it('separates draft management from history and enforces read mode, CSRF, explicit version and revision', async () => {
+  const { siteId: id, version, deploymentId, revision } = await siteDraft();
+  const list = { kind: 'site', action: 'list-drafts', id };
+  const promote = { ...list, action: 'promote-draft', version, deploymentId, revision };
+  const call = (body: unknown, config = draftsEnv) => worker.fetch(req(draftsPath, body), config);
+  for (const config of [
+    { ...draftsEnv, MOTE_SITE_DRAFTS: 'bad' },
+    { ...draftsEnv, MOTE_STORAGE_MODE: 'migrating' },
+  ])
+    expect((await call(list, config)).status).toBe(404);
+  expect(await (await call(list, readDrafts)).json()).toMatchObject({
+    liveVersion: 2,
+    revision,
+    items: [{ version, deploymentId, actions: [] }],
+  });
+  expect((await call(promote, readDrafts)).status).toBe(403);
+  const noCsrf = req(draftsPath, promote, { 'X-Mote-CSRF': '' });
+  expect((await worker.fetch(noCsrf, draftsEnv)).status).toBe(403);
+  expect(noCsrf.bodyUsed).toBe(false);
+  expect((await call({ ...promote, extra: true })).status).toBe(400);
+  expect((await call({ ...promote, revision: revision - 1 })).status).toBe(409);
+  expect((await call({ ...promote, version: version + 1 })).status).toBe(409);
+  expect(await (await send({ id, revision }, '/api/sites/details')).json()).toMatchObject({
+    versions: [{ version: 2 }, { version: 1 }],
+  });
+  expect(await (await call(promote)).json()).toMatchObject({
+    status: 'live',
+    deploymentId,
+    version,
+  });
+});
+
+it('requires an exact discard confirmation and offers owner-only cleanup separate from historical versions', async () => {
+  const { siteId: id, deploymentId, version, revision } = await siteDraft();
+  const target = { id, deploymentId, revision };
+  const list = { kind: 'site', action: 'list-drafts', id };
+  const discard = {
+    ...list,
+    ...target,
+    action: 'discard-draft',
+    version,
+    confirmDeploymentId: deploymentId,
+  };
+  const bad = req(draftsPath, { ...discard, confirmDeploymentId: id });
+  expect((await worker.fetch(bad, draftsEnv)).status).toBe(400);
+  expect((await worker.fetch(req(draftsPath, discard), readDrafts)).status).toBe(403);
+  const blocked = {
+    ...draftsEnv,
+    DOCUMENTS: {
+      list: bindings.DOCUMENTS.list.bind(bindings.DOCUMENTS),
+      delete: async () => {
+        throw new Error('unavailable');
+      },
+    } as unknown as R2Bucket,
+  };
+  expect(await (await worker.fetch(req(draftsPath, discard), blocked)).json()).toMatchObject({
+    cleanupPending: true,
+  });
+  expect(await (await worker.fetch(req(draftsPath, list), draftsEnv)).json()).toMatchObject({
+    items: [{ cleanupPending: true, deploymentId }],
+  });
+  expect(
+    await (await send({ id, revision: revision + 1 }, '/api/sites/details')).json(),
+  ).toMatchObject({
+    versions: [{ version: 2 }, { version: 1 }],
+  });
+  const retry = () => req('/api/sites/retry-draft', { ...target, revision: revision + 1 });
+  expect((await worker.fetch(req('/api/sites/retry-draft', target), readDrafts)).status).toBe(409);
+  expect(await (await worker.fetch(retry(), readDrafts)).json()).toEqual({ pending: false });
+  expect((await worker.fetch(retry(), readDrafts)).status).toBe(409);
 });

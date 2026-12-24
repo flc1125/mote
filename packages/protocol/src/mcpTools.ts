@@ -20,6 +20,19 @@ export function mcpMessageLimit(sites: boolean): number {
 }
 
 export function misplacedSiteArgument(params: Record<string, unknown>) {
+  if (
+    [
+      'draft',
+      'drafts',
+      'deploymentId',
+      'confirmDeploymentId',
+      'version',
+      'before',
+      'path',
+      'html',
+    ].some((k) => k in params)
+  )
+    return 'Site fields belong in arguments';
   if (['revision', 'kind', 'id', 'action', 'allowPasswordInChat'].some((k) => k in params))
     return 'Management fields belong in arguments';
   if (['access', 'password', 'expiresAt', 'expiresIn', 'passwordMode'].some((k) => k in params))

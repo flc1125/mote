@@ -15,7 +15,7 @@ export async function siteCleanupProgress(db: CatalogDatabase, jobId: number) {
   return { pending: job.state !== 'done' };
 }
 
-type CleanupTarget = SiteOwnerTarget & { deploymentId?: string };
+type CleanupTarget = SiteOwnerTarget & { deploymentId?: string; draft?: boolean };
 export async function resumeSiteCleanup(
   db: CatalogDatabase,
   bucket: CleanupBucket,
@@ -33,11 +33,19 @@ export async function resumeSiteCleanup(
     JOIN publications p ON p.id=o.publication_id JOIN sites s ON s.kind=p.kind AND s.site_id=p.public_id
     JOIN deployments d ON d.site_id=s.site_id AND d.deployment_id=o.previous_version
     WHERE j.id=? AND p.space_id=? AND s.site_id=? AND s.hostname=? AND p.layout='managed' AND p.revision=?
-      AND o.action='delete-version' AND ((o.result='pending' AND j.state<>'done' AND d.state='deleting') OR (j.state='done' AND d.state='deleted' AND o.result='committed'))
+      AND o.action=? AND ((o.result='pending' AND j.state<>'done' AND d.state='deleting') OR (j.state='done' AND d.state='deleted' AND o.result='committed'))
       AND p.state IN ('active','disabled')
       AND s.current_deployment<>d.deployment_id AND d.deployment_id=?`,
     )
-    .bind(jobId, spaceId, siteId, siteId + '.' + domain, revision, deploymentId)
+    .bind(
+      jobId,
+      spaceId,
+      siteId,
+      siteId + '.' + domain,
+      revision,
+      target.draft ? 'discard-draft' : 'delete-version',
+      deploymentId,
+    )
     .first<{ operationId: string; attempts: number; state: string; previewId: string }>();
   if (job?.state === 'done') return { pending: false };
   if (!job || !isSiteId(job.previewId)) return null;
@@ -69,12 +77,31 @@ export async function resumeSiteCleanup(
       AND EXISTS (SELECT 1 FROM retired_previews WHERE digest=?)`,
       )
       .bind(siteId, deploymentId, jobId, attempt, digest),
+    ...(target.draft
+      ? [
+          db
+            .prepare(
+              `DELETE FROM site_drafts WHERE site_id=? AND deployment_id=? AND ${completed}
+       AND EXISTS(SELECT 1 FROM deployments WHERE site_id=? AND deployment_id=? AND state='deleted')`,
+            )
+            .bind(siteId, deploymentId, jobId, attempt, siteId, deploymentId),
+        ]
+      : []),
     db
       .prepare(
         `UPDATE operations SET result='committed',finished_at=? WHERE operation_id=? AND result='pending' AND ${completed}
-      AND EXISTS(SELECT 1 FROM deployments WHERE site_id=? AND deployment_id=? AND state='deleted')`,
+      AND EXISTS(SELECT 1 FROM deployments WHERE site_id=? AND deployment_id=? AND state='deleted')
+      ${target.draft ? 'AND NOT EXISTS(SELECT 1 FROM site_drafts WHERE site_id=? AND deployment_id=?)' : ''}`,
       )
-      .bind(now, operationId, jobId, attempt, siteId, deploymentId),
+      .bind(
+        now,
+        operationId,
+        jobId,
+        attempt,
+        siteId,
+        deploymentId,
+        ...(target.draft ? [siteId, deploymentId] : []),
+      ),
     db
       .prepare(
         `UPDATE operations SET result=NULL WHERE operation_id=? AND result='pending'
@@ -123,7 +150,7 @@ async function resumeWholeSite(
   const job = await db
     .prepare(
       `SELECT j.state,j.attempts,p.id publicationId,o.operation_id operationId,
-    EXISTS(SELECT 1 FROM operations w WHERE w.publication_id=p.id AND w.action='deploy' AND w.result='pending') uploading
+    EXISTS(SELECT 1 FROM operations w WHERE w.publication_id=p.id AND w.action IN ('deploy','save-draft') AND w.result='pending') uploading
     FROM cleanup_jobs j JOIN operations o ON j.operation_id=o.operation_id JOIN publications p ON o.publication_id=p.id
     WHERE j.id=? AND o.action='delete' AND p.kind='site' AND p.layout='managed' AND p.space_id=?
     AND ((p.state='deleting' AND p.revision=? AND p.public_id=? AND o.result='pending' AND j.state<>'done'
@@ -213,7 +240,7 @@ async function resumeWholeSite(
     db
       .prepare(
         `UPDATE operations SET result='committed',finished_at=? WHERE publication_id=?
-      AND action IN ('delete','delete-version') AND result='pending'
+      AND action IN ('delete','delete-version','discard-draft') AND result='pending'
       AND EXISTS (SELECT 1 FROM publications WHERE id=? AND state='deleted') AND ${running}`,
       )
       .bind(now, publicationId, publicationId, ...guard),
@@ -221,7 +248,7 @@ async function resumeWholeSite(
       .prepare(
         `UPDATE cleanup_jobs SET state='done',updated_at=? WHERE state<>'done'
       AND operation_id IN (SELECT operation_id FROM operations WHERE publication_id=?
-        AND action IN ('delete','delete-version') AND result='committed') AND ${running}`,
+        AND action IN ('delete','delete-version','discard-draft') AND result='committed') AND ${running}`,
       )
       .bind(now, publicationId, ...guard),
     db

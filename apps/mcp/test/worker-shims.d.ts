@@ -5,6 +5,11 @@
  * actually use is declared.
  */
 declare type R2Bucket = {
+  list(options: { prefix: string; limit: number; cursor?: string }): Promise<{
+    objects: { key: string }[];
+    truncated: boolean;
+    cursor?: string;
+  }>;
   delete(keys: string[]): Promise<void>;
   get(key: string): Promise<{
     size: number;
