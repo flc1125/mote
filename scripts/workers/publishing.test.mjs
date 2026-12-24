@@ -22,6 +22,8 @@ const plan = (overrides = {}, changes = {}) =>
 it('keeps production Admin on its exact hostname alongside the Site wildcard', () => {
   const { admin, site } = publishingPlan('production');
   const { storage } = targetFor('production');
+  expect(admin.compatibility_flags).toContain('nodejs_compat');
+  expect(site.compatibility_flags).toContain('nodejs_compat');
   expect(site).toMatchObject({
     name: 'mote-site',
     workers_dev: false,

@@ -231,6 +231,7 @@ describe('Worker source configuration allowlist', () => {
   it.each(['api', 'viewer'])('keeps production %s on its own managed catalog', (role) => {
     const config = sourceConfig(role);
     const { storage } = targetFor('production');
+    expect(config.compatibility_flags).toContain('nodejs_compat');
     expect(storage.spaceId).toBe('mote-production');
     expect(storage.databaseId).not.toBe(targetFor('access-test').storage.databaseId);
     expect(config.vars.MOTE_STORAGE_MODE).toBe('managed');

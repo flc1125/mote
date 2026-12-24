@@ -110,7 +110,7 @@ node scripts/workers/prepare.mjs site production && pnpm --filter @mote/site exe
 生产配置在 API 和 Admin 开启密码与有效期写入，`access-test` 配置仍关闭这两项写入。关闭写入后，读取检查仍然生效。各环境分别评审。
 
 1. 备份 D1，在隔离环境演练还原。按顺序在 0005 后应用 `packages/storage/migrations/0006_publication_access.sql`。核对记录数、状态、别名和线上版本。历史记录默认凭链接、长期有效，无需重写 R2。
-2. 先升级 Viewer、Site、Admin 和 API。保持执行前缓存关闭，使用 HTTPS。核对根域 `/unlock`、站点 `POST /_mote/reader` 的路由，在目标 Workers 套餐验证密码校验的 CPU 用量和并发预算。
+2. 先升级 Viewer、Site、Admin 和 API。保持执行前缓存关闭，使用 HTTPS。核对根域 `/unlock`、站点 `POST /_mote/reader` 的路由，保留共享存储模块调用 scrypt 所需的 `nodejs_compat`。在目标 Workers 套餐验证密码校验的 CPU 用量和并发预算。如果运行时拒绝旧版 PBKDF2 的 22 万次迭代，由本人在后台重设受影响的密码。
 3. 读取和清理路径全部升级、托管模式和本人后台就绪后，单独评审开启写入。在 `scripts/workers/targets.json` 对应环境设置 `storage.accessWrites` 为 `true`，API 的对应 Wrangler 变量同步增加 `MOTE_ACCESS_WRITES = "enabled"`。生成的 Admin 配置沿用该开关。
 4. 使用获准的非敏感样本验证文档图片、深层链接、别名、预览主机、凭据隔离、同址更新、回滚、停用、到期和续期。验证旧客户端和已预热链接，确认日志和监控不含密码及会话值。
 
