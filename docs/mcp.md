@@ -25,7 +25,7 @@ Check `tools/list` on the target instance. The remote API advertises `publish_ht
 | `publish_html_file` (local) | `path` to one HTML file     | Just `index.html`, without sibling files     |
 | `publish_site` (local)      | `path` to a build directory | All supported files with a root `index.html` |
 
-Each Site tool accepts an optional `siteId`. Omit it to create a site. For example, send these arguments to `publish_html`.
+The three tools above accept an optional `siteId`. Omit it to create a site. The [protected creation tools](#protected-creation) only create new sites and reject `siteId`. For example, send these arguments to `publish_html` to create a site with default link access.
 
 ```json
 { "html": "<!doctype html><h1>First version</h1>" }
@@ -54,10 +54,22 @@ Limits per snapshot are 10 MiB per file, 20 MiB total and 200 files including th
 Check `tools/list` for the corresponding `_with_access` tool. Remote MCP can offer `publish_markdown_with_access` and `publish_html_with_access`. Local MCP also provides `publish_markdown_file_with_access`, `publish_html_file_with_access` and `publish_site_with_access`. The target instance must support protected publishing. Use the regular tool's creation arguments plus a required `access` object. For example, to upload a site that stays locked until the owner sets a password, call `publish_site_with_access` with these arguments.
 
 ```json
-{ "path": "/project/dist", "access": { "passwordMode": "pending", "expiresIn": "7d" } }
+{
+  "path": "/project/dist",
+  "subdomain": "weekly",
+  "access": { "passwordMode": "pending", "expiresIn": "7d" }
+}
 ```
 
-Use `none` with an expiration only, `pending` to set the password privately in Admin, or `generate` only with explicit permission to return a one-time password in `structuredContent.generatedPassword`. Tool history may retain the result. Never pass a password to MCP. Choose at most one of `expiresIn` and `expiresAt`. Report the confirmed mode and deadline with the URL. If support is missing or results are unclear, stop and check Admin. Never fall back to public creation. Update a Site through its regular tool and `siteId` to keep the current policy.
+This example requests the optional name `weekly` on an instance with subdomains enabled. The seven days start at publication, even while the site is locked. Check `structuredContent.access.mode` and `access.expiresAt` before sharing the URL.
+
+| Requested `passwordMode` | Returned `access.mode` | Reader access                                                                |
+| ------------------------ | ---------------------- | ---------------------------------------------------------------------------- |
+| `none`                   | `link`                 | Anyone with the link until the required deadline                             |
+| `pending`                | `pending`              | Locked until the owner sets a password in Admin or enables link access       |
+| `generate`               | `password`             | Requires the password returned once in `structuredContent.generatedPassword` |
+
+Only request `generate` with explicit permission. Tool history may retain the result. Never pass a password to MCP. Choose at most one of `expiresIn` and `expiresAt`. Report the confirmed mode and deadline with the URL. If support is missing or results are unclear, stop and check Admin. Never fall back to public creation. Update a Site through its regular tool and `siteId` to keep the current policy.
 
 ## Remote MCP
 

@@ -6,18 +6,62 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
-### Added
+## [0.9.1] - 2026-12-24
 
-- Protect individual Markdown documents and Sites with a password, an expiration time or both. Set access when publishing from the CLI or MCP, or change existing links in Admin. Site updates, aliases and previews retain the same restrictions.
+**Give a Site a memorable address and control who can open it.** Mote 0.9.1 adds custom Site subdomains and lets you protect both Sites and Markdown with a password, an expiration date, or both. Existing links keep their current access settings.
 
-- Give a Site a memorable address such as `weekly.mote.pub`. On instances with custom subdomains enabled, create one with `mote ./dist --subdomain weekly` or the `subdomain` argument in a Site MCP tool. The owner can also name an existing Site in Admin without uploading it again.
-- Both addresses serve the current version directly and follow updates, rollbacks and access changes. Keep using `siteId` for updates. The original `url` stays stable and `customUrl` is the preferred share link when present.
+### Publish a Site at a custom subdomain
 
-### Upgrade notes
+To share a weekly report at `weekly.mote.pub`, publish the directory containing `index.html` and its assets. If the name is available, this command creates the Site, prompts privately for a password and sets a seven-day deadline.
 
-- Access writes default to off. Apply migration 0006 and upgrade every reader and cleanup path before enabling protected publishing. See [Publication access](docs/deployment.md#publication-access).
+```sh
+mote ./dist --subdomain weekly --password --expires-in 7d
+```
 
-- Custom subdomains are opt-in. Apply catalog migration 0005 and upgrade the Site, API and Admin Workers before enabling writes. See the [rollout guide](docs/deployment.md#site-subdomains).
+Share the returned `customUrl` and save the `siteId` for your next build. The original random URL stays active. Both addresses serve the same version, and the same access rules cover every file and version preview.
+
+```sh
+# Replace the full snapshot using the siteId from the first publish.
+mote ./dist --site "$SITE_ID" --json
+```
+
+Updates and rollbacks preserve the password and deadline. You can also name or rename an existing Site in [Admin](https://admin.mote.pub/) without uploading it again. A retired name stays reserved.
+
+### Set a deadline or protect an existing link
+
+```sh
+# Anyone with the link can read the report for 48 hours.
+mote report.md --expires-in 48h
+
+# Keep a page locked until you set its password in Admin.
+mote report.html --lock-until-set --json
+```
+
+For a fixed cutoff, use `--expires-at` with a time zone. Expiration stops access and keeps the files. In Admin, renew the same link, change its password or revoke reader sessions. Markdown images uploaded with a document follow its access settings.
+
+### MCP and the Mote Skill
+
+Local `mote mcp` adds five `_with_access` tools covering Markdown, HTML and build directories. Remote MCP supports protected Markdown and HTML text on enabled instances. For example, call `publish_markdown_with_access` with these arguments to keep the password out of chat while you set it in Admin.
+
+```json
+{
+  "markdown": "# Project update",
+  "access": { "passwordMode": "pending", "expiresIn": "7d" }
+}
+```
+
+The seven days start at publication. The updated Skill checks the returned access mode and deadline, shares the preferred URL and keeps the Site ID for future updates. If the requested protection is unavailable, it stops without retrying as a public upload.
+
+### Upgrade
+
+```sh
+npm install -g mote-cli@0.9.1
+mote --version
+```
+
+Restart your local MCP server and refresh the tool list. Existing `mote mcp` configurations and remote endpoints stay the same. To update the Skill, rerun `npx skills add flc1125/mote --skill mote` with your usual agent and installation scope.
+
+**Self-hosted instances** need catalog migrations 0005 and 0006 in order. Upgrade the readers, writers and cleanup paths before enabling the new features. Follow the [subdomain rollout](https://github.com/flc1125/mote/blob/v0.9.1/docs/deployment.md#site-subdomains) and [publication access checklist](https://github.com/flc1125/mote/blob/v0.9.1/docs/deployment.md#publication-access) for Worker compatibility and CPU checks.
 
 ## [0.9.0] - 2026-12-24
 
@@ -244,7 +288,8 @@ Published manually to npm without a matching Git tag or GitHub Release; v0.1.1 i
 - **Docs** — architecture, publish protocol, security model, self-hosting guide, CLI and MCP references (English + 中文) ([initial commit](https://github.com/flc1125/mote/commit/214ded08ef6f19483e8cba460ba268e756fe49d5); no PR)
 - **Infrastructure** — Cloudflare Workers + R2 only; Workers Cache with per-version cache namespaces; runs on the free tier ([initial commit](https://github.com/flc1125/mote/commit/214ded08ef6f19483e8cba460ba268e756fe49d5); no PR)
 
-[Unreleased]: https://github.com/flc1125/mote/compare/v0.9.0...HEAD
+[Unreleased]: https://github.com/flc1125/mote/compare/v0.9.1...HEAD
+[0.9.1]: https://github.com/flc1125/mote/releases/tag/v0.9.1
 [0.9.0]: https://github.com/flc1125/mote/releases/tag/v0.9.0
 [0.8.1]: https://github.com/flc1125/mote/releases/tag/v0.8.1
 [0.8.0]: https://github.com/flc1125/mote/releases/tag/v0.8.0

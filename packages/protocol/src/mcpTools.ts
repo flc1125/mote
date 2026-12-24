@@ -11,7 +11,7 @@ import { z } from 'zod';
 /** MCP protocol revision this server speaks. */
 export const MCP_PROTOCOL_VERSION = '2025-06-18';
 
-export const MCP_SERVER_INFO = { name: 'mote', version: '0.9.0' } as const;
+export const MCP_SERVER_INFO = { name: 'mote', version: '0.9.1' } as const;
 
 // A Unicode escape can occupy six bytes for a single ASCII character.
 // Reserve additional space for the RPC envelope on both transports.

@@ -35,6 +35,11 @@ export async function verifyMcpCommand(command, cwd, version) {
       assert.equal(tool.inputSchema.properties?.subdomain?.type, 'string');
       assert.equal(tool.outputSchema?.properties?.customUrl?.type, 'string');
     }
+    for (const tool of tools.filter((tool) => tool.name.endsWith('_with_access'))) {
+      assert.ok(tool.inputSchema.required?.includes('access'), tool.name);
+      assert.equal(tool.inputSchema.properties?.siteId, undefined, tool.name);
+      assert.ok(tool.outputSchema?.required?.includes('access'), tool.name);
+    }
   } finally {
     await client.close();
   }
