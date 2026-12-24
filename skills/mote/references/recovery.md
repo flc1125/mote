@@ -6,8 +6,10 @@
 
 适用于新建 Markdown、新建 Site、同址更新、保存草稿和草稿上线。每次写入各用一个新编号，保存和上线分开。改名、改密、续期、回滚、丢弃和删除按[失败处理](troubleshooting.md)核对。
 
-- 已支持的 CLI 和本地 MCP 会在可追踪时先保存私有待核对记录。若必须能恢复，事先保留小写 UUID v4，CLI 传 `--operation-id "$OPERATION_ID"`。自动化显式带编号后若被拒，不能去掉参数再提交。
-- MCP 先检查 `tools/list`。写工具须接受 `operationId`，且提供 `get_publication_operation`。远程调用前必须自己留好编号，可从 `new_publication_operation_id` 取得。该工具只生成编号。把它放在写工具的 `params.arguments.operationId`。JSON-RPC 请求 ID 和进度标识都不能用来恢复。
+- 支持追踪的 CLI 和本地 MCP 会在获准的写入前自动查询实例能力，无需另发探测请求。普通发布可省略编号，实例允许追踪时客户端会自动分配并保留私有记录。实例明确关闭恢复时，普通发布仍可继续，但事后不能按编号查询。只读模式、认证失败或能力不明时停止。不能通过一次试发来探测能力。
+- 本次任务要求必须可恢复时，提前保留小写 UUID v4，CLI 传 `--operation-id "$OPERATION_ID"`，MCP 传 `params.arguments.operationId`。显式编号被拒后，不能去掉编号重发。
+- MCP 先查 `tools/list`。追踪要求写工具接受 `operationId`，并提供 `get_publication_operation`。本地工具注册不代表实例已开放。远程 MCP 要追踪时必须在提交前自行保存编号，省略就不追踪。`new_publication_operation_id` 只生成编号。JSON-RPC 请求 ID 和进度标识都不能用来恢复。
+- 需要按项目找回时，CLI 默认使用工作目录，也可传 `--project <root>`。本地 MCP 在写工具声明该字段时传绝对 `projectRoot`，例如项目根为 `/project`，上传目录为 `/project/dist`。文本发布、保存草稿和上线也可标记项目。这个字段只用于本地筛选，不能选择或授权更新某个站点，不传给远程 MCP。
 - 在私有任务上下文保留实例、动作、编号和核对目标所需的最少信息。编号不进 URL、项目文件、公开回复或共享日志。不要保存原文、图片、密码或凭据。核对首次回执的编号、目标、版本和保护条件。
 
 ## 中断后只查原操作
@@ -19,7 +21,9 @@ mote operation pending --json
 mote operation status "$OPERATION_ID" --json
 ```
 
-本地 MCP 可用 `list_pending_publication_operations`。按项目过滤时传绝对 `projectRoot`，CLI 用 `--project <root>`。本机列表只代表缺少确认。多条记录不能直接取最新一条。用本次任务的编号和目标核对，无法确定时请本人确认。远程 MCP 没有本机列表。
+本地 MCP 用 `list_pending_publication_operations`。若写入时传了项目根，先用相同的 `{"projectRoot":"/project"}` 查询。未传、目录已变或未找到本次记录时，再用 `{}` 列出同一配置和实例下的全部待核对记录。CLI 同理，去掉 `--project`。远程 MCP 没有本机列表。
+
+列表为空不能证明发布失败。按本次任务的编号、动作与目标核对，不按时间挑最新一条。无法确定时请本人确认，不重发。
 
 以下仅示范查询参数，替换为本次保留的编号。
 

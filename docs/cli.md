@@ -144,7 +144,7 @@ These options apply to publishing. Login, status and logout have separate option
 
 | Option                  | Description                                                                |
 | ----------------------- | -------------------------------------------------------------------------- |
-| `--json`                | Print only the result JSON on stdout (`id` and `url` for Markdown)         |
+| `--json`                | Print the publication receipt as a single JSON object on stdout            |
 | `--operation-id <uuid>` | Require [recovery](#recover-a-publication) using a fresh lowercase UUID v4 |
 | `--token`               | Publish token (overrides `MOTE_TOKEN`)                                     |
 | `--auth-mode`           | Select `token`, `oauth` or `service`; no implicit fallback                 |
@@ -182,7 +182,7 @@ include it in logs. Redirecting stdout alone does not hide progress on a termina
 stderr. `--json` suppresses all progress, including with `--verbose`. Failed scans
 print an error without a content summary; failed uploads never print `Published`.
 
-Machine output (`--json`, only content on stdout):
+This example shows the `--json` receipt for a Markdown upload without access restrictions or tracking.
 
 ```json
 { "id": "7Vk3mQ9x2NFaP4Ls", "url": "https://mote.example.com/7Vk3mQ9x2NFaP4Ls" }
@@ -213,7 +213,7 @@ If the server rejects protection or the response is uncertain, check Admin befor
 
 ## Manage existing links
 
-On an instance with [owner management](deployment.md#owner-management) enabled, sign in as the owner with OAuth. Check `mote access --help` and `mote site --help`. Version 0.9.1 supports creation options only. Use the publication receipt's `id` for a document or `siteId` for a Site. Look up a missing ID in Admin. No source files or new deployment are needed.
+On an instance with [owner management](deployment.md#owner-management) enabled, sign in as the owner with OAuth. Check `mote access --help` and `mote site --help`. The published `mote-cli@0.9.1` package only supports setting a subdomain, password or expiry at creation. Use the publication receipt's `id` for a document or `siteId` for a Site. Look up a missing ID in Admin. No source files or new deployment are needed.
 
 ```sh
 mote access show site "$SITE_ID" --json
@@ -316,7 +316,7 @@ mote operation pending --json
 mote operation status "$OPERATION_ID" --json
 ```
 
-Use the original login and instance, adding `--api "$API_ORIGIN"` for a self-hosted target. The local list needs no login or network. Each record in the private configuration directory contains an ID, instance, action, creation time and, where applicable, project and target digests. Add `--project <root>` to match an exact project recorded at submission. The CLI uses the working directory by default. The list indicates which replies are missing. Never assume the newest entry is yours.
+Use the original login and instance, adding `--api "$API_ORIGIN"` for a self-hosted target. The local list needs no login or network. Each record in the private configuration directory contains an ID, instance, action, creation time and, where applicable, project and target digests. The CLI records the working directory at submission unless you pass `--project <root>`. Use that same root to filter `pending`. If the record is missing, omit the filter to include untagged local MCP submissions. An empty list cannot confirm failure. Never assume the newest entry is yours.
 
 | Status exit code | Meaning                        | Next step                                                                                                        |
 | ---------------- | ------------------------------ | ---------------------------------------------------------------------------------------------------------------- |
@@ -378,7 +378,7 @@ Each referenced file must exist, be a regular file and have a supported MIME typ
 Upload limits use binary units: Markdown ≤ 2 MiB, each image ≤ 10 MiB, the bundle ≤ 20 MiB and at most 50 uploaded assets. The count is after CLI deduplication; remote images do not count. Byte values and server errors are defined in the [publish protocol](protocol.md#大小与数量限额).
 
 Publishing prepares authentication before reading the input bundle. It never opens a browser.
-On success, `--json` writes a JSON object containing only `id` and `url` to stdout.
+A successful Markdown upload with `--json` writes one object to stdout. It includes `id` and `url`, plus `access` for restricted shares and `operationId` for [tracked uploads](#recover-a-publication).
 Failures use stderr and exit code 1. Do not automatically retry unknown publication outcomes.
 
 ## Troubleshooting

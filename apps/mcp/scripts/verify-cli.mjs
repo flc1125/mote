@@ -101,6 +101,9 @@ export async function verifyMcpCommand(command, cwd, version) {
         t.name === 'promote_site_draft',
     )) {
       assert.equal(tool.inputSchema.properties?.operationId?.type, 'string', tool.name);
+      assert.equal(tool.inputSchema.properties?.projectRoot?.type, 'string', tool.name);
+      assert.ok(!tool.inputSchema.required?.includes('projectRoot'), tool.name);
+      assert.equal(tool.outputSchema?.properties?.projectRoot, undefined, tool.name);
       assert.equal(tool.outputSchema?.properties?.operationId?.type, 'string', tool.name);
     }
     const status = await client.callTool({ name: 'get_site_link', arguments: { projectRoot } });

@@ -4,4 +4,4 @@ interface:
   icon_small: './assets/icon.png'
   icon_large: './assets/icon.svg'
   brand_color: '#EF5552'
-  default_prompt: 'Use $mote to publish or manage this link as requested. For existing links, check the ID and settings before changing them. Save an online draft only when requested and wait for approval to promote it. After an interruption, check the original operation ID without resubmitting. Report the confirmed result and access conditions.'
+  default_prompt: 'Use $mote for the requested task. Verify the instance and Site ID before an update. Check settings for project-linked targets, management and drafts. Keep previews local unless online review is requested. Use protected creation for restricted sharing. Wait for approval to promote a draft. After an interruption, look up the original operation without resubmitting. Report the result and access conditions.'

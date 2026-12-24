@@ -193,6 +193,29 @@ it('classifies explicit bases separately from the virtual host and flags malform
   ]);
 });
 
+it('reports unsupported operation IDs as JSON argument errors before checking files', async () => {
+  const id = 'e22a7830-463b-4907-84a3-688966042044';
+  const fetchImpl = vi.fn();
+  for (const args of [
+    ['site', 'check', dir, '--json', '--operation-id', 'private-invalid-value'],
+    ['site', 'check', dir, '--operation-id', '--json'],
+    ['--json', 'site', 'check', dir, '--operation-id'],
+    ['--operation-id=' + id, 'site', 'check', dir, '--operation-id', id, '--json'],
+    ['site', 'check', dir, '--json', '--operation-id', id],
+  ]) {
+    const stdout = vi.fn();
+    const stderr = vi.fn();
+    expect(await run(args, { stdout, stderr }, { fetchImpl }), args.join(' ')).toBe(2);
+    expect(stderr).not.toHaveBeenCalled();
+    expect(stdout).toHaveBeenCalledTimes(1);
+    const json = stdout.mock.calls[0]![0];
+    expect(JSON.parse(json)).toMatchObject({ ok: false, error: { code: 'INVALID_ARGUMENT' } });
+    expect(json).not.toContain(id);
+    expect(json).not.toContain('private-invalid-value');
+  }
+  expect(fetchImpl).not.toHaveBeenCalled();
+});
+
 it('keeps JSON checks independent from authentication and distinguishes bad input and bad commands', async () => {
   const configPath = await file('.config', 'bad json');
   const stdout = vi.fn(),

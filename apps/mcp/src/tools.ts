@@ -54,7 +54,7 @@ export type PublishFileResult = PublishMarkdownResult & {
   totalBytes: number;
 };
 
-type Tracking = { operationId?: string; projectRoot?: string };
+export type Tracking = { operationId?: string; projectRoot?: string };
 
 export async function publishOptions(
   deps: McpDeps,

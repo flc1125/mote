@@ -15,6 +15,7 @@ MCP 的参数放在 `params.arguments`。例如分享本地周报 48 小时，�
 {
   "name": "publish_markdown_file_with_access",
   "arguments": {
+    "projectRoot": "/project",
     "path": "/project/report.md",
     "access": { "passwordMode": "none", "expiresIn": "48h" }
   }

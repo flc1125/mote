@@ -109,7 +109,11 @@ On [enabled instances](deployment.md#publication-recovery), use `tools/list` to 
 
 Read `structuredContent.status` even when the tool succeeds. [Interpret the result](cli.md#recover-a-publication) before continuing. A committed draft save does not authorize promotion. Generated passwords cannot be recovered. Treat `unknown`, query failures and mismatched receipts as unresolved. A remote call without an ID uses the original untracked protocol.
 
-Local MCP shares the CLI's pending records and can allocate an ID before submission. Use `list_pending_publication_operations` with `{}` or an absolute `projectRoot` to list matching local records offline. Remote MCP has no access to local paths or records. The operation ID does not grant access.
+Local MCP shares the CLI's pending records. For ordinary writes, omit `operationId` to let the client track automatically when supported. If the instance explicitly reports recovery is off, the client can publish without tracking. An explicit ID requires tracking. A read-only response or failed capability check stops the write.
+
+When supported by the local tool, pass the same optional absolute `projectRoot` on publication, draft save, or promotion and on subsequent `list_pending_publication_operations` calls. This also works for inline Markdown and HTML. For example, when publishing `/project/dist`, use `"/project"` as the root on both calls. The root only filters local records and never selects an update target. Remote MCP does not accept it.
+
+If a filtered lookup misses the operation, call `list_pending_publication_operations` with `{}` to include untagged records in the same local profile and instance. Match the original task and ID before querying. An empty list cannot establish failure.
 
 ## Protected creation
 
@@ -174,12 +178,14 @@ OAuth authorization sessions belong to Access, not the MCP Worker.
 
 ### Tool: `publish_markdown`
 
-| Parameter  | Type   | Required | Description                                                   |
-| ---------- | ------ | -------- | ------------------------------------------------------------- |
-| `markdown` | string | ✅       | Markdown content (≤ 2 MiB of UTF-8 bytes; remote images only) |
-| `name`     | string | no       | Logical file name (default `document.md`)                     |
+| Parameter     | Type   | Required | Description                                                   |
+| ------------- | ------ | -------- | ------------------------------------------------------------- |
+| `markdown`    | string | ✅       | Markdown content (≤ 2 MiB of UTF-8 bytes; remote images only) |
+| `name`        | string | no       | Logical file name (default `document.md`)                     |
+| `operationId` | string | no       | Require [tracking](#publication-recovery) when advertised     |
+| `projectRoot` | string | no       | Local MCP only, absolute root for pending records             |
 
-Returns `{ id, url }`.
+Returns `{ id, url }` plus `operationId` for a tracked publication.
 
 ### Codex
 
@@ -272,17 +278,19 @@ For unattended publishing, explicitly select `service` and inject the three serv
 
 ### Tool: `publish_markdown_file`
 
-| Parameter  | Type    | Required | Description                                              |
-| ---------- | ------- | -------- | -------------------------------------------------------- |
-| `path`     | string  | ✅       | Path to a local Markdown file                            |
-| `noAssets` | boolean | no       | Publish without uploading local images (default `false`) |
+| Parameter     | Type    | Required | Description                                               |
+| ------------- | ------- | -------- | --------------------------------------------------------- |
+| `path`        | string  | ✅       | Path to a local Markdown file                             |
+| `noAssets`    | boolean | no       | Publish without uploading local images (default `false`)  |
+| `operationId` | string  | no       | Require [tracking](#publication-recovery) when advertised |
+| `projectRoot` | string  | no       | Absolute local root for pending records                   |
 
-Returns `{ id, url, markdownBytes, assetCount, totalBytes }`.
+Returns `{ id, url, markdownBytes, assetCount, totalBytes }` plus `operationId` for a tracked publication.
 
 ## Troubleshooting
 
 - **`401 / UNAUTHORIZED`** — confirm the deployment and selected auth mode. Static mode: check the configured token source without printing it; Access: check the user grant or machine policy and renew credentials explicitly.
-- **Tool not visible** — remote: verify the connector/`.mcp.json` entry and that the client supports remote (Streamable HTTP) servers. Local: verify the `command` path points at the built `dist/mcp.js`.
+- **Tool not visible** — remote: verify the connector/`.mcp.json` entry and that the client supports remote (Streamable HTTP) servers. For local MCP, set `command` to the installed `mote` executable and `args` to `["mcp"]`. Restart the server and check `tools/list`.
 - **`no publish token configured`** (local) — static mode requires `MOTE_TOKEN` or config `token`; an Access instance instead requires OAuth login or explicit service mode.
 
 - **OAuth login required** — CLI/stdio: run `mote auth login --api <your-instance-origin> --auth-mode oauth` interactively for the same origin; Codex remote: use `codex mcp login mote`. Do not copy credentials between them.

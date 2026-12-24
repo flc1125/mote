@@ -234,6 +234,7 @@ export async function run(argv: string[], io: CliIO, deps: RunDeps = {}): Promis
     }
     const flags = tokens.filter((t) => t.kind === 'option').map((t) => t.name);
     if (isOperationCommand(positionals)) return runOperation(positionals, values, flags, io, deps);
+    if (isLocalSiteCommand(positionals)) return runLocalSite(positionals, values, flags, io, deps);
     if (
       values['operation-id'] !== undefined &&
       (!operationIdSchema.safeParse(values['operation-id']).success ||
@@ -243,7 +244,6 @@ export async function run(argv: string[], io: CliIO, deps: RunDeps = {}): Promis
       throw new CliError(
         'Use one fresh lowercase UUID v4 with --operation-id on publication, draft save or promotion.',
       );
-    if (isLocalSiteCommand(positionals)) return runLocalSite(positionals, values, flags, io, deps);
     if (values.draft || targetVersion || (positionals[0] === 'site' && positionals[1] === 'drafts'))
       return runDraft(positionals, values, flags, io, deps);
     if (values.before !== undefined) throw new CliError('Use --before only with site drafts');
@@ -578,10 +578,6 @@ export async function run(argv: string[], io: CliIO, deps: RunDeps = {}): Promis
       : [];
     if (parsing && isOperationCommand(command))
       return operationFailure(io, argv.includes('--json'));
-    if (parsing && argv.some((a) => a.startsWith('--operation-id'))) {
-      io.stderr('error: Check --operation-id and the publication command.');
-      return 1;
-    }
     if (parsing && isLocalSiteCommand(command))
       return localSiteFailure(
         io,
@@ -589,6 +585,10 @@ export async function run(argv: string[], io: CliIO, deps: RunDeps = {}): Promis
         command[1] === 'check',
         new SiteProjectError('INVALID_ARGUMENT'),
       );
+    if (parsing && argv.some((a) => a.startsWith('--operation-id'))) {
+      io.stderr('error: Check --operation-id and the publication command.');
+      return 1;
+    }
     // Parsing can fail before dispatch. Never reflect raw management arguments.
     if (
       parsing &&
