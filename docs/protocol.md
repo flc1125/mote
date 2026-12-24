@@ -289,7 +289,42 @@ documents/{document-id}/
 | `promote-draft` | `deploymentId`、`version`、`revision`      | `status: "live"`、同一部署及版本、原始地址、可选别名地址、修订号、`access`、`expired`                                                                                                           |
 | `discard-draft` | 上述三个字段和相同的 `confirmDeploymentId` | `status: "discarded"`、站点和部署 ID、版本、修订号及 `cleanupPending`                                                                                                                           |
 
-目标不存在或跨空间返回 404。409 中 `REVISION_CONFLICT` 要求重新核对，`DRAFT_STALE` 表示正式版本曾切换，`STATE_CONFLICT` 表示版本、状态或文件完整性检查未通过。保存、上线和丢弃均不会自动重试。缺少回执时只读核对草稿列表与 Admin 历史。参见 [MCP 工具](mcp.md#private-site-drafts)。
+目标不存在或跨空间返回 404。409 中 `REVISION_CONFLICT` 要求重新核对，`DRAFT_STALE` 表示正式版本曾切换，`STATE_CONFLICT` 表示版本、状态或文件完整性检查未通过。保存、上线和丢弃均不会自动重试。缺少回执时先[按编号查询](#发布结果查询)，未追踪的请求只读核对草稿列表与 Admin 历史。参见 [MCP 工具](mcp.md#private-site-drafts)。
+
+## 发布结果查询
+
+在已启用恢复的 managed 实例上，使用与发布相同的认证方式。下列请求全部为 POST，响应均为 `Cache-Control: no-store`。不接受查询参数。[部署顺序](zh-CN/deployment.md#发布结果查询)包含 Access 保护和 D1 迁移。
+
+- `/api/v1/operations` 仅接收不超过 1024 字节的 JSON。传 `{"action":"capabilities"}` 获取 `mode`、当前身份允许追踪写入的 `actions` 和 `retentionDays`（30）。`off` 不提供查询，`read` 只提供查询，`write` 允许列表内的动作。只有确认支持后才能使用追踪入口。
+- 向下表的写入口提供唯一的 `Mote-Operation-Id` 请求头，值为调用前保留的小写 UUID v4。每个动作单独编号。沿用原校验、正文和成功状态码，成功回执增加 `operationId`。无编号的原入口保持兼容，不接受此请求头。
+- 对已登记的编号再次提交返回 409 `OPERATION_ID_REUSED`，即使换正文、动作、主体或目标也不会重放。超出配额返回 429 `OPERATION_LIMITED`。请求可能在登记前失败，不能凭查不到记录推断未提交。
+
+| 动作              | 追踪入口                                        | 正文                      |
+| ----------------- | ----------------------------------------------- | ------------------------- |
+| `create-document` | `/api/v1/operations/publish`                    | Markdown multipart        |
+| `create-site`     | `/api/v1/operations/sites`                      | 新站 multipart            |
+| `deploy-site`     | `/api/v1/operations/sites/<siteId>/deployments` | 完整替换 multipart        |
+| `save-draft`      | `/api/v1/operations/sites/<siteId>/drafts`      | 本人草稿 multipart        |
+| `promote-draft`   | `/api/v1/operations/promote`                    | 本人上线 JSON，最多 8 KiB |
+
+查询时向 `/api/v1/operations` 提交以下 JSON。仅用原身份和已保存编号，不需要原文件。
+
+```json
+{ "action": "status", "operationId": "e22a7830-463b-4907-84a3-688966042044" }
+```
+
+成功查询返回 200、相同的 `operationId` 和以下状态。除 `unknown` 外均含 `action`。
+
+| `status`    | 允许返回的信息                                                                                                                                                                                   |
+| ----------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `committed` | `receipt` 记录原对象、部署、版本及适用的访问摘要。单独用 `current` 返回有权查看的当前状态，如 `liveVersion`、`isCurrent`、有效别名或仍可用的草稿入口。已撤回回执只返回 `receiptAvailable: false` |
+| `pending`   | 正在处理或待核实，可含 `retryAfterSeconds`                                                                                                                                                       |
+| `failed`    | 已确认未提交，含 `error.code`                                                                                                                                                                    |
+| `unknown`   | 编号未登记、不属于该身份和空间、已过查询期或缺少充分证据。仅含编号和状态                                                                                                                         |
+
+查询从不返回 `generatedPassword`。创建时生成过密码的回执以 `generatedPasswordLost: true` 提醒调用方，原响应丢失时需本人单独重设。查询失败或状态未确认时不能自动换入口、改保护条件或重发。
+
+[MCP](mcp.md#publication-recovery) 使用 `params.arguments.operationId`。生成与查询工具的消息上限为 8 KiB。Admin 只在本人同源 `/api/sites/drafts` 的上线 JSON 中接收编号，用同源 `/api/operations` 及上面的查询正文核对。两者都要求原有的本人会话与 CSRF 校验，后台身份和 API 身份分别判断。
 
 ## MCP 发布
 

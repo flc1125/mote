@@ -1,5 +1,12 @@
 import { activation, type PreparedAccess } from './access.js';
-import { documentTombstone, type CatalogDatabase, type Layout } from './catalog.js';
+import {
+  documentTombstone,
+  hasPublicationRequests,
+  type CatalogDatabase,
+  type Layout,
+} from './catalog.js';
+import type { OperationLease } from './recovery.js';
+import { bindOperation, commitOperation } from './recovery-transaction.js';
 
 export function documentRoot(layout: Layout, id: string): string {
   return layout === 'managed' ? `managed/documents/${id}` : `documents/${id}`;
@@ -25,6 +32,7 @@ export async function reserveDocument(
   actor: PublicationActor,
   source: 'rest' | 'mcp-http',
   doc: DocumentMetadata,
+  operation?: OperationLease,
 ): Promise<boolean> {
   // Bind the audit entry to this reservation only. A collision never touches the previous row.
   const [reservation, audit] = await db.batch([
@@ -56,6 +64,7 @@ export async function reserveDocument(
       WHERE creation_op = ? AND kind = 'document' AND public_id = ? AND state = 'pending'`,
       )
       .bind(actor.actorKind, operationId, doc.id),
+    ...bindOperation(db, operation, 'create-document', operationId),
   ]);
   if (reservation?.meta.changes === 0 && audit?.meta.changes === 0) return false;
   if (reservation?.meta.changes !== 1 || audit?.meta.changes !== 1)
@@ -68,10 +77,24 @@ export async function activateDocument(
   operationId: string,
   spaceId: string,
   access?: PreparedAccess,
+  operation?: OperationLease,
 ) {
   const { writes, receipt } = activation(db, operationId, access);
+  // Activation is independently callable. A missing lease must never turn a
+  // tracked reservation into an ordinary publish, even after it was fenced.
+  if (!operation && (await hasPublicationRequests(db))) {
+    writes.push(
+      db
+        .prepare(
+          `INSERT INTO publication_requests(digest) SELECT NULL
+      WHERE EXISTS(SELECT 1 FROM publication_requests WHERE audit_id=?)
+      OR EXISTS(SELECT 1 FROM publication_cleanup WHERE audit_id=?)`,
+        )
+        .bind(operationId, operationId),
+    );
+  }
   // Make visibility the final step. An ignored audit update cannot expose a bundle.
-  const [audit, publication] = await db.batch([
+  const statements = [
     db
       .prepare(
         `UPDATE operations SET result = 'committed', finished_at = strftime('%Y-%m-%dT%H:%M:%fZ','now')
@@ -87,7 +110,15 @@ export async function activateDocument(
       )
       .bind(operationId, spaceId, operationId),
     ...writes,
-  ]);
+  ];
+  const [audit, publication] = await commitOperation(
+    db,
+    operation,
+    'create-document',
+    operationId,
+    statements,
+    { generated: !!access?.generated },
+  );
   if (publication?.meta.changes !== 1 || audit?.meta.changes !== 1)
     throw new Error('Commit failed');
   return receipt;

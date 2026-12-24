@@ -25,10 +25,13 @@ export async function verifyMcpCommand(command, cwd, version) {
       'check_site_subdomain',
       'clear_publication_expiry',
       'discard_site_draft',
+      'get_publication_operation',
       'get_publication_settings',
       'get_site_link',
       'link_site',
+      'list_pending_publication_operations',
       'list_site_drafts',
+      'new_publication_operation_id',
       'promote_site_draft',
       'publish_html',
       'publish_html_file',
@@ -58,11 +61,14 @@ export async function verifyMcpCommand(command, cwd, version) {
     }
     for (const tool of tools.filter((t) => !t.name.startsWith('publish_'))) {
       const readOnly = [
+        'get_publication_operation',
         'get_publication_settings',
         'check_site_subdomain',
         'get_site_link',
         'check_site_files',
+        'list_pending_publication_operations',
         'list_site_drafts',
+        'new_publication_operation_id',
       ].includes(tool.name);
       assert.equal(tool.annotations?.readOnlyHint, readOnly, tool.name);
       assert.equal(tool.inputSchema.properties?.password, undefined, tool.name);
@@ -83,6 +89,20 @@ export async function verifyMcpCommand(command, cwd, version) {
       } else if (!readOnly) assert.ok(tool.inputSchema.required?.includes('revision'), tool.name);
     }
     const projectRoot = join(cwd, 'project');
+    const pending = await client.callTool({
+      name: 'list_pending_publication_operations',
+      arguments: { projectRoot },
+    });
+    assert.deepEqual(pending.structuredContent, { operations: [] });
+    for (const tool of tools.filter(
+      (t) =>
+        t.name.startsWith('publish_') ||
+        t.name.startsWith('save_') ||
+        t.name === 'promote_site_draft',
+    )) {
+      assert.equal(tool.inputSchema.properties?.operationId?.type, 'string', tool.name);
+      assert.equal(tool.outputSchema?.properties?.operationId?.type, 'string', tool.name);
+    }
     const status = await client.callTool({ name: 'get_site_link', arguments: { projectRoot } });
     assert.equal(status.structuredContent?.status, 'linked');
     assert.equal(status.structuredContent?.link.siteId, 'a'.repeat(20));

@@ -434,6 +434,8 @@ dialog p {
   margin-top: 10px;
   overflow-wrap: anywhere;
 }
+#operations .between { flex-wrap: wrap; gap: 10px; }
+#operations span { flex: 1 1 200px; }
 dialog .between {
   flex-wrap: wrap;
   gap: 10px;

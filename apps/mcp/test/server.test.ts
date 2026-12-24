@@ -1,3 +1,4 @@
+import { legacyApi } from '../../cli/test/legacy-api.js';
 import { copyFile, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -58,10 +59,13 @@ describe('MCP server (protocol level)', () => {
       'check_site_subdomain',
       'clear_publication_expiry',
       'discard_site_draft',
+      'get_publication_operation',
       'get_publication_settings',
       'get_site_link',
       'link_site',
+      'list_pending_publication_operations',
       'list_site_drafts',
+      'new_publication_operation_id',
       'promote_site_draft',
       'publish_html',
       'publish_html_file',
@@ -371,7 +375,7 @@ it('saves private drafts from HTML, one local file or a directory, without publi
   const client = await connect({
     ...okDeps,
     publishSite,
-    fetchImpl,
+    fetchImpl: legacyApi(fetchImpl),
     resolveConfig: async () => ({ apiUrl: 'https://mote.example' }),
     prepareAuth: async () => ({ mode: 'oauth', headers: { Authorization: 'Bearer fixture' } }),
   });
@@ -468,7 +472,7 @@ it('sends exactly the approved draft management request and verifies the respons
     .mockResolvedValueOnce(Response.json({ ...live, version: 6 }));
   const client = await connect({
     ...okDeps,
-    fetchImpl,
+    fetchImpl: legacyApi(fetchImpl),
     resolveConfig: async () => ({ apiUrl: 'https://mote.example' }),
     prepareAuth: async () => ({ mode: 'oauth', headers: { Authorization: 'Bearer fixture' } }),
   });
@@ -497,4 +501,176 @@ it('sends exactly the approved draft management request and verifies the respons
   expect(JSON.stringify(wrong.content)).toContain('RESULT_UNKNOWN');
   expect(wrong.structuredContent).toBeUndefined();
   expect(fetchImpl).toHaveBeenCalledTimes(4);
+});
+
+it('shares operation recovery between local tools and fresh clients without replaying writes', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'mote-mcp-recovery-'));
+  closers.push(() => rm(root, { recursive: true, force: true }));
+  const path = join(root, 'input.md');
+  await writeFile(path, '# Private document');
+  const prepareAuth = vi.fn<McpDeps['prepareAuth']>(async () => ({
+    mode: 'token',
+    headers: { Authorization: 'Bearer fixture' },
+  }));
+  const fetchImpl = vi.fn<typeof fetch>();
+  const deps = {
+    ...realDeps,
+    projectConfigPath: join(root, 'config.json'),
+    resolveConfig: async () => ({ apiUrl: 'https://mote.pub' }),
+    prepareAuth,
+    fetchImpl,
+  };
+  const client = await connect(deps);
+  const tools = (await client.listTools()).tools;
+  for (const tool of tools.filter(
+    (t) =>
+      t.name.startsWith('publish_') ||
+      t.name.startsWith('save_') ||
+      t.name === 'promote_site_draft',
+  )) {
+    expect(tool.inputSchema.properties?.operationId, tool.name).toBeDefined();
+    expect(tool.outputSchema?.properties?.operationId, tool.name).toBeDefined();
+  }
+  const fresh = await client.callTool({ name: 'new_publication_operation_id', arguments: {} });
+  const operationId = (fresh.structuredContent as { operationId: string }).operationId;
+  expect(operationId).toMatch(/^[0-9a-f-]{14}4[0-9a-f-]{21}$/);
+  const pending = { name: 'list_pending_publication_operations', arguments: { projectRoot: root } };
+  expect((await client.callTool(pending)).structuredContent).toEqual({ operations: [] });
+  for (const args of [{ projectRoot: 'relative' }, { operationId: 'bad' }])
+    expect(
+      (await client.callTool({ name: 'publish_markdown_file', arguments: { path, ...args } }))
+        .isError,
+    ).toBe(true);
+  expect(prepareAuth).not.toHaveBeenCalled();
+  expect(fetchImpl).not.toHaveBeenCalled();
+  fetchImpl
+    .mockResolvedValueOnce(
+      Response.json({ mode: 'write', actions: ['create-document'], retentionDays: 30 }),
+    )
+    .mockRejectedValueOnce(new Error('fixture-secret'));
+  const lost = await client.callTool({
+    name: 'publish_markdown_file',
+    arguments: { path, projectRoot: root, operationId },
+  });
+  expect(lost.isError).toBe(true);
+  expect(JSON.stringify(lost)).not.toContain('fixture-secret');
+  expect(new Headers(fetchImpl.mock.lastCall?.[1]?.headers).get('Mote-Operation-Id')).toBe(
+    operationId,
+  );
+  expect(fetchImpl.mock.calls.map(([url]) => url)).toEqual([
+    'https://mote.pub/api/v1/operations',
+    'https://mote.pub/api/v1/operations/publish',
+  ]);
+  const next = await connect(deps);
+  expect((await next.callTool(pending)).structuredContent).toMatchObject({
+    operations: [{ operationId, action: 'create-document' }],
+  });
+  expect(prepareAuth).toHaveBeenCalledTimes(1);
+  for (const state of [
+    { status: 'unknown' },
+    { status: 'pending', action: 'create-document' },
+    { status: 'committed', action: 'create-document', receipt: { id: DOC_ID, url: DOC_URL } },
+    { status: 'failed', action: 'create-document', error: { code: 'INVALID_DOCUMENT' } },
+  ]) {
+    fetchImpl.mockResolvedValueOnce(Response.json({ ...state, operationId }));
+    const checked = await next.callTool({
+      name: 'get_publication_operation',
+      arguments: { operationId },
+    });
+    expect(checked.isError).toBeUndefined();
+    expect(checked.structuredContent).toEqual({ ...state, operationId });
+  }
+  expect((await next.callTool(pending)).structuredContent).toEqual({ operations: [] });
+  expect(fetchImpl).toHaveBeenCalledTimes(6);
+});
+
+it('tracks a local draft save and promotion with distinct headers and the original strict bodies', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'mote-mcp-recovery-drafts-'));
+  closers.push(() => rm(dir, { recursive: true, force: true }));
+  const siteId = 'a'.repeat(20);
+  const deploymentId = 'b'.repeat(20);
+  const apiUrl = 'https://mote.example';
+  const saveId = 'e22a7830-463b-4907-84a3-688966042044';
+  const promoteId = 'e22a7830-463b-4907-84a3-688966042045';
+  const target = { siteId, deploymentId, version: 5, revision: 13 };
+  const capability = () =>
+    Response.json({ mode: 'write', actions: ['save-draft', 'promote-draft'], retentionDays: 30 });
+  const fetchImpl = vi
+    .fn<typeof fetch>()
+    .mockResolvedValueOnce(capability())
+    .mockResolvedValueOnce(
+      Response.json(
+        {
+          ...target,
+          status: 'draft',
+          liveVersion: 4,
+          baseVersion: 4,
+          previewUrl: 'https://admin.mote.example/#draft=' + 'c'.repeat(20),
+          operationId: saveId,
+        },
+        { status: 201 },
+      ),
+    )
+    .mockResolvedValueOnce(capability())
+    .mockResolvedValueOnce(
+      Response.json({
+        ...target,
+        status: 'live',
+        url: 'https://' + siteId + '.mote.example',
+        revision: 14,
+        expired: false,
+        access: { mode: 'link', expiresAt: null },
+        operationId: promoteId,
+      }),
+    );
+  const client = await connect({
+    ...realDeps,
+    fetchImpl,
+    projectConfigPath: join(dir, 'config.json'),
+    resolveConfig: async () => ({ apiUrl }),
+    prepareAuth: async () => ({ mode: 'oauth', headers: { Authorization: 'Bearer fixture' } }),
+  });
+  const saved = await client.callTool({
+    name: 'save_html_draft',
+    arguments: { siteId, html: 'v5', operationId: saveId },
+  });
+  expect(saved.structuredContent).toMatchObject({ ...target, operationId: saveId });
+  expect(fetchImpl).toHaveBeenCalledTimes(2);
+  const promoted = await client.callTool({
+    name: 'promote_site_draft',
+    arguments: { ...target, operationId: promoteId },
+  });
+  expect(promoted.structuredContent).toMatchObject({
+    siteId,
+    deploymentId,
+    version: 5,
+    operationId: promoteId,
+  });
+  const requests = fetchImpl.mock.calls;
+  const base = apiUrl + '/api/v1/operations';
+  expect(requests.map(([url]) => url)).toEqual([
+    base,
+    base + '/sites/' + siteId + '/drafts',
+    base,
+    base + '/promote',
+  ]);
+  expect(requests.map(([, init]) => new Headers(init?.headers).get('Mote-Operation-Id'))).toEqual([
+    null,
+    saveId,
+    null,
+    promoteId,
+  ]);
+  expect((requests[1]![1]!.body as FormData).get('manifest')).not.toContain(saveId);
+  expect(JSON.parse(String(requests[3]![1]?.body))).toEqual({
+    kind: 'site',
+    action: 'promote-draft',
+    id: siteId,
+    deploymentId,
+    version: 5,
+    revision: 13,
+  });
+  expect(
+    (await client.callTool({ name: 'list_pending_publication_operations', arguments: {} }))
+      .structuredContent,
+  ).toEqual({ operations: [] });
 });

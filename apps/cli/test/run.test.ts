@@ -101,6 +101,9 @@ describe('run — argument handling', () => {
       ['discard'],
       ['drafts'],
       ['publish', 'site'],
+      ['operation'],
+      ['./operation'],
+      ['publish', 'operation'],
     ]) {
       const { io, err } = capture();
       const code = await run(args, io, {

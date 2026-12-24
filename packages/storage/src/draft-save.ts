@@ -10,6 +10,7 @@ import {
 } from './deployments.js';
 import { deploymentRoot, writeSnapshot, type PreparedSiteFile } from './snapshots.js';
 import type { DraftScope } from './drafts.js';
+import { commitOperation, committedOperation } from './recovery-transaction.js';
 
 interface DraftTarget extends SiteTarget {
   baseVersion: number;
@@ -87,14 +88,28 @@ export async function saveDraft(
     revision: revision + 1,
     previewUrl: previewUrl(domain, ref),
   };
-  if (!(await reserveChange(db, { target, operationId, deploymentId, action: 'save-draft' })))
+  if (
+    !(await reserveChange(db, {
+      target,
+      operationId,
+      deploymentId,
+      action: 'save-draft',
+      operation: scope.operation,
+    }))
+  )
     throw new ManagementError('REVISION_CONFLICT');
   try {
-    await writeSnapshot(bucket, { siteId, deploymentId }, files, written);
+    await writeSnapshot(
+      bucket,
+      { siteId, deploymentId },
+      files,
+      scope.operation ? undefined : written,
+      scope.operation,
+    );
     const now = new Date().toISOString();
     const accepted = `FROM operations WHERE operation_id=? AND result='committed'`;
     const reserved = await capabilityTombstone('draft:' + ref);
-    const writes = await db.batch([
+    const statements = [
       db
         .prepare(
           `UPDATE operations SET result='committed',finished_at=?
@@ -155,11 +170,22 @@ export async function saveDraft(
  AND f.deployment_id=operations.next_version AND EXISTS(SELECT 1 FROM retired_previews WHERE digest=?))`,
         )
         .bind(operationId, reserved),
-    ]);
+    ];
+    const writes = await commitOperation(
+      db,
+      scope.operation,
+      'save-draft',
+      operationId,
+      statements,
+    );
     if (writes[0]?.meta.changes !== 1) throw new ManagementError('REVISION_CONFLICT');
     return receipt;
   } catch (error) {
     // Fence the pending write first. A lost response may mean it committed.
+    if (scope.operation) {
+      if (await committedOperation(db, scope.operation, operationId)) return receipt;
+      throw error;
+    }
     await failChange(db, operationId);
     const result = await db
       .prepare('SELECT result FROM operations WHERE operation_id=? AND next_version=?')

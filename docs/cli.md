@@ -142,18 +142,19 @@ Logout does not change static/service credentials or Codex credentials, and does
 
 These options apply to publishing. Login, status and logout have separate options described under [Authentication commands](#authentication-commands).
 
-| Option               | Description                                                          |
-| -------------------- | -------------------------------------------------------------------- |
-| `--json`             | Print only the result JSON on stdout (`id` and `url` for Markdown)   |
-| `--token`            | Publish token (overrides `MOTE_TOKEN`)                               |
-| `--auth-mode`        | Select `token`, `oauth` or `service`; no implicit fallback           |
-| `--api`              | API base URL (overrides `MOTE_API_URL`)                              |
-| `--subdomain <name>` | Request a subdomain on a new Site (mutually exclusive with `--site`) |
-| `--site <site-id>`   | Publish an HTML file or directory to an existing site                |
-| `--no-assets`        | Skip local-image uploads; preserve the original Markdown references  |
-| `--verbose`          | Show progress even when stderr is redirected; ignored with `--json`  |
-| `-h, --help`         | Show help                                                            |
-| `-v, --version`      | Show version                                                         |
+| Option                  | Description                                                                |
+| ----------------------- | -------------------------------------------------------------------------- |
+| `--json`                | Print only the result JSON on stdout (`id` and `url` for Markdown)         |
+| `--operation-id <uuid>` | Require [recovery](#recover-a-publication) using a fresh lowercase UUID v4 |
+| `--token`               | Publish token (overrides `MOTE_TOKEN`)                                     |
+| `--auth-mode`           | Select `token`, `oauth` or `service`; no implicit fallback                 |
+| `--api`                 | API base URL (overrides `MOTE_API_URL`)                                    |
+| `--subdomain <name>`    | Request a subdomain on a new Site (mutually exclusive with `--site`)       |
+| `--site <site-id>`      | Publish an HTML file or directory to an existing site                      |
+| `--no-assets`           | Skip local-image uploads; preserve the original Markdown references        |
+| `--verbose`             | Show progress even when stderr is redirected; ignored with `--json`        |
+| `-h, --help`            | Show help                                                                  |
+| `-v, --version`         | Show version                                                               |
 
 Human output in a terminal (progress and the summary go to stderr; the final result goes to stdout):
 
@@ -302,7 +303,33 @@ Saving uploads one snapshot to an existing active Site. Readers still see `liveV
 
 The list shows up to 20 drafts, newest version first. Use `--before <nextBefore>` for older pages. Choose the version you reviewed. For example, if that version is 5, run `mote site promote "$SITE_ID" --version 5`. To permanently remove an unpublished version instead, run `mote site discard "$SITE_ID" --version 5`. The two commands prompt for confirmation. Automation must also pass `--if-revision <revision> --yes --json` with the reviewed list revision. The CLI resolves the deployment ID at that revision and sends no files.
 
-Promotion keeps the original address, alias, password and expiration. Expired and pending shares remain unreadable. A live update, rollback or promotion makes previous drafts stale, even after a rollback to their base version. Review the current content before saving a new draft. If a receipt is lost, inspect the draft list and Admin history before taking further action. Continue pending file cleanup in Admin.
+Promotion keeps the original address, alias, password and expiration. Expired and pending shares remain unreadable. A live update, rollback or promotion makes previous drafts stale, even after a rollback to their base version. Review the current content before saving a new draft. If a receipt is lost, [query the operation](#recover-a-publication) or check the draft list and Admin history if untracked. Continue pending file cleanup in Admin.
+
+## Recover a publication
+
+The source build tracks new Markdown documents, new Sites, Site updates, private draft saves and promotions on [enabled instances](deployment.md#publication-recovery). Check `mote --help`. On a supported server the CLI records a private operation ID before sending each write. Automation can allocate and save its own lowercase UUID v4 and require tracking with `--operation-id "$OPERATION_ID"`. Use a different ID for every action, including saving and promoting the same draft.
+
+If the response disappears, stop writing. List local records or go straight to the second command if you already know the ID.
+
+```sh
+mote operation pending --json
+mote operation status "$OPERATION_ID" --json
+```
+
+Use the original login and instance, adding `--api "$API_ORIGIN"` for a self-hosted target. The local list needs no login or network. Each record in the private configuration directory contains an ID, instance, action, creation time and, where applicable, project and target digests. Add `--project <root>` to match an exact project recorded at submission. The CLI uses the working directory by default. The list indicates which replies are missing. Never assume the newest entry is yours.
+
+| Status exit code | Meaning                        | Next step                                                                                                        |
+| ---------------- | ------------------------------ | ---------------------------------------------------------------------------------------------------------------- |
+| 0                | `committed`                    | Check the original `receipt` and the separate `current` state. A withdrawn receipt has `receiptAvailable: false` |
+| 1                | `failed`                       | Confirmed uncommitted. Resolve the cause and recheck authorization before starting a new operation               |
+| 2                | Invalid input or query failure | Check the ID, instance, login and service availability. Keep the original record                                 |
+| 3                | `pending` or `unknown`         | Wait on pending work. If unknown, keep the ID and ask the owner to investigate. Never resubmit automatically     |
+
+For example, `receipt.version: 5` with `current.liveVersion: 6` means your operation committed version 5 and the Site now serves version 6. Check current access before sharing. A generated password appears only in the initial permitted response. If lost, ask the owner to reset it separately. A recovered creation can be [linked locally](#remember-a-site-for-this-project) after verifying the original project and ID. A recovered draft still requires explicit approval to go live.
+
+Terminal results are queryable for 30 days. Confirmed records leave the pending list. `mote operation forget "$OPERATION_ID" --yes` removes only the local record. It cannot cancel a pending write or free the ID for reuse. Keep IDs out of URLs, source control and shared logs.
+
+On a known legacy instance or with recovery off, implicit uploads can proceed untracked. The terminal warns and the success JSON has no `operationId`. An explicit ID, read-only recovery or an inconclusive capability check prevents fallback.
 
 ## Static sites
 
@@ -384,13 +411,6 @@ For more specific authentication errors:
 
 ### Unknown publication outcome
 
-A timeout, server error or invalid response can occur after a document or site version was stored. The CLI does not automatically retry uploads.
+A timeout or server error can occur after the write commits. [Check the operation](#recover-a-publication) before doing anything else. For an untracked request, keep any trusted receipt and ask the administrator to check the instance and request time. A Site's current version alone cannot identify an earlier write. Never retry automatically. A second upload could create a duplicate document or replace someone else's work.
 
-For a site update, check the existing URL and confirm the deployed version before trying again. A retry creates a new version and could replace another publisher's work.
-
-1. Check stdout for a returned document URL. If present, open it and check the expected document.
-2. If no URL was returned, preserve the error, request time and instance address. Ask the instance administrator to investigate.
-3. If the outcome cannot be confirmed, report that uncertainty. Another publication may create a duplicate document; review this risk before publishing again.
-
-Do not include credentials or private document URLs in shared logs or bug reports.
-`mote auth status` checks authentication; it does not query publication outcomes or recover a missing URL.
+Do not include credentials, operation IDs or private URLs in shared logs or bug reports. `mote auth status` only checks authentication.

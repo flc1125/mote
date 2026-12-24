@@ -92,7 +92,8 @@ async function checkDirectory(root: string, directory: string) {
   return true;
 }
 
-async function safeDirectory(path: string, create: boolean, privateDir = false) {
+/** @internal Shared private storage for project confirmations and pending publications. */
+export async function safeDirectory(path: string, create: boolean, privateDir = false) {
   const made = create && (await mkdir(path, { recursive: true, mode: 0o700 }));
   const info = await stat(path);
   if (!info) {
@@ -108,7 +109,8 @@ async function safeDirectory(path: string, create: boolean, privateDir = false) 
 
 // Do not follow a symlink or block on a special file. Bound the data even if
 // another process replaces or grows the file between checks.
-async function readRecord(path: string) {
+/** @internal Shared private storage for project confirmations and pending publications. */
+export async function readRecord(path: string) {
   const info = await stat(path);
   if (!info) return;
   if (!info.isFile() || info.nlink !== 1) fail('UNSAFE_PATH');
@@ -156,7 +158,8 @@ function parseLink(raw: string): SiteLink {
   fail('INVALID_LINK');
 }
 
-async function save(path: string, value: string, replace: boolean) {
+/** @internal Shared private storage for project confirmations and pending publications. */
+export async function save(path: string, value: string, replace: boolean) {
   const temp = join(dirname(path), '.' + randomUUID() + '.tmp');
   const file = await open(temp, 'wx', 0o600);
   try {

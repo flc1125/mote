@@ -1138,3 +1138,107 @@ it('requires an exact discard confirmation and offers owner-only cleanup separat
   expect(await (await worker.fetch(retry(), readDrafts)).json()).toEqual({ pending: false });
   expect((await worker.fetch(retry(), readDrafts)).status).toBe(409);
 });
+
+it('recovers only the verified Admin owner’s exact promotion without repeating the switch', async () => {
+  const { siteId, version, deploymentId, revision } = await siteDraft();
+  const operationId = crypto.randomUUID();
+  const body = {
+    kind: 'site',
+    action: 'promote-draft',
+    id: siteId,
+    version,
+    deploymentId,
+    revision,
+    operationId,
+  };
+  const status = { action: 'status', operationId };
+  const config = { ...draftsEnv, MOTE_PUBLICATION_RECOVERY: 'write' };
+  const read = { ...readDrafts, MOTE_PUBLICATION_RECOVERY: 'read' };
+  const check = (options: typeof config = config) =>
+    worker.fetch(req('/api/operations', status), options);
+  const promote = (input: unknown = body, options: typeof config = config) =>
+    worker.fetch(req(draftsPath, input), options);
+  expect((await check({ ...config, MOTE_PUBLICATION_RECOVERY: 'off' })).status).toBe(404);
+  for (const path of [draftsPath, '/api/operations']) {
+    const foreign = req(path, path === draftsPath ? body : status, {
+      Origin: 'https://weekly.mote.pub',
+    });
+    expect((await worker.fetch(foreign, config)).status).toBe(403);
+    expect(foreign.bodyUsed).toBe(false);
+  }
+  expect((await promote(body, read)).status).toBe(403);
+  expect((await promote({ ...body, operationId: 'invalid' })).status).toBe(400);
+  expect(
+    (await promote({ ...body, action: 'discard-draft', confirmDeploymentId: deploymentId })).status,
+  ).toBe(400);
+  expect((await worker.fetch(req('/api/operations?bad=1', status), config)).status).toBe(404);
+  expect((await worker.fetch(req('/api/operations', { ...status, extra: 1 }), config)).status).toBe(
+    400,
+  );
+  expect(
+    (await worker.fetch(req('/api/operations', { ...status, extra: ' '.repeat(9000) }), config))
+      .status,
+  ).toBe(400);
+  expect(await (await check()).json()).toEqual({ operationId, status: 'unknown' });
+  const first = await promote();
+  expect(first.status).toBe(200);
+  expect(await first.json()).toMatchObject({
+    operationId,
+    siteId,
+    version,
+    deploymentId,
+    status: 'live',
+  });
+  expect((await promote()).status).toBe(409);
+  const confirmation = await check(read);
+  expect(confirmation.headers.get('cache-control')).toBe('no-store');
+  expect(await confirmation.json()).toMatchObject({
+    operationId,
+    status: 'committed',
+    action: 'promote-draft',
+    receipt: { siteId, version, deploymentId, revision: revision + 1 },
+  });
+  // A token from a different space must be rejected before body parsing.
+  expect((await check({ ...read, MOTE_SPACE_ID: 'other' })).status).toBe(403);
+  expect(
+    await db.prepare("SELECT count(*) n FROM operations WHERE action='promote-draft'").first('n'),
+  ).toBe(1);
+  for (const [config, identity] of [
+    [{ ...read, MOTE_ADMIN_SUBJECT: 'new-owner' }, await sign({ sub: 'new-owner' })],
+    [{ ...read, MOTE_SPACE_ID: 'other' }, jwt],
+  ] as const) {
+    const headers = { 'Cf-Access-Jwt-Assertion': identity };
+    const page = await (await worker.fetch(req('/', undefined, headers), config)).text();
+    expect(page).toContain('data-recovery="read"');
+    const token = page.match(/name="csrf" content="([^"]+)"/)?.[1] ?? '';
+    const other = req('/api/operations', status, { ...headers, 'X-Mote-CSRF': token });
+    expect(await (await worker.fetch(other, config)).json()).toEqual({
+      operationId,
+      status: 'unknown',
+    });
+  }
+});
+
+it('does not upgrade a stale promotion into a success or a second operation', async () => {
+  const { siteId, version, deploymentId, revision } = await siteDraft();
+  const env = { ...draftsEnv, MOTE_PUBLICATION_RECOVERY: 'write' };
+  const operationId = crypto.randomUUID();
+  const body = {
+    kind: 'site',
+    action: 'promote-draft',
+    id: siteId,
+    version,
+    deploymentId,
+    revision: revision - 1,
+    operationId,
+  };
+  expect((await worker.fetch(req(draftsPath, body), env)).status).toBe(409);
+  const result = await worker.fetch(req('/api/operations', { action: 'status', operationId }), env);
+  expect(await result.json()).toEqual({
+    operationId,
+    status: 'failed',
+    action: 'promote-draft',
+    error: { code: 'REVISION_CONFLICT' },
+  });
+  expect((await worker.fetch(req(draftsPath, { ...body, revision }), env)).status).toBe(409);
+});

@@ -92,6 +92,25 @@ A save returns `structuredContent.status = "draft"` and an owner-only `previewUr
 
 Verify the deployment ID and `status: "live"` before giving readers the returned URL. A discard receipt can indicate `cleanupPending: true`. Resume cleanup in Admin. See [CLI workflow](cli.md#private-site-drafts) for stale drafts and lost receipts.
 
+## Publication recovery
+
+On [enabled instances](deployment.md#publication-recovery), use `tools/list` to verify that the chosen write tool accepts `operationId` and that `get_publication_operation` is available. This covers publishing Markdown and HTML, updating a Site, saving a draft and promoting it, including supported file and protected creation tools. Local tool registration alone does not prove that a server supports tracking.
+
+1. Generate a fresh lowercase UUID v4 or call `new_publication_operation_id` with `{}`. The latter only generates an ID. Save it in private task state before the write, especially on remote MCP.
+2. Supply it in `params.arguments.operationId`. Leave the JSON-RPC request ID and progress token separate. A successful tracked write echoes the ID. Never send the same write twice.
+3. If interrupted, call the following tool with the original account and the saved ID. The value below is fictional.
+
+```json
+{
+  "name": "get_publication_operation",
+  "arguments": { "operationId": "e22a7830-463b-4907-84a3-688966042044" }
+}
+```
+
+Read `structuredContent.status` even when the tool succeeds. [Interpret the result](cli.md#recover-a-publication) before continuing. A committed draft save does not authorize promotion. Generated passwords cannot be recovered. Treat `unknown`, query failures and mismatched receipts as unresolved. A remote call without an ID uses the original untracked protocol.
+
+Local MCP shares the CLI's pending records and can allocate an ID before submission. Use `list_pending_publication_operations` with `{}` or an absolute `projectRoot` to list matching local records offline. Remote MCP has no access to local paths or records. The operation ID does not grant access.
+
 ## Protected creation
 
 Check `tools/list` for the corresponding `_with_access` tool. Remote MCP can offer `publish_markdown_with_access` and `publish_html_with_access`. Local MCP also provides `publish_markdown_file_with_access`, `publish_html_file_with_access` and `publish_site_with_access`. The target instance must support protected publishing. Use the regular tool's creation arguments plus a required `access` object. For example, to upload a site that stays locked until the owner sets a password, call `publish_site_with_access` with these arguments.
@@ -268,4 +287,4 @@ Returns `{ id, url, markdownBytes, assetCount, totalBytes }`.
 
 - **OAuth login required** — CLI/stdio: run `mote auth login --api <your-instance-origin> --auth-mode oauth` interactively for the same origin; Codex remote: use `codex mcp login mote`. Do not copy credentials between them.
 - **Service configuration invalid** — set the service API origin, Client ID and Client Secret, and explicitly select service mode. Never fall back to OAuth.
-- **Unknown publish outcome** — do not automatically repeat the call. A document, site or version may already exist. See [Unknown publication outcome](cli.md#unknown-publication-outcome).
+- **Unknown publish outcome** — do not automatically repeat the call. A document, site or version may already exist. [Query the original operation](#publication-recovery) or follow [Unknown publication outcome](cli.md#unknown-publication-outcome) for older uploads.

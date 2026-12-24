@@ -6,6 +6,9 @@ import {
   ERROR_HTTP_STATUS,
   ErrorCode,
   errorResponse,
+  OPERATIONS_PATH,
+  OPERATION_HEADER,
+  operationMode,
   PUBLISH_PATH,
   SITE_PUBLISH_PATH,
   deploymentSiteId,
@@ -13,9 +16,21 @@ import {
   type PublishResponse,
 } from '@mote/protocol';
 
-import { storageFor, type StorageBindings } from '@mote/storage';
+import {
+  maintainOperations,
+  storageFor,
+  type StorageBindings,
+  type OperationLease,
+} from '@mote/storage';
 import { authenticate, resolvePublisher, type AuthConfig } from './auth.js';
 import { handleMcp } from './mcp.js';
+import {
+  publicationRoute,
+  publication,
+  queryOperations,
+  recoveryFor,
+  requireTracking,
+} from './recovery.js';
 import {
   accessFields,
   publishDocument,
@@ -27,6 +42,7 @@ import {
 // Shared with Node-hosted CLI/MCP integration adapters. Keep generated Worker
 // globals out of their type graph (notably NodeJS.ProcessEnv augmentation).
 export interface Env extends AuthConfig, StorageBindings, AliasBindings, ManagementBindings {
+  MOTE_PUBLICATION_RECOVERY?: string;
   MOTE_ACCESS_WRITES?: string;
   MOTE_PUBLISHERS?: string;
   MOTE_SITE_DOMAIN?: string;
@@ -46,34 +62,41 @@ function errorJson(code: ErrorCode, message: string): Response {
   });
 }
 
-async function handlePublish(request: Request, env: Env, target: PublishTarget): Promise<Response> {
+async function handlePublish(
+  request: Request,
+  env: Env,
+  target: PublishTarget,
+  operation?: OperationLease,
+): Promise<PublishResponse> {
   // Early reject before buffering the body (§14).
   const contentLength = Number(request.headers.get('Content-Length') ?? '0');
   if (isDefinitelyTooLarge(contentLength)) {
-    return errorJson(ErrorCode.BundleTooLarge, 'request body exceeds the bundle limit');
+    throw new PublishError(ErrorCode.BundleTooLarge, 'request body exceeds the bundle limit');
   }
 
   const contentType = request.headers.get('Content-Type') ?? '';
   if (!contentType.toLowerCase().startsWith('multipart/form-data')) {
-    return errorJson(ErrorCode.UnsupportedMediaType, 'Content-Type must be multipart/form-data');
+    throw new PublishError(
+      ErrorCode.UnsupportedMediaType,
+      'Content-Type must be multipart/form-data',
+    );
   }
 
   let form: FormData;
   try {
     form = await request.formData();
   } catch {
-    return errorJson(ErrorCode.MalformedRequest, 'could not parse multipart body');
+    throw new PublishError(ErrorCode.MalformedRequest, 'could not parse multipart body');
   }
 
-  const bundle = await publishDocument(form, env.DOCUMENTS, target, 'rest');
-  const body: PublishResponse = {
+  const bundle = await publishDocument(form, env.DOCUMENTS, target, 'rest', operation);
+  return {
     id: bundle.id,
     ...(bundle.access
       ? { access: bundle.access, generatedPassword: bundle.generatedPassword }
       : {}),
     url: `${env.VIEWER_BASE_URL}/${bundle.id}`,
   };
-  return new Response(JSON.stringify(body), { status: 201, headers: JSON_HEADERS });
 }
 
 async function handleRequest(
@@ -82,7 +105,9 @@ async function handleRequest(
   verify: typeof authenticate,
 ): Promise<Response> {
   const url = new URL(request.url);
-  const { pathname, searchParams } = url;
+  const { searchParams } = url;
+  const trackedRoute = publicationRoute(url.pathname);
+  const pathname = trackedRoute ?? url.pathname;
 
   if (pathname === '/api/health' && request.method === 'GET') {
     // Deliberately does not touch R2 (baseline §47).
@@ -95,6 +120,7 @@ async function handleRequest(
   if (
     !siteRequest &&
     draftTarget === undefined &&
+    pathname !== OPERATIONS_PATH &&
     pathname !== MANAGEMENT_PATH &&
     pathname !== PUBLISH_PATH &&
     pathname !== '/api/mcp' &&
@@ -112,6 +138,14 @@ async function handleRequest(
   if (request.method === 'POST' && origin !== null && origin !== url.origin) {
     return errorJson(ErrorCode.Forbidden, 'origin not allowed');
   }
+  if (
+    (request.headers.has(OPERATION_HEADER) && !trackedRoute) ||
+    Array.from(searchParams.keys()).some((key) => /^(?:mote-)?operation-?id$/i.test(key)) ||
+    ((trackedRoute || pathname === OPERATIONS_PATH) && url.search)
+  )
+    return errorJson(ErrorCode.MalformedRequest, 'unexpected publication operation parameters');
+  if ((trackedRoute || pathname === OPERATIONS_PATH) && request.method !== 'POST')
+    return new Response(null, { status: 405, headers: { ...JSON_HEADERS, Allow: 'POST' } });
   const storage = storageFor(env);
   let target: PublishTarget = { mode: 'r2' };
   if (storage.mode !== 'r2') {
@@ -154,13 +188,26 @@ async function handleRequest(
           aliases: aliasPolicy(env),
         }
       : undefined;
+  const owner = managementScope(env, publisher, target, url);
+  const recovery = () => recoveryFor(env, publisher, target, url, owner);
+  if (pathname === OPERATIONS_PATH)
+    return Response.json(await queryOperations(request, await recovery()), {
+      headers: JSON_HEADERS,
+    });
+  const tracking = trackedRoute
+    ? requireTracking(await recovery(), request.headers.get(OPERATION_HEADER))
+    : undefined;
   if (pathname === MANAGEMENT_PATH || draftTarget !== undefined)
-    return handleManagement(request, managementScope(env, publisher, target, url), draftTarget);
+    return handleManagement(request, owner, draftTarget, tracking);
   if (siteRequest) {
     if (request.method !== 'POST')
       return new Response(null, { status: 405, headers: { ...JSON_HEADERS, Allow: 'POST' } });
     if (!sites) return errorJson(ErrorCode.Forbidden, 'site publishing is disabled');
-    const result = await publishSiteRequest(request, sites, siteId);
+    const result = await publication(
+      tracking,
+      siteId ? 'deploy-site' : 'create-site',
+      (operation) => publishSiteRequest(request, sites, siteId, operation),
+    );
     return Response.json(result, { status: 201, headers: JSON_HEADERS });
   }
 
@@ -174,12 +221,15 @@ async function handleRequest(
   }
 
   if (pathname === PUBLISH_PATH && request.method === 'POST') {
-    return handlePublish(request, env, target);
+    const result = await publication(tracking, 'create-document', (operation) =>
+      handlePublish(request, env, target, operation),
+    );
+    return Response.json(result, { status: 201, headers: JSON_HEADERS });
   }
 
   // Stateless remote MCP endpoint (plan 002), protected by the same boundary.
   if (pathname === '/api/mcp') {
-    return handleMcp(request, env, target, sites, managementScope(env, publisher, target, url));
+    return handleMcp(request, env, target, await recovery(), sites, owner);
   }
 
   return errorJson(ErrorCode.MalformedRequest, 'not found');
@@ -187,6 +237,17 @@ async function handleRequest(
 
 export function createApiWorker(verify = authenticate) {
   return {
+    async scheduled(_event, env: Env) {
+      if (operationMode(env.MOTE_PUBLICATION_RECOVERY) === 'off') return;
+      const storage = storageFor(env);
+      if (storage.mode !== 'managed') return;
+      try {
+        await maintainOperations(storage.db, env.DOCUMENTS);
+      } catch {
+        // Report a failed run without exposing D1 diagnostics or R2 object keys.
+        throw new Error('Publication maintenance failed');
+      }
+    },
     async fetch(request: Request, env: Env): Promise<Response> {
       try {
         return await handleRequest(request, env, verify);

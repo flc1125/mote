@@ -12,6 +12,8 @@ import { mutatePublication } from './management.js';
 import { managePublication } from './settings.js';
 import { resumeSiteCleanup, siteCleanupProgress } from './site-cleanup.js';
 import { verifySnapshot, type SiteBucket, type SnapshotReader } from './snapshots.js';
+import type { OperationLease } from './recovery.js';
+import { commitOperation } from './recovery-transaction.js';
 
 export { prepareDraft, saveDraft } from './draft-save.js';
 
@@ -23,6 +25,7 @@ export interface DraftScope {
   domain: string;
   aliases: AliasPolicy;
   writable: boolean;
+  operation?: OperationLease;
 }
 
 type DraftRow = {
@@ -155,7 +158,7 @@ async function promote(scope: DraftScope, siteId: string, revision: number, row:
   const operationId = crypto.randomUUID();
   const now = new Date().toISOString();
   const claimed = `EXISTS(SELECT 1 FROM operations WHERE operation_id=? AND result='committed')`;
-  const writes = await db.batch([
+  const statements = [
     db
       .prepare(
         `INSERT INTO operations(operation_id,publication_id,actor_kind,actor_id,action,previous_version,next_version,result,expected_revision,finished_at)
@@ -207,7 +210,15 @@ async function promote(scope: DraftScope, siteId: string, revision: number, row:
  AND NOT EXISTS(SELECT 1 FROM site_drafts WHERE site_id=s.site_id AND deployment_id=s.current_deployment))`,
       )
       .bind(operationId, generation + 1),
-  ]);
+  ];
+  const writes = await commitOperation(
+    db,
+    scope.operation,
+    'promote-draft',
+    operationId,
+    statements,
+    { version },
+  );
   if (writes[0]?.meta.changes !== 1) throw new ManagementError('REVISION_CONFLICT');
 }
 

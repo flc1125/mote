@@ -6,6 +6,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Recover a publication after losing the response
+
+- Keep the original operation ID and check the outcome without uploading again. Recovery covers Markdown, Site creation and updates, saving a private draft and promoting it.
+- The receipt identifies the exact committed version. If someone has since updated the Site, the current version is reported separately. Generated passwords cannot be retrieved.
+- Check [pending CLI operations](docs/cli.md#recover-a-publication) or use [MCP recovery tools](docs/mcp.md#publication-recovery). Managed instances must [enable recovery](docs/deployment.md#publication-recovery) first.
+
 ### Review a Site privately before switching the live URL
 
 - Save a complete build with `mote ./dist --site "$SITE_ID" --draft --json`. Readers keep the current version while you open the private preview in Admin.

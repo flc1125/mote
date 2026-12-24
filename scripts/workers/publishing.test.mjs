@@ -271,3 +271,29 @@ it('enables access writes only on the two managed writers after explicit review'
     'MOTE_ACCESS_WRITES',
   );
 });
+
+it('gates recovery and reconciliation together on the managed API and keeps reader Workers unchanged', () => {
+  const t = targetFor('access-test');
+  const api = (recovery) =>
+    expectedConfig('api', 'access-test', { ...t, storage: { ...storage, recovery } });
+  expect(api('off').vars).not.toHaveProperty('MOTE_PUBLICATION_RECOVERY');
+  expect(api('off')).not.toHaveProperty('triggers');
+  expect(() => api('bad')).toThrow(/recovery/);
+  expect(() => plan({}, { api: 'migrating', viewer: 'migrating', recovery: 'read' })).toThrow(
+    /recovery/,
+  );
+  for (const recovery of ['read', 'write']) {
+    const { site, admin } = plan(
+      {},
+      { sites: true, drafts: 'write', management: 'write', recovery },
+    );
+    expect(api(recovery).triggers).toEqual({ crons: ['*/5 * * * *'] });
+    expect(api(recovery).vars.MOTE_PUBLICATION_RECOVERY).toBe(recovery);
+    expect(admin.vars.MOTE_PUBLICATION_RECOVERY).toBe(recovery);
+    expect(admin).not.toHaveProperty('triggers');
+    expect(site.vars).not.toHaveProperty('MOTE_PUBLICATION_RECOVERY');
+    expect(
+      expectedConfig('viewer', 'access-test', { ...t, storage: { ...storage, recovery } }).vars,
+    ).not.toHaveProperty('MOTE_PUBLICATION_RECOVERY');
+  }
+});

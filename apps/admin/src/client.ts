@@ -1,3 +1,5 @@
+import { recoveryClient } from './recovery-client.js';
+
 // Static nonce-authorized code only. Treat all catalog strings as plain text.
 export const client = String.raw`
 'use strict';
@@ -73,8 +75,12 @@ async function api(path, input) {
     const result = await response.json();
     if (result.error === 'SUBDOMAIN_UNAVAILABLE') throw new Error('该名称已不可用，请换一个。');
   }
-  if (path === 'sites/drafts' && response.status === 409) {
+  if (path === 'sites/drafts' && (response.status === 409 || response.status === 429)) {
     const result = await response.json();
+    if (input.operationId && Object.keys(result).length === 1 &&
+        ((response.status === 409 && result.error === 'OPERATION_ID_REUSED') ||
+        (response.status === 429 && result.error === 'OPERATION_LIMITED')))
+      throw Object.assign(new Error(), { code: result.error });
     if (result.error === 'DRAFT_STALE')
       throw new Error('正式版已切换，无法上线这份草稿。请核对最新内容后另存草稿。');
     if (result.error === 'STATE_CONFLICT')
@@ -91,6 +97,7 @@ async function api(path, input) {
     );
   return response.json();
 }
+${recoveryClient}
 const size = (n) =>
   n < 1024
     ? n + ' B'
@@ -331,7 +338,9 @@ function versionRow(item, version, draft) {
   if (draft) {
     if (version.stale)
       box.append(node('p', 'danger', '已过时。保存后正式版曾经切换，请核对最新内容后另存草稿。'));
-    if (version.actions.includes('promote'))
+    if (version.actions.includes('promote') && recoveryMode === 'read')
+      box.append(node('p', 'muted', '目前仅可核对上线结果，暂不能上线。'));
+    if (version.actions.includes('promote') && recoveryMode !== 'read')
       button('上线', '', () => confirmChange('promote-draft', { ...version, access: draft.access, expired: draft.expired }));
     if (version.actions.includes('discard'))
       button('丢弃', 'danger', () => confirmChange('discard-draft', version));
@@ -617,6 +626,8 @@ async function change(item, action, fields, message) {
     const versionAction = ['rollback', 'delete-version', 'retry-version'].includes(action);
     const result = action === 'retry-draft'
       ? await api('sites/retry-draft', { id: item.id, revision: item.revision, ...fields })
+      : action === 'promote-draft'
+      ? await promoteDraft({ kind: 'site', id: item.id, revision: item.revision, action, ...fields })
       : draftAction
       ? await api('sites/drafts', { kind: 'site', id: item.id, revision: item.revision, action, ...fields })
       : action === 'policy'
@@ -761,5 +772,5 @@ function previewLink() {
   return true;
 }
 window.addEventListener('hashchange', previewLink);
-if (!previewLink()) load();
+if (!previewLink()) { renderOperations(); load(); }
 `;

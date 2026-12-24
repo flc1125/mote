@@ -6,6 +6,15 @@ import {
   draftDescriptor,
   draftSummary,
   draftTools,
+  getPublicationOperationDescriptor,
+  getPublicationOperationTool,
+  hasOperationId,
+  newPublicationOperationIdDescriptor,
+  newPublicationOperationIdTool,
+  operationIdSchema,
+  operationSummary,
+  trackedDescriptor,
+  MANAGEMENT_BYTES,
   saveHtmlDraftDescriptor,
   saveHtmlDraftTool,
   managementDescriptor,
@@ -35,6 +44,13 @@ import {
 
 import { publishSiteRequest, saveDraftRequest, type SitePublisher } from './sites.js';
 import { publishDocument, type PublishTarget, PublishError } from './publish.js';
+import {
+  getOperation,
+  publication,
+  requireTracking,
+  type Recovery,
+  type Tracking,
+} from './recovery.js';
 
 interface McpEnv {
   DOCUMENTS: R2Bucket;
@@ -72,6 +88,42 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
+const publicationTools = new Set([
+  PUBLISH_MARKDOWN_TOOL_NAME,
+  PUBLISH_HTML_TOOL_NAME,
+  'publish_markdown_with_access',
+  'publish_html_with_access',
+  saveHtmlDraftTool.name,
+  ...draftTools.filter((t) => t.action === 'promote-draft').map((t) => t.name),
+]);
+
+function listTools(
+  recovery: Recovery,
+  target: PublishTarget,
+  sites?: SitePublisher,
+  owner?: OwnerScope,
+) {
+  const tools = [
+    ...ownerTools(owner).map(managementDescriptor),
+    ...draftTools.filter((tool) => draftScope(owner, tool.action)).map(draftDescriptor),
+    ...(draftScope(owner, 'save-draft') ? [saveHtmlDraftDescriptor] : []),
+    PUBLISH_MARKDOWN_TOOL_DESCRIPTOR,
+    ...(sites
+      ? [sites.aliases.writable ? PUBLISH_HTML_WITH_SUBDOMAIN : PUBLISH_HTML_TOOL_DESCRIPTOR]
+      : []),
+    ...(target.mode === 'managed' && target.accessEnabled
+      ? protectedDescriptors(!!sites, !!sites?.aliases.writable)
+      : []),
+  ];
+  if (!recovery.scope) return tools;
+  if (recovery.capabilities.mode === 'read') return [...tools, getPublicationOperationDescriptor];
+  return [
+    ...tools.map((tool) => (publicationTools.has(tool.name) ? trackedDescriptor(tool) : tool)),
+    getPublicationOperationDescriptor,
+    newPublicationOperationIdDescriptor,
+  ];
+}
+
 function rpcResult(id: unknown, result: unknown): Response {
   return new Response(JSON.stringify({ jsonrpc: '2.0', id: id ?? null, result }), {
     status: 200,
@@ -92,6 +144,7 @@ async function handleOwnerCall(
   request: Request,
   owner: OwnerScope | undefined,
   beforeRead: number | null,
+  tracking?: Tracking,
 ): Promise<Response | undefined> {
   const tool = managementTools.find((t) => t.name === params.name);
   const draft = draftTools.find((t) => t.name === params.name);
@@ -116,15 +169,22 @@ async function handleOwnerCall(
     if (draft) {
       const input = draftCall(draft, params.arguments);
       if (!input) return rpcError(id, INVALID_PARAMS, 'invalid draft arguments');
-      result = await manageDraft(scope, input);
+      result =
+        input.action === 'promote-draft'
+          ? await publication(tracking, input.action, (operation) =>
+              manageDraft({ ...scope, operation }, input),
+            )
+          : await manageDraft(scope, input);
     } else {
       const input = saveHtmlDraftTool.inputSchema.safeParse(params.arguments);
       if (!input.success) return rpcError(id, INVALID_PARAMS, 'invalid HTML draft arguments');
       if (beforeRead === null) throw new ManagementError('RESULT_UNKNOWN');
-      result = await saveDraftRequest(
-        { html: input.data.html, beforeRead },
-        scope,
-        input.data.siteId,
+      result = await publication(tracking, 'save-draft', (operation) =>
+        saveDraftRequest(
+          { html: input.data.html, beforeRead },
+          { ...scope, operation },
+          input.data.siteId,
+        ),
       );
     }
     return rpcResult(id, {
@@ -139,14 +199,12 @@ async function handleOwnerCall(
 
 async function handleToolCall(
   id: unknown,
-  params: unknown,
+  params: Record<string, unknown>,
   env: McpEnv,
   target: PublishTarget,
   sites?: SitePublisher & { beforeRead: number | null },
+  tracking?: Tracking,
 ): Promise<Response> {
-  if (!isRecord(params)) return rpcError(id, INVALID_PARAMS, 'invalid tool call');
-  const misplaced = misplacedSiteArgument(params);
-  if (misplaced) return rpcError(id, INVALID_PARAMS, misplaced);
   let access: AccessOptions | undefined;
   let nameOfTool = params.name;
   let args = params.arguments;
@@ -171,12 +229,14 @@ async function handleToolCall(
     )
       return rpcError(id, INVALID_PARAMS, 'invalid HTML or site arguments');
     const { html, siteId, subdomain } = parsed.data;
-    if (sites.beforeRead === null)
+    const { beforeRead } = sites;
+    if (beforeRead === null)
       throw new PublishError(ErrorCode.InternalError, 'site state unavailable');
-    const result = await publishSiteRequest(
-      { html, subdomain, access, beforeRead: sites.beforeRead },
-      sites,
-      siteId,
+    const result = await publication(
+      tracking,
+      siteId ? 'deploy-site' : 'create-site',
+      (operation) =>
+        publishSiteRequest({ html, subdomain, access, beforeRead }, sites, siteId, operation),
     );
     return rpcResult(id, {
       content: [{ type: 'text', text: shareText(result) }],
@@ -204,18 +264,77 @@ async function handleToolCall(
     JSON.stringify({ version: access ? 2 : 1, access, entry: name, assets: [] }),
   );
 
-  const bundle = await publishDocument(form, env.DOCUMENTS, target, 'mcp-http');
-  const result = {
-    id: bundle.id,
-    ...(bundle.access
-      ? { access: bundle.access, generatedPassword: bundle.generatedPassword }
-      : {}),
-    url: `${env.VIEWER_BASE_URL}/${bundle.id}`,
-  };
+  const result = await publication(tracking, 'create-document', async (operation) => {
+    const bundle = await publishDocument(form, env.DOCUMENTS, target, 'mcp-http', operation);
+    return {
+      id: bundle.id,
+      ...(bundle.access
+        ? { access: bundle.access, generatedPassword: bundle.generatedPassword }
+        : {}),
+      url: `${env.VIEWER_BASE_URL}/${bundle.id}`,
+    };
+  });
   return rpcResult(id, {
     content: [{ type: 'text', text: shareText(result) }],
     structuredContent: result,
   });
+}
+
+// Reject misplaced IDs before entering any handler, including owner commands.
+// Only the supported write tools strip this field before their strict validation.
+async function prepareCall(
+  message: JsonRpcMessage,
+  request: Request,
+  recovery: Recovery,
+  size: number,
+): Promise<Response | { input: Record<string, unknown>; tracking?: Tracking }> {
+  const { params, ...envelope } = message;
+  const { id } = message;
+  if (!isRecord(params)) return rpcError(id, INVALID_PARAMS, 'invalid tool call');
+  if (hasOperationId(envelope))
+    return rpcError(id, INVALID_PARAMS, 'operationId belongs in arguments');
+  const misplaced = misplacedSiteArgument(params);
+  if (misplaced) return rpcError(id, INVALID_PARAMS, misplaced);
+  const { arguments: args, ...fields } = params;
+  const query = params.name === getPublicationOperationTool.name;
+  const generate = params.name === newPublicationOperationIdTool.name;
+  const marked = isRecord(args) && Object.hasOwn(args, 'operationId');
+  if (!query && !generate && !marked) return { input: params };
+  if (new URL(request.url).search || Object.keys(fields).some((k) => k !== 'name' && k !== '_meta'))
+    return rpcError(id, INVALID_PARAMS, 'invalid operation parameters');
+  if ((query || generate) && size > MANAGEMENT_BYTES)
+    return rpcError(id, INVALID_PARAMS, 'operation query exceeds size limit');
+  if (generate) {
+    const input = newPublicationOperationIdTool.inputSchema.safeParse(
+      args === undefined ? {} : args,
+    );
+    if (!input.success) return rpcError(id, INVALID_PARAMS, 'invalid operation arguments');
+    if (recovery.capabilities.mode !== 'write')
+      throw new PublishError(ErrorCode.Forbidden, 'publication recovery unavailable');
+    const operationId = crypto.randomUUID();
+    return rpcResult(id, {
+      structuredContent: { operationId },
+      content: [{ type: 'text', text: operationId }],
+    });
+  }
+  if (query) {
+    const input = getPublicationOperationTool.inputSchema.safeParse(args);
+    if (!input.success) return rpcError(id, INVALID_PARAMS, 'invalid operation query');
+    const status = await getOperation(recovery, input.data.operationId);
+    return rpcResult(id, {
+      structuredContent: status,
+      content: [{ type: 'text', text: operationSummary(status) }],
+    });
+  }
+  if (!marked || typeof params.name !== 'string' || !publicationTools.has(params.name))
+    return rpcError(id, INVALID_PARAMS, 'unsupported publication operation');
+  const { operationId, ...rest } = args;
+  if (!operationIdSchema.safeParse(operationId).success)
+    return rpcError(id, INVALID_PARAMS, 'invalid publication operation');
+  return {
+    input: { ...fields, arguments: rest },
+    tracking: requireTracking(recovery, operationId),
+  };
 }
 
 /** Internal dispatch only: index.ts authenticates every request before calling. */
@@ -223,6 +342,7 @@ export async function handleMcp(
   request: Request,
   env: McpEnv,
   target: PublishTarget,
+  recovery: Recovery,
   sites?: SitePublisher,
   owner?: OwnerScope,
 ): Promise<Response> {
@@ -245,8 +365,11 @@ export async function handleMcp(
     ? { ...sites, beforeRead: await latestSiteChange(sites.db).catch(() => null) }
     : undefined;
   let message: JsonRpcMessage;
+  let size = 0;
   try {
-    const parsed = await readMessage(request, mcpMessageLimit(!!sites));
+    const parsed = await readMessage(request, mcpMessageLimit(!!sites), (bytes) => {
+      size = bytes;
+    });
     if (parsed === undefined)
       return rpcError(null, INVALID_REQUEST, 'request body exceeds the transport limit', 413);
     if (Array.isArray(parsed) || !isRecord(parsed)) {
@@ -274,35 +397,23 @@ export async function handleMcp(
       });
 
     case 'tools/list':
-      return rpcResult(message.id, {
-        tools: [
-          ...ownerTools(owner).map(managementDescriptor),
-          ...draftTools.filter((tool) => draftScope(owner, tool.action)).map(draftDescriptor),
-          ...(draftScope(owner, 'save-draft') ? [saveHtmlDraftDescriptor] : []),
-          PUBLISH_MARKDOWN_TOOL_DESCRIPTOR,
-          ...(sites
-            ? [sites.aliases.writable ? PUBLISH_HTML_WITH_SUBDOMAIN : PUBLISH_HTML_TOOL_DESCRIPTOR]
-            : []),
-          ...(target.mode === 'managed' && target.accessEnabled
-            ? protectedDescriptors(!!sites, !!sites?.aliases.writable)
-            : []),
-        ],
-      });
+      return rpcResult(message.id, { tools: listTools(recovery, target, sites, owner) });
 
     case 'tools/call':
       try {
-        const params = message.params;
-        if (isRecord(params)) {
-          const response = await handleOwnerCall(
-            message.id,
-            params,
-            request,
-            owner,
-            siteCall?.beforeRead ?? null,
-          );
-          if (response) return response;
-        }
-        return await handleToolCall(message.id, message.params, env, target, siteCall);
+        const call = await prepareCall(message, request, recovery, size);
+        if (call instanceof Response) return call;
+        const { input, tracking } = call;
+        const response = await handleOwnerCall(
+          message.id,
+          input,
+          request,
+          owner,
+          siteCall?.beforeRead ?? null,
+          tracking,
+        );
+        if (response) return response;
+        return await handleToolCall(message.id, input, env, target, siteCall, tracking);
       } catch (error) {
         if (!(error instanceof PublishError)) throw error;
         return rpcResult(message.id, {

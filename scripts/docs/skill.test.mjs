@@ -15,6 +15,12 @@ import { expect, it, vi } from 'vitest';
 import { run } from '../../apps/cli/src/run.ts';
 import { managementCall, managementTools } from '../../packages/protocol/src/management.ts';
 import { draftTools, draftCall, saveHtmlDraftTool } from '../../packages/protocol/src/drafts.ts';
+import {
+  getPublicationOperationTool,
+  newPublicationOperationIdTool,
+  OPERATIONS_PATH,
+  OPERATION_HEADER,
+} from '../../packages/protocol/src/operations.ts';
 import { checkDocuments } from './documents.mjs';
 
 const source = new URL('../../skills/mote/', import.meta.url);
@@ -29,7 +35,7 @@ it('keeps all task guides reachable in a standalone installation', () => {
     expect(errors).toEqual([]);
     const links = documents.get('SKILL.md').links.map(({ url }) => url);
     const guides = files.filter((file) => file.startsWith('references/') && file.endsWith('.md'));
-    expect(guides).toHaveLength(7);
+    expect(guides).toHaveLength(8);
     expect(links).toEqual(expect.arrayContaining(guides));
     expect(files).toEqual(
       expect.arrayContaining(['agents/openai.yaml', 'assets/icon.png', 'assets/icon.svg']),
@@ -155,7 +161,15 @@ it.each([
         access: { mode: 'pending', expiresAt: new Date(Date.now() + 7 * 86400000).toISOString() },
       }),
     };
-    const fetchImpl = vi.fn(async () => globalThis.Response.json(receipt, { status: 201 }));
+    const action = creating ? 'create-site' : 'deploy-site';
+    const fetchImpl = vi.fn(async (url, init) =>
+      url === api + OPERATIONS_PATH
+        ? globalThis.Response.json({ mode: 'write', actions: [action], retentionDays: 30 })
+        : globalThis.Response.json(
+            { ...receipt, operationId: init.headers[OPERATION_HEADER] },
+            { status: 201 },
+          ),
+    );
     const out = [];
     const code = await run(
       [root, ...flags.map((arg) => (arg === '"$SITE_ID"' ? siteId : arg))],
@@ -171,10 +185,16 @@ it.each([
       },
     );
     expect(code).toBe(0);
-    expect(JSON.parse(out.join(''))).toEqual(receipt);
-    expect(fetchImpl).toHaveBeenCalledTimes(1);
-    const [url, request] = fetchImpl.mock.calls[0];
-    expect(url).toBe(api + endpoint);
+    expect(fetchImpl).toHaveBeenCalledTimes(2);
+    const [[probe, options], [url, request]] = fetchImpl.mock.calls;
+    expect(probe).toBe(api + OPERATIONS_PATH);
+    expect(JSON.parse(options.body)).toEqual({ action: 'capabilities' });
+    const operationId = request.headers[OPERATION_HEADER];
+    expect(newPublicationOperationIdTool.outputSchema.parse({ operationId })).toEqual({
+      operationId,
+    });
+    expect(JSON.parse(out.join(''))).toEqual({ ...receipt, operationId });
+    expect(url).toBe(api + OPERATIONS_PATH + endpoint.slice('/api/v1'.length));
     const manifest = JSON.parse(request.body.get('manifest'));
     expect(manifest.files.map((file) => file.path)).toEqual(['index.html', 'site.css']);
     expect(manifest.subdomain).toBe(creating ? 'weekly' : undefined);
@@ -242,5 +262,48 @@ it('keeps the Skill draft commands and tool names aligned with the owner interfa
     });
   } finally {
     rmSync(root, { recursive: true, force: true });
+  }
+});
+
+it('uses the recovery guide to check a lost response without making another publication', async () => {
+  const guide = guideTokens('recovery');
+  const call = JSON.parse(guide.find((t) => t.type === 'fence' && t.info === 'json').content);
+  expect(call.name).toBe(getPublicationOperationTool.name);
+  const { operationId } = getPublicationOperationTool.inputSchema.parse(call.arguments);
+  const lines = guide
+    .find((t) => t.type === 'fence' && t.info === 'sh')
+    .content.trim()
+    .split('\n');
+  expect(lines).toHaveLength(2);
+  const dir = mkdtempSync(join(tmpdir(), 'mote-example-recovery-'));
+  try {
+    const fetchImpl = vi.fn(async () =>
+      globalThis.Response.json({ operationId, status: 'unknown' }),
+    );
+    for (const [index, line] of lines.entries()) {
+      const [command, ...args] = line.replace('"$OPERATION_ID"', operationId).split(' ');
+      expect(command).toBe('mote');
+      const stdout = vi.fn(),
+        stderr = vi.fn();
+      const code = await run(
+        args,
+        { stdout, stderr },
+        {
+          env: { MOTE_API_URL: api, MOTE_AUTH_MODE: 'token', MOTE_TOKEN: 'fixture-only' },
+          configPath: join(dir, 'empty.json'),
+          fetchImpl,
+        },
+      );
+      expect(code).toBe(index ? 3 : 0);
+      expect(stdout).toHaveBeenCalledTimes(1);
+      expect(JSON.parse(stdout.mock.calls[0][0])).toEqual(
+        index ? { operationId, status: 'unknown' } : { operations: [] },
+      );
+      expect(fetchImpl).toHaveBeenCalledTimes(index);
+    }
+    expect(fetchImpl.mock.calls[0][0]).toBe(api + OPERATIONS_PATH);
+    expect(JSON.parse(fetchImpl.mock.calls[0][1].body)).toEqual({ action: 'status', operationId });
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
   }
 });

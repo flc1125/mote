@@ -20,6 +20,7 @@ import type { Env } from './index.js';
 import type { Publisher } from './auth.js';
 import { PublishError, type PublishTarget } from './publish.js';
 import { readMessage } from './read-message.js';
+import { publication, type Tracking } from './recovery.js';
 import { saveDraftRequest } from './sites.js';
 
 export interface ManagementBindings {
@@ -110,7 +111,20 @@ export function managementFailure(error: unknown) {
   return error instanceof ManagementError ? error : new ManagementError('RESULT_UNKNOWN');
 }
 
-export async function handleManagement(request: Request, scope?: OwnerScope, draftSiteId?: string) {
+async function readManagement(request: Request) {
+  if (
+    request.headers.get('Content-Type')?.split(';')[0]?.trim().toLowerCase() !== 'application/json'
+  )
+    throw new ManagementError('INVALID_ARGUMENT');
+  return readMessage(request, MANAGEMENT_BYTES).catch(() => undefined);
+}
+
+export async function handleManagement(
+  request: Request,
+  scope?: OwnerScope,
+  draftSiteId?: string,
+  tracking?: Tracking,
+) {
   const headers = { 'Cache-Control': 'no-store' };
   if (request.method !== 'POST')
     return new Response(null, { status: 405, headers: { ...headers, Allow: 'POST' } });
@@ -120,15 +134,24 @@ export async function handleManagement(request: Request, scope?: OwnerScope, dra
     if (draftSiteId !== undefined) {
       const drafts = draftScope(scope, 'save-draft');
       if (!drafts) throw new ManagementError('FORBIDDEN');
-      const saved = await saveDraftRequest(request, drafts, draftSiteId);
+      const saved = await publication(tracking, 'save-draft', (operation) =>
+        saveDraftRequest(request, { ...drafts, operation }, draftSiteId),
+      );
       return Response.json(saved, { status: 201, headers });
     }
-    if (
-      request.headers.get('Content-Type')?.split(';')[0]?.trim().toLowerCase() !==
-      'application/json'
-    )
-      throw new ManagementError('INVALID_ARGUMENT');
-    const value = await readMessage(request, MANAGEMENT_BYTES).catch(() => undefined);
+    // /operations/promote never accepts other management actions.
+    if (tracking) {
+      const drafts = draftScope(scope, 'promote-draft');
+      if (!drafts) throw new ManagementError('FORBIDDEN');
+      const live = await publication(tracking, 'promote-draft', async (operation) => {
+        const draft = draftRequest.safeParse(await readManagement(request));
+        if (!draft.success || draft.data.action !== 'promote-draft')
+          throw new ManagementError('INVALID_ARGUMENT');
+        return manageDraft({ ...drafts, operation }, draft.data);
+      });
+      return Response.json(live, { headers });
+    }
+    const value = await readManagement(request);
     const parsed = managementRequest.safeParse(value);
     if (parsed.success)
       return Response.json(await managePublication(scope, parsed.data), { headers });

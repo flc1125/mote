@@ -10,7 +10,17 @@ export * from './auth/types.js';
 export * from './site-bundle.js';
 
 export * from './site-check.js';
-export * from './site-project.js';
+export {
+  siteProject,
+  SiteProjectError,
+  type ProjectRequest,
+  type ProjectStatus,
+  type SiteLink,
+} from './site-project.js';
 export { describeProject } from './site-commands.js';
 /** @internal Local MCP uses the same single-attempt draft client. */
 export { requestDraft } from './draft-client.js';
+/** @internal Local MCP shares the CLI's private operation records and authenticated queries. */
+export { pendingOperations } from './operation-store.js';
+/** @internal */
+export { queryOperation, OperationError } from './operation-client.js';

@@ -14,6 +14,7 @@ import {
   type DraftResult,
   type DraftSaved,
 } from '@mote/protocol';
+import { beginOperation, isPublicationError, OperationError } from './operation-client.js';
 import { apiOrigin } from './auth/urls.js';
 import { appendSiteFiles, type PublishClientOptions } from './client.js';
 import type { SiteBundle } from './site-bundle.js';
@@ -98,7 +99,7 @@ function receipt(
 export async function requestDraft(
   options: PublishClientOptions,
   request: Save | DraftRequest,
-): Promise<DraftSaved | DraftResult> {
+): Promise<(DraftSaved | DraftResult) & { operationId?: string }> {
   if (options.authMode !== 'oauth' || !options.headers) throw new ManagementError('FORBIDDEN');
   const url = new URL(apiOrigin(options.apiUrl, true));
   if (url.port || !isSiteDomain(url.hostname) || options.access || options.password !== undefined)
@@ -121,21 +122,37 @@ export async function requestDraft(
     headers['Content-Type'] = 'application/json';
     body = JSON.stringify(parsed.data);
   }
+  const operation =
+    request.action === 'save-draft' || request.action === 'promote-draft'
+      ? await beginOperation(options, request)
+      : undefined;
   try {
     const save = request.action === 'save-draft';
-    const response = await (options.fetchImpl ?? fetch)(url.origin + path, {
+    const response = await (options.fetchImpl ?? fetch)(url.origin + (operation?.path ?? path), {
       method: 'POST',
       redirect: 'error',
-      headers,
+      headers: { ...headers, ...operation?.headers },
       body,
       signal: AbortSignal.timeout(save ? 60000 : 30000),
     });
     const raw: unknown = await response.json().catch(() => null);
-    if (!response.ok) throw managementResponseError(response.status, raw);
+    if (!response.ok) {
+      if (operation && response.status !== 401 && response.status !== 403) {
+        const code = await operation.reject(response.status, raw);
+        if (!code) throw new ManagementError('RESULT_UNKNOWN');
+        if (isPublicationError(code))
+          throw new OperationError(
+            code,
+            'Draft request rejected (' + code + '). Nothing was committed.',
+          );
+      }
+      throw managementResponseError(response.status, raw);
+    }
     requireReceipt(response.status === (save ? 201 : 200));
-    return receipt(request, raw, url.hostname);
+    const result = receipt(request, operation ? operation.unwrap(raw) : raw, url.hostname);
+    return operation ? operation.complete(result) : result;
   } catch (error) {
-    if (error instanceof ManagementError) throw error;
+    if (error instanceof ManagementError || error instanceof OperationError) throw error;
     throw new ManagementError('RESULT_UNKNOWN');
   }
 }

@@ -3,6 +3,7 @@ import { aliasPolicy, type AliasBindings, isSiteDomain } from '@mote/core';
 
 export interface AdminBindings extends AccessConfig, AliasBindings {
   MOTE_SITE_DRAFTS?: string;
+  MOTE_PUBLICATION_RECOVERY?: string;
   MOTE_ACCESS_WRITES?: string;
   MOTE_SITE_DOMAIN?: string;
   MOTE_ADMIN_SUBJECT?: string;
@@ -49,6 +50,12 @@ export function createOwnerVerifier(keys?: KeyResolver) {
       siteDomain,
       aliases: aliasPolicy(env),
       actorId: 'owner',
+      recoverySubject: JSON.stringify([
+        'admin',
+        env.MOTE_ACCESS_ISSUER,
+        identity.kind,
+        identity.subject,
+      ]),
       writable: env.MOTE_STORAGE_MODE === 'managed',
       accessWritable: env.MOTE_STORAGE_MODE === 'managed' && env.MOTE_ACCESS_WRITES === 'enabled',
       async csrf() {

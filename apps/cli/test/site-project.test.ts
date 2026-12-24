@@ -1,3 +1,4 @@
+import { legacyApi } from './legacy-api.js';
 import { execFileSync } from 'node:child_process';
 import {
   copyFile,
@@ -194,7 +195,7 @@ it('keeps publication explicit in a linked project and rejects unrelated flags',
       {
         env: { MOTE_API_URL: api, MOTE_AUTH_MODE: 'token', MOTE_TOKEN: 'test-only' },
         configPath,
-        fetchImpl,
+        fetchImpl: legacyApi(fetchImpl),
       },
     );
   expect(await exec('site', 'link', siteId, '--project', projectRoot, '--directory', 'dist')).toBe(

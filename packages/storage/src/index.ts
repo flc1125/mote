@@ -21,3 +21,14 @@ export * from './draft-preview.js';
 export * from './aliases.js';
 export { resumeSiteCleanup, siteCleanupProgress } from './site-cleanup.js';
 export * from './settings.js';
+export {
+  type RecoveryScope,
+  type OperationLease,
+  reserveOperation,
+  failOperation,
+  OperationReused,
+  OperationLimited,
+  checkOperationWrite,
+} from './recovery.js';
+export { operationStatus } from './recovery-status.js';
+export { maintainOperations } from './recovery-maintenance.js';

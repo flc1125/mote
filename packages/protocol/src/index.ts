@@ -9,3 +9,4 @@ export * from './management.js';
 export * from './management-client.js';
 
 export * from './drafts.js';
+export * from './operations.js';

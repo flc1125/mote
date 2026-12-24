@@ -1,3 +1,4 @@
+import { legacyApi } from './legacy-api.js';
 import { mkdir, mkdtemp, readdir, readFile, rm, truncate, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -58,7 +59,7 @@ async function execute(args: string[], replies: unknown[] = [], overrides: RunDe
       store,
       interactive: false,
       configPath: join(dir, 'config.json'),
-      fetchImpl: async (url, options) => {
+      fetchImpl: legacyApi(async (url, options) => {
         expect(url).toBe(api + '/api/v1/management');
         expect(options?.redirect).toBe('error');
         expect(new Headers(options?.headers).get('authorization')).toBe('Bearer fixture-only');
@@ -66,7 +67,7 @@ async function execute(args: string[], replies: unknown[] = [], overrides: RunDe
         const next = replies.shift();
         if (next instanceof Error) throw next;
         return next instanceof Response ? next : Response.json(next);
-      },
+      }),
       ...overrides,
     },
   );
@@ -308,7 +309,9 @@ it('saves an owner-only snapshot once and never updates the site or local associ
   const file = join(dir, 'index.html');
   await writeFile(file, '<h1>test</h1>');
   const fetchImpl = vi.fn<typeof fetch>(async () => Response.json(saved, { status: 201 }));
-  const result = await execute([file, '--site', id, '--draft', '--json'], [], { fetchImpl });
+  const result = await execute([file, '--site', id, '--draft', '--json'], [], {
+    fetchImpl: legacyApi(fetchImpl),
+  });
   expect(result.code).toBe(0);
   expect(JSON.parse(result.out[0]!)).toEqual(saved);
   expect(fetchImpl).toHaveBeenCalledExactlyOnceWith(
@@ -332,7 +335,11 @@ it('saves an owner-only snapshot once and never updates the site or local associ
   const original = JSON.stringify({ schemaVersion: 1, api, siteId: id, directory: '.' });
   await writeFile(association, original);
   expect(
-    (await execute(['publish', dir, '--site', id, '--draft'], [], { fetchImpl })).out.join(),
+    (
+      await execute(['publish', dir, '--site', id, '--draft'], [], {
+        fetchImpl: legacyApi(fetchImpl),
+      })
+    ).out.join(),
   ).toContain(previewUrl);
   expect(await readFile(association, 'utf8')).toBe(original);
   const directoryBody = fetchImpl.mock.lastCall![1]!.body as FormData;
@@ -410,7 +417,9 @@ it('rejects old APIs and mismatched draft receipts without falling back or refle
       if (response instanceof Error) throw response;
       return response;
     });
-    const result = await execute([file, '--site', id, '--draft', '--json'], [], { fetchImpl });
+    const result = await execute([file, '--site', id, '--draft', '--json'], [], {
+      fetchImpl: legacyApi(fetchImpl),
+    });
     expect(result.code).toBe(1);
     expect(JSON.parse(result.err[0]!).error.code).toBe(expected);
     expect(result.err.join()).not.toContain('private');

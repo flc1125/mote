@@ -1,3 +1,4 @@
+import { legacyApi } from './legacy-api.js';
 import { createHash } from 'node:crypto';
 import { chmod, lstat, mkdtemp, readdir, readFile, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -504,7 +505,12 @@ describe('login shortcut and default instance', () => {
                 201,
               );
             });
-            expect(await run([file, '--json'], output.io, { ...deps(), fetchImpl })).toBe(0);
+            expect(
+              await run([file, '--json'], output.io, {
+                ...deps(),
+                fetchImpl: legacyApi(fetchImpl),
+              }),
+            ).toBe(0);
             expect(fetchImpl).toHaveBeenCalledOnce();
           }
         },
@@ -589,7 +595,9 @@ describe('login shortcut and default instance', () => {
       expect(new Headers(init?.headers).get('Authorization')).toBe('Bearer access-secret');
       return json({ id: '7Vk3mQ9x2NFaP4Ls', url: `${api}/7Vk3mQ9x2NFaP4Ls` }, 201);
     });
-    expect(await run([file, '--json'], output.io, { ...deps(), fetchImpl })).toBe(0);
+    expect(
+      await run([file, '--json'], output.io, { ...deps(), fetchImpl: legacyApi(fetchImpl) }),
+    ).toBe(0);
     expect(fetchImpl).toHaveBeenCalledOnce();
     fetchImpl.mockClear();
     expect(

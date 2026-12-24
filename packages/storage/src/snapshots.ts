@@ -1,5 +1,6 @@
 import { isSiteId, sha256Hex, SITE_ENTRY } from '@mote/core';
 import { isSiteManifest, type SiteManifest } from '@mote/protocol';
+import { checkOperationWrite, type OperationLease } from './recovery.js';
 
 interface SnapshotId {
   siteId: string;
@@ -34,10 +35,12 @@ export async function writeSnapshot(
   job: SnapshotId,
   files: PreparedSiteFile[],
   written?: string[],
+  operation?: OperationLease,
 ) {
   const { siteId, deploymentId } = job;
   const prefix = deploymentRoot(siteId, deploymentId);
   const write = async (key: string, data: string | Uint8Array) => {
+    checkOperationWrite(operation);
     const saved = await bucket.put(prefix + key, data, { onlyIf: { etagDoesNotMatch: '*' } });
     if (saved === null) throw new Error('Snapshot already exists');
     written?.push(prefix + key);

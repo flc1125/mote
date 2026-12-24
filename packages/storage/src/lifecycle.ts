@@ -9,19 +9,27 @@ export interface CleanupBucket extends Pick<LegacyBucket, 'list'> {
 }
 
 export async function cleanPrefix(bucket: CleanupBucket, prefix: string) {
+  return (await cleanPrefixPage(bucket, prefix)).status;
+}
+
+export async function cleanPrefixPage(bucket: CleanupBucket, prefix: string) {
   let status: 'pending' | 'failed' | 'done' = 'pending';
+  let removed = false;
   try {
     // Always list from the start. A cursor can skip files after a partial deletion.
     const { objects } = await bucket.list({ prefix, limit: 100 });
     const keys = objects.map((obj) => obj.key);
     if (keys.some((key) => !key.startsWith(prefix))) throw new Error('Unexpected object');
-    if (keys.length) await bucket.delete(keys);
+    if (keys.length) {
+      await bucket.delete(keys);
+      removed = true;
+    }
     const remaining = await bucket.list({ prefix, limit: 1 });
     if (!remaining.objects.length && !remaining.truncated) status = 'done';
   } catch {
     status = 'failed';
   }
-  return status;
+  return { status, removed };
 }
 
 export async function changeAccess(

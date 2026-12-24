@@ -1,6 +1,10 @@
 // A single UTF-8 byte may use six JSON bytes (a Unicode escape). Cap
 // transport separately and check the decoded file again in the publisher.
-export async function readMessage(request: Request, limit: number): Promise<unknown> {
+export async function readMessage(
+  request: Request,
+  limit: number,
+  onSize?: (bytes: number) => void,
+): Promise<unknown> {
   if (!request.body) throw new Error('Missing body');
   if (Number(request.headers.get('Content-Length')) > limit) return undefined;
   const reader = request.body.getReader();
@@ -17,5 +21,6 @@ export async function readMessage(request: Request, limit: number): Promise<unkn
     }
     text += decoder.decode(value, { stream: true });
   }
+  onSize?.(total);
   return JSON.parse(text + decoder.decode());
 }
