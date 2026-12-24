@@ -1,3 +1,4 @@
+import { scryptSync, timingSafeEqual } from 'node:crypto';
 import { sha256Hex } from '@mote/core';
 import {
   accessMode,
@@ -17,8 +18,18 @@ export function randomToken(bytes = 32) {
     n.toString(16).padStart(2, '0'),
   ).join('');
 }
-const format = 'pbkdf2-sha512:220000';
-async function derive(value: string, salt: string) {
+// Select a fixed profile in code. Never take work factors from a database row.
+const SCRYPT = { N: 16384, r: 8, p: 5, maxmem: 32 * 1024 * 1024 };
+const FORMAT = `scrypt:${SCRYPT.N}-${SCRYPT.r}-${SCRYPT.p}`;
+const LEGACY_FORMAT = 'pbkdf2-sha512:220000';
+
+function deriveScrypt(value: string, salt: string) {
+  return scryptSync(value, salt, 32, SCRYPT).toString('base64');
+}
+
+// Existing installations may already have credentials created on runtimes
+// that support 220,000 iterations. Keep their original parameters on read.
+async function deriveLegacy(value: string, salt: string) {
   const enc = new TextEncoder();
   const key = await crypto.subtle.importKey('raw', enc.encode(value), 'PBKDF2', false, [
     'deriveBits',
@@ -33,30 +44,30 @@ async function derive(value: string, salt: string) {
 export async function verifyPassword(value: unknown, stored: string) {
   if (!validPassword(value)) return false;
   const [method, cost, salt, hash, ...rest] = stored.split(':');
+  const scheme = method + ':' + cost;
   if (
-    method + ':' + cost !== format ||
+    (scheme !== FORMAT && scheme !== LEGACY_FORMAT) ||
     !salt ||
     !hash ||
+    !/^[A-Za-z0-9+/]{43}=$/.test(hash) ||
     rest.length ||
     !/^[a-f0-9]{32}$/.test(salt)
   )
     throw new Error('Invalid credential');
-  const result = await derive(value, salt);
-  if (result.length !== hash.length) return false;
-  let diff = 0;
-  for (let i = 0; i < result.length; i++) diff |= result.charCodeAt(i) ^ hash.charCodeAt(i);
-  return diff === 0;
+  const result = scheme === FORMAT ? deriveScrypt(value, salt) : await deriveLegacy(value, salt);
+  const enc = new TextEncoder();
+  return timingSafeEqual(enc.encode(result), enc.encode(hash));
 }
-async function encodePassword(password: string) {
+function encodePassword(password: string) {
   if (!validPassword(password)) throw new InvalidAccess();
   const salt = randomToken(16);
-  return format + ':' + salt + ':' + (await derive(password, salt));
+  return FORMAT + ':' + salt + ':' + deriveScrypt(password, salt);
 }
 export async function prepareAccess(options: unknown, password?: unknown) {
   validateAccess(options, password);
   const generated = options.passwordMode === 'generate' ? randomToken(16) : undefined;
   const value = generated ?? password;
-  const hash = typeof value === 'string' ? await encodePassword(value) : null;
+  const hash = typeof value === 'string' ? encodePassword(value) : null;
   return { options, hash, generated };
 }
 export type PreparedAccess = Awaited<ReturnType<typeof prepareAccess>>;
@@ -116,9 +127,9 @@ export async function setPublicationAccess(
   const generated = action === 'generate' ? randomToken(16) : undefined;
   const hash =
     action === 'password'
-      ? await encodePassword(input.password)
+      ? encodePassword(input.password)
       : generated
-        ? await encodePassword(generated)
+        ? encodePassword(generated)
         : undefined;
   const expiry = action === 'expiry' || action === 'clear-expiry';
   const end = action === 'expiry' ? deadline(input) : null;

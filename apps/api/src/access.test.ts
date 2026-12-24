@@ -75,9 +75,15 @@ it('publishes a protected document with an image, gates all reads, and keeps R2 
   const item = await response.json<{ url: string; id: string }>();
   expect(item).toMatchObject({ access: { mode: 'password', expiresAt: expect.any(String) } });
   expect(JSON.stringify(item)).not.toContain(password);
+  const credential = await env.CATALOG.prepare(
+    'SELECT password_hash FROM publication_passwords JOIN publications ON id=publication_id WHERE public_id=?',
+  )
+    .bind(item.id)
+    .first<string>('password_hash');
+  expect(credential).toMatch(/^scrypt:16384-8-5:/);
   const stored = await env.DOCUMENTS.get('managed/documents/' + item.id + '/manifest.json');
   const manifest = await stored!.text();
-  expect(manifest).not.toMatch(/fixture only|password|expiresAt|access/);
+  expect(manifest).not.toMatch(/fixture only|password|expiresAt|access|scrypt/);
   const asset = item.url + '/a/' + JSON.parse(manifest).assets[0].id;
   const get = (url: string, init?: RequestInit) => viewer.fetch(new Request(url, init), env);
   for (const url of [item.url, item.url + '/', asset]) {

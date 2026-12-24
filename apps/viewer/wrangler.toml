@@ -2,9 +2,9 @@ name = "mote-viewer"
 main = "src/index.ts"
 # Pinned to the oldest workerd in our toolchain (vitest-pool-workers bundles
 # workerd 1.20260815.x); workerd rejects compatibility dates newer than its
-# own build. We use no compat flags, so this loses nothing vs. the baseline's
-# example date (baseline §52, §65.14 equivalent implementation).
+# own build. The storage package uses node:crypto for password verification.
 compatibility_date = "2026-08-15"
+compatibility_flags = ["nodejs_compat"]
 
 # Path-based routing: the API Worker owns the more specific
 # mote.pub/api/* route, everything else on the host lands here.

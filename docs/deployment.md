@@ -107,10 +107,10 @@ Production enables custom subdomains on `mote.pub`. The `access-test` environmen
 
 ## Publication access
 
-Writes default to off. The reader checks remain active even when writes are off. Review each environment independently.
+The production configuration enables password and expiration changes in the API and Admin. The `access-test` configuration keeps these writes off. Reader checks remain active even when writes are off. Review each environment independently.
 
 1. Back up D1 and rehearse restoration in isolation. Apply `packages/storage/migrations/0006_publication_access.sql` after 0005. Check publication counts, lifecycle states, aliases and current deployments. Existing rows default to link access without expiration. No R2 rewrite is needed.
-2. Deploy compatible Viewer, Site, Admin and API builds before allowing policy changes. Keep pre-Worker caches off, require HTTPS, and check that the root `/unlock` and Site `POST /_mote/reader` reach the correct Workers. Test password verification CPU and concurrency against the actual Workers plan.
+2. Deploy compatible Viewer, Site, Admin and API builds before allowing policy changes. Keep pre-Worker caches off, require HTTPS, and check that the root `/unlock` and Site `POST /_mote/reader` reach the correct Workers. Keep `nodejs_compat` enabled for scrypt in the shared storage package. Test password verification CPU and concurrency on the target Workers plan. If it rejects the previous 220,000-iteration PBKDF2 profile, the owner must reset any affected passwords in Admin.
 3. After separate review set `storage.accessWrites` to `true` for the selected environment in `scripts/workers/targets.json` and mirror `MOTE_ACCESS_WRITES = "enabled"` in its API Wrangler vars. The generated Admin config uses the same switch. Require managed storage and a managed Admin. Keep this disabled until all readers and cleanup paths support the new schema.
 4. With approved non-sensitive samples verify document images, deep links, aliases, preview hosts, credential isolation, update, rollback, disable, expiry and renewal. Test old clients and warmed URLs. Check that no credentials reach request logs or monitoring.
 

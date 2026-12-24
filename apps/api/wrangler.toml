@@ -2,6 +2,7 @@ name = "mote-api"
 main = "src/index.ts"
 # See apps/viewer/wrangler.toml for why this date is pinned.
 compatibility_date = "2026-08-15"
+compatibility_flags = ["nodejs_compat"]
 workers_dev = false
 preview_urls = false
 
@@ -16,6 +17,7 @@ routes = [{ pattern = "mote.pub/api/*", zone_name = "mote.pub" }]
 MOTE_STORAGE_MODE = "managed"
 MOTE_SITE_DOMAIN = "mote.pub"
 MOTE_SITE_ALIASES = "write"
+MOTE_ACCESS_WRITES = "enabled"
 VIEWER_BASE_URL = "https://mote.pub"
 MOTE_AUTH_MODE = "cloudflare-access"
 # Production Access application; these identifiers are not credentials.

@@ -114,6 +114,7 @@ export function expectedConfig(component, environment, target = targetFor(enviro
     name: target[component],
     main: 'src/index.ts',
     compatibility_date: targets.compatibilityDate,
+    compatibility_flags: ['nodejs_compat'],
     ...(environment === 'access-test' ? { account_id: targets.accountId } : {}),
     ...(component === 'api' || environment === 'access-test'
       ? { workers_dev: false, preview_urls: false }
@@ -169,6 +170,7 @@ export function validateSourceConfig(raw, component) {
         name: fixture,
         main: 'src/index.ts',
         compatibility_date: targets.compatibilityDate,
+        compatibility_flags: ['nodejs_compat'],
         account_id: '0'.repeat(32),
         workers_dev: false,
         preview_urls: false,
