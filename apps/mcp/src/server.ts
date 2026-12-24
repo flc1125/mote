@@ -1,9 +1,11 @@
+import { localOperation, registerOperationTools } from './operations.js';
 import { registerLocalSiteTools } from './site-project.js';
 import { registerDraftTools } from './drafts.js';
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { z } from 'zod';
 
 import {
+  optionalOperation,
   managementCall,
   managementTools,
   managementToolConfig,
@@ -60,9 +62,11 @@ export function createMoteMcpServer(deps: McpDeps = realDeps): McpServer {
       'or publish_site for a complete static directory. Supply siteId only for an explicit whole-site update. ' +
       'For an explicitly requested private upload, use save_html_draft or save_site_draft. Keep owner previews private. ' +
       'Only promote or discard an explicitly approved draft from list_site_drafts. Never fall back to publishing. ' +
+      'Use one fresh private operationId per approved write. If interrupted, list pending operations and check get_publication_operation. Never retry an uncertain write. A response without operationId cannot be recovered. ' +
       'Use check_site_files before publishing local sites. A local association never authorizes an update. For management of a known ID, read get_publication_settings first and use the confirmed revision. Never republish to change settings. Return the URL to the user and keep it private.',
   });
 
+  registerOperationTools(server, deps);
   registerLocalSiteTools(server, deps);
   registerDraftTools(server, deps);
   for (const tool of managementTools) {
@@ -86,12 +90,14 @@ export function createMoteMcpServer(deps: McpDeps = realDeps): McpServer {
     PUBLISH_MARKDOWN_TOOL_NAME,
     {
       description: PUBLISH_MARKDOWN_TOOL_DESCRIPTION,
-      inputSchema: publishMarkdownInputSchema,
-      outputSchema: publishMarkdownOutputShape,
+      inputSchema: publishMarkdownInputSchema.extend(optionalOperation),
+      outputSchema: { ...publishMarkdownOutputShape, ...optionalOperation },
     },
-    async ({ markdown, name }) => {
+    async ({ markdown, name, operationId }) => {
       try {
-        const result = await publishMarkdown(markdown, name ?? 'document.md', deps);
+        const result = await publishMarkdown(markdown, name ?? 'document.md', deps, undefined, {
+          operationId,
+        });
         return {
           content: [{ type: 'text', text: shareText(result) }],
           structuredContent: result,
@@ -109,6 +115,7 @@ export function createMoteMcpServer(deps: McpDeps = realDeps): McpServer {
         'Publish a local Markdown file as an immutable, unguessable web page and return its shareable URL. ' +
         'Local images referenced by the Markdown are uploaded automatically (deduplicated by content).',
       inputSchema: z.strictObject({
+        ...localOperation,
         path: z
           .string()
           .min(1)
@@ -121,6 +128,7 @@ export function createMoteMcpServer(deps: McpDeps = realDeps): McpServer {
           .describe('Publish without uploading local images (default: false)'),
       }),
       outputSchema: {
+        ...optionalOperation,
         id: z.string().describe('Document ID'),
         url: z.string().describe('Public URL of the published page'),
         markdownBytes: z.number().describe('Size of the Markdown in bytes'),
@@ -128,9 +136,15 @@ export function createMoteMcpServer(deps: McpDeps = realDeps): McpServer {
         totalBytes: z.number().describe('Total bundle size in bytes'),
       },
     },
-    async ({ path, noAssets }) => {
+    async ({ path, noAssets, ...tracking }) => {
       try {
-        const result = await publishMarkdownFile(path, noAssets === true, deps);
+        const result = await publishMarkdownFile(
+          path,
+          noAssets === true,
+          deps,
+          undefined,
+          tracking,
+        );
         return {
           content: [{ type: 'text', text: shareText(result) }],
           structuredContent: result,
@@ -145,12 +159,12 @@ export function createMoteMcpServer(deps: McpDeps = realDeps): McpServer {
     PUBLISH_HTML_TOOL_NAME,
     {
       description: PUBLISH_HTML_TOOL_DESCRIPTION,
-      inputSchema: publishHtmlInputSchema,
-      outputSchema: publishSiteOutputSchema,
+      inputSchema: publishHtmlInputSchema.extend(optionalOperation),
+      outputSchema: publishSiteOutputSchema.extend(optionalOperation),
     },
-    async ({ html, siteId, subdomain }) => {
+    async ({ html, siteId, subdomain, operationId }) => {
       try {
-        return await publishSiteInput({ html, subdomain }, siteId, deps);
+        return await publishSiteInput({ html, subdomain, operationId }, siteId, deps);
       } catch (error) {
         return errorResult(error);
       }
@@ -175,6 +189,7 @@ export function createMoteMcpServer(deps: McpDeps = realDeps): McpServer {
         description:
           description + ' Scripts run as supplied. An explicit siteId replaces the whole site.',
         inputSchema: z.strictObject({
+          ...localOperation,
           path: z
             .string()
             .min(1)
@@ -182,13 +197,13 @@ export function createMoteMcpServer(deps: McpDeps = realDeps): McpServer {
           siteId: siteIdArgument,
           subdomain: subdomainArgument,
         }),
-        outputSchema: publishSiteOutputSchema,
+        outputSchema: publishSiteOutputSchema.extend(optionalOperation),
       },
-      async ({ path, siteId, subdomain }, extra) => {
+      async ({ path, siteId, subdomain, ...tracking }, extra) => {
         try {
           const progressToken = extra._meta?.progressToken;
           return await publishSiteInput(
-            { path, kind, subdomain },
+            { path, kind, subdomain, ...tracking },
             siteId,
             deps,
             async (message) => {
@@ -212,13 +227,15 @@ export function createMoteMcpServer(deps: McpDeps = realDeps): McpServer {
     'publish_markdown_with_access',
     {
       description: 'Publish Markdown text. ' + protectedDescription,
-      inputSchema: protectedMarkdown,
-      outputSchema: { ...publishMarkdownOutputShape, ...receiptShape },
+      inputSchema: protectedMarkdown.extend(optionalOperation),
+      outputSchema: { ...publishMarkdownOutputShape, ...receiptShape, ...optionalOperation },
     },
-    async ({ markdown, name, access }) => {
+    async ({ markdown, name, access, operationId }) => {
       try {
         validateAccess(access);
-        const result = await publishMarkdown(markdown, name ?? 'document.md', deps, access);
+        const result = await publishMarkdown(markdown, name ?? 'document.md', deps, access, {
+          operationId,
+        });
         return { content: [{ type: 'text', text: shareText(result) }], structuredContent: result };
       } catch (error) {
         return errorResult(error);
@@ -230,11 +247,13 @@ export function createMoteMcpServer(deps: McpDeps = realDeps): McpServer {
     {
       description: 'Publish a local Markdown file. ' + protectedDescription,
       inputSchema: z.strictObject({
+        ...localOperation,
         path: z.string().min(1),
         noAssets: z.boolean().optional(),
         access: mcpAccess,
       }),
       outputSchema: {
+        ...optionalOperation,
         ...publishMarkdownOutputShape,
         ...receiptShape,
         markdownBytes: z.number(),
@@ -242,22 +261,22 @@ export function createMoteMcpServer(deps: McpDeps = realDeps): McpServer {
         totalBytes: z.number(),
       },
     },
-    async ({ path, noAssets, access }) => {
+    async ({ path, noAssets, access, ...tracking }) => {
       try {
         validateAccess(access);
-        const result = await publishMarkdownFile(path, !!noAssets, deps, access);
+        const result = await publishMarkdownFile(path, !!noAssets, deps, access, tracking);
         return { content: [{ type: 'text', text: shareText(result) }], structuredContent: result };
       } catch (error) {
         return errorResult(error);
       }
     },
   );
-  const siteOutput = publishSiteOutputSchema.extend(receiptShape);
+  const siteOutput = publishSiteOutputSchema.extend({ ...receiptShape, ...optionalOperation });
   server.registerTool(
     'publish_html_with_access',
     {
       description: 'Publish HTML text. ' + protectedDescription,
-      inputSchema: protectedHtml,
+      inputSchema: protectedHtml.extend(optionalOperation),
       outputSchema: siteOutput,
     },
     async (input) => {
@@ -278,6 +297,7 @@ export function createMoteMcpServer(deps: McpDeps = realDeps): McpServer {
       {
         description: 'Publish a static ' + kind + '. ' + protectedDescription,
         inputSchema: z.strictObject({
+          ...localOperation,
           path: z.string().min(1),
           subdomain: subdomainArgument,
           access: mcpAccess,

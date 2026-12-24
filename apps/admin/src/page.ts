@@ -10,6 +10,7 @@ export function page(
   aliases: AliasPolicy,
   accessWritable = false,
   draftMode: 'off' | 'read' | 'write' = 'off',
+  recoveryMode: 'off' | 'read' | 'write' = 'off',
 ) {
   return `<!doctype html>
 <html lang="zh-CN"><head>
@@ -18,7 +19,7 @@ export function page(
 <title>发布库 · Mote</title>
 <link rel="icon" href="data:image/svg+xml,${encodeURIComponent(ICON_SVG)}">
 <style nonce="${nonce}">${TOKENS_CSS}${BASE_CSS}${styles}</style></head>
-<body data-writable="${writable}" data-aliases="${aliases.writable && writable}" data-drafts="${draftMode}">
+<body data-writable="${writable}" data-aliases="${aliases.writable && writable}" data-drafts="${draftMode}" data-recovery="${recoveryMode}">
 <svg xmlns="http://www.w3.org/2000/svg" width="0" height="0" aria-hidden="true"><defs>
   <g id="i-lock"><rect x="5" y="10" width="14" height="11" rx="3"/><path d="M8 10V7a4 4 0 1 1 8 0v3M12 15v2"/></g>
   <g id="i-doc"><path d="M14 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9l-6-6ZM14 3v6h6M8 12h8M8 16h5"/></g>
@@ -35,6 +36,7 @@ export function page(
     <label class="search">${icon('search', 18)}<input id="query" type="search" autocomplete="off" maxlength="2048" aria-label="搜索发布内容" placeholder="搜索名称、标题、文件名、ID 或链接"><kbd>/</kbd></label>
   </div>
   ${writable ? '' : '<p class="notice">迁移期间仅可查看和复制链接。</p>'}
+  <section id="operations" hidden aria-label="草稿上线核对" aria-live="polite"></section>
   <div class="toolbar">
     <nav class="tabs" aria-label="发布范围"><button data-tab="all" aria-pressed="true">全部</button><button data-tab="favorite" aria-pressed="false">已收藏</button><button data-tab="archived" aria-pressed="false">已归档</button></nav>
     <div class="inline"><label class="filter"><select id="kind" aria-label="内容类型"><option value="all">全部类型</option><option value="document">Markdown</option><option value="site">Site</option></select>${icon('down', 15)}</label>

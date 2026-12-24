@@ -41,6 +41,7 @@ export const realDeps: McpDeps = {
 // Type aliases (not interfaces) so results get implicit index signatures and
 // stay assignable to the MCP SDK's structuredContent: { [x: string]: unknown }.
 export type PublishMarkdownResult = {
+  operationId?: string;
   access?: AccessReceipt['access'];
   generatedPassword?: string;
   id: string;
@@ -53,11 +54,26 @@ export type PublishFileResult = PublishMarkdownResult & {
   totalBytes: number;
 };
 
-export async function publishOptions(deps: McpDeps): Promise<PublishClientOptions> {
+type Tracking = { operationId?: string; projectRoot?: string };
+
+export async function publishOptions(
+  deps: McpDeps,
+  tracking: Tracking = {},
+): Promise<PublishClientOptions> {
   const config = await deps.resolveConfig();
   // This is the same noninteractive path as CLI publish: never opens a browser.
   const auth = await deps.prepareAuth(config);
-  return { apiUrl: config.apiUrl, authMode: auth.mode, headers: auth.headers };
+  return {
+    apiUrl: config.apiUrl,
+    authMode: auth.mode,
+    headers: auth.headers,
+    fetchImpl: deps.fetchImpl,
+    recovery: {
+      configPath: deps.projectConfigPath,
+      projectRoot: tracking.projectRoot,
+      operationId: tracking.operationId,
+    },
+  };
 }
 
 /**
@@ -69,6 +85,7 @@ export async function publishMarkdown(
   name: string,
   deps: McpDeps,
   access?: PublishClientOptions['access'],
+  tracking?: Tracking,
 ): Promise<PublishMarkdownResult> {
   const markdownBytes = new TextEncoder().encode(markdown);
   if (markdownBytes.length > MAX_MARKDOWN_BYTES) {
@@ -77,7 +94,7 @@ export async function publishMarkdown(
     );
   }
 
-  const options = await publishOptions(deps);
+  const options = await publishOptions(deps, tracking);
   if (access) options.access = access;
   const bundle: Bundle = {
     entryName: name,
@@ -98,8 +115,9 @@ export async function publishMarkdownFile(
   noAssets: boolean,
   deps: McpDeps,
   access?: PublishClientOptions['access'],
+  tracking?: Tracking,
 ): Promise<PublishFileResult> {
-  const options = await publishOptions(deps);
+  const options = await publishOptions(deps, tracking);
   if (access) options.access = access;
   const bundle = await deps.buildBundle(path, { noAssets });
   const result = await deps.publishBundle(options, bundle);
@@ -128,14 +146,14 @@ export function htmlBundle(html: string): SiteBundle {
 }
 
 export async function publishSiteInput(
-  input: SiteInput & { subdomain?: string; access?: PublishClientOptions['access'] },
+  input: SiteInput & Tracking & { subdomain?: string; access?: PublishClientOptions['access'] },
   siteId: string | undefined,
   deps: McpDeps,
   report?: (message: string) => Promise<void>,
 ) {
   if (input.subdomain !== undefined && siteId !== undefined)
     throw new Error('subdomain and siteId are mutually exclusive');
-  const options = await publishOptions(deps);
+  const options = await publishOptions(deps, input);
   if (input.access) options.access = input.access;
   const bundle =
     'html' in input ? htmlBundle(input.html) : await deps.buildSiteBundle(input.path, input.kind);

@@ -74,6 +74,17 @@ export function draftVars(storage, preview = false) {
   };
 }
 
+export function recoveryVars(storage) {
+  const { recovery = 'off' } = storage;
+  assert(['off', 'read', 'write'].includes(recovery), 'Unknown publication recovery mode');
+  if (recovery === 'off') return {};
+  assert(
+    storage.api === 'managed' && storage.viewer === 'managed',
+    'Publication recovery requires managed storage',
+  );
+  return { MOTE_PUBLICATION_RECOVERY: recovery };
+}
+
 export function accessVars(storage) {
   const writes = storage.accessWrites ?? false;
   assert(typeof writes === 'boolean', 'Explicit publication access switch required');
@@ -116,6 +127,7 @@ export function expectedConfig(component, environment, target = targetFor(enviro
     );
   }
   const access = accessVars(storage);
+  const recovery = recoveryVars(storage);
   const management = storage.management ?? 'off';
   assert(['off', 'read', 'write'].includes(management), 'Unknown owner management mode');
   assert(
@@ -162,7 +174,9 @@ export function expectedConfig(component, environment, target = targetFor(enviro
     ...(component === 'viewer'
       ? { cache: { enabled: !useCatalog }, vars: { MOTE_STORAGE_MODE: mode } }
       : {
+          ...(recovery.MOTE_PUBLICATION_RECOVERY ? { triggers: { crons: ['*/5 * * * *'] } } : {}),
           vars: {
+            ...recovery,
             MOTE_STORAGE_MODE: mode,
             ...(storage.sites ? { MOTE_SITE_DOMAIN: target.hostname } : {}),
             ...aliasVars(storage),
@@ -230,6 +244,8 @@ export function validateSourceConfig(raw, component) {
   // Bindings are not inherited by Wrangler environments.
   const inherited = { ...base };
   delete inherited.d1_databases;
+  // API schedules are configured independently for each environment.
+  delete inherited.triggers;
   assert(
     isDeepStrictEqual(
       { ...inherited, ...environments['access-test'] },

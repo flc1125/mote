@@ -1,6 +1,6 @@
 ---
 name: mote
-description: Publish Markdown, HTML or static builds with Mote, check static files offline, link a project, save or promote private Site drafts, update a Site at the same URL, or manage an existing Mote link. 用于 Mote 离线检查、项目关联、Site 草稿预览与上线、分享文档或站点、同址更新、子域名、密码、读者会话与有效期管理。仅编辑、构建或本地预览时不发布。
+description: Publish Markdown, HTML or static builds with Mote, check static files offline, link a project, save or promote private Site drafts, update a Site at the same URL, recover a publication after a lost response, or manage an existing Mote link. 用于 Mote 离线检查、项目关联、Site 草稿预览与上线、断线后核对发布结果、分享文档或站点、同址更新、子域名、密码、读者会话与有效期管理。仅编辑、构建或本地预览时不发布。
 ---
 
 # Mote 发布与链接管理
@@ -18,6 +18,7 @@ description: Publish Markdown, HTML or static builds with Mote, check static fil
 | 给已有站点保存线上草稿                 | 本人核对站点和成品后单独上传，给出本人预览入口和仍在线的版本，到此停下                                    |
 | 查看、上线或丢弃草稿                   | 读取该站草稿，核对选定快照、修订号和访问状态。只有明确要求才上线或丢弃，无需再上传                        |
 | 记住本地项目对应的站点、查看或解除关联 | 核对项目根和目标，只操作本地关联，不上传或修改线上站点                                                    |
+| 核对上次发布是否完成、找回丢失的回执   | 查原操作编号，区分当时提交的版本与当前线上版本。只查询，不上传                                            |
 | 只改别名、密码、读者会话或期限         | 按实例、内容类型和 ID 读设置，无需源码、构建或上传                                                        |
 | 查看历史版本、回滚、停用、恢复或删除   | 引导本人使用该实例的 Admin，不能用重新发布代替                                                            |
 
@@ -33,13 +34,14 @@ description: Publish Markdown, HTML or static builds with Mote, check static fil
 - [密码与有效期](references/access-control.md) 区分新建、修改、锁定和生成密码。
 - [工具与登录](references/authentication.md) 用于选择实例、识别可用能力、排查本地或远程授权。
 - [预览、验收与交付](references/verification.md) 用于本地预览和每次线上操作后的核实。
+- [发布结果查询与中断恢复](references/recovery.md) 用于写入前保存编号，断线后找回这次提交的结果。
 - [失败处理](references/troubleshooting.md) 用于缺少资源、授权失败、冲突、结果未知或部分成功。
 
 ## 执行边界
 
-1. 使用指定或已配置的 Mote 实例。按需检查 CLI 帮助或 MCP 的 `tools/list` 与参数。远程 MCP 只收文本，本地文件或目录用本地 MCP 或 CLI。每次发布选一个入口，提交一次。
+1. 使用指定或已配置的 Mote 实例。按需检查 CLI 帮助或 MCP 的 `tools/list` 与参数。远程 MCP 只收文本，本地文件或目录用本地 MCP 或 CLI。每次发布选一个入口，提交一次。支持结果查询时，提交前按恢复指引保留独立的操作编号，远程 MCP 尤需提前保存。
 2. 默认持有链接即可阅读，Site 会执行 JavaScript。上传本地 Site 前优先用 `mote site check` 或 `check_site_files`，核对 `ok` 和问题清单。只在客户端缺少检查能力时手动检查。发现凭据、私有数据或缺失的必需文件时先停下。不要上传未经检查的源码目录。
 3. 新建时一次提交用户要求的全部保护。不得省略条件改发公开链接。自选密码由本人私下输入。仅在本人明确同意密码进入对话和工具历史后才用 MCP 生成，单独交付一次。
 4. 只有明确要求同址更新或保存线上草稿才带核实的站点 ID 上传。草稿只能用专用命令或工具，缺少能力就停下。项目关联只提供候选目标，通过它找回目标时还要核对同实例线上设置。不能失败后改为新建。管理写入先核对 `actions`，逐步使用最新 `revision`，非交互 CLI 带 `--if-revision <n> --yes --json`。先加保护，再改名或续期。
 5. 核对 CLI JSON 或 MCP `structuredContent`。草稿按 `status` 区分本人预览、上线和丢弃。只有正式发布成功才优先交付 `customUrl`，否则用 `url`，原样给一次。Site 附 ID 与版本，说明读者限制、带时区的截止时间和实际验证范围。不要把私密链接发到日志、提交或第三方服务。
-6. 收到冲突、断线或结果不明时停止写入，只做只读核对。已成功但页面检查失败时保留回执并说明问题。两种情况都不自动重发、回滚或切换身份。
+6. 收到冲突、断线或结果不明时停止写入，优先按原编号只读查询。已成功但页面检查失败时保留回执并说明问题。两种情况都不自动重发、回滚或切换身份。

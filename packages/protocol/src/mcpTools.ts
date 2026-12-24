@@ -19,7 +19,27 @@ export function mcpMessageLimit(sites: boolean): number {
   return 6 * (sites ? MAX_SITE_FILE_BYTES : MAX_MARKDOWN_BYTES) + 64 * 1024;
 }
 
+// Inspect extension fields before an SDK can silently drop a misplaced ID.
+// Only decoded JSON is passed here. Avoid recursion on deeply nested metadata.
+export function hasOperationId(value: unknown) {
+  const remaining = [value];
+  while (remaining.length) {
+    const item = remaining.pop();
+    if (!item || typeof item !== 'object') continue;
+    if (Object.hasOwn(item, 'operationId')) return true;
+    for (const child of Object.values(item)) {
+      if (child && typeof child === 'object') remaining.push(child);
+    }
+  }
+  return false;
+}
+
 export function misplacedSiteArgument(params: Record<string, unknown>) {
+  if (
+    Object.hasOwn(params, 'operationId') ||
+    Object.keys(params).some((field) => field !== 'arguments' && hasOperationId(params[field]))
+  )
+    return 'operationId belongs in arguments';
   if (
     [
       'draft',

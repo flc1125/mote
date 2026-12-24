@@ -20,12 +20,14 @@ import {
 
 import {
   activateDocument,
+  checkOperationWrite,
   prepareAccess,
   documentRoot,
   isCommitted,
   reserveDocument,
   type CatalogDatabase,
   type Layout,
+  type OperationLease,
   type PublicationActor,
 } from '@mote/storage';
 
@@ -75,6 +77,8 @@ export async function takeAccess(form: FormData, enabled: boolean, update = fals
     throw invalid();
   }
   if (!value || typeof value !== 'object') throw invalid();
+  if (form.has('operationId') || 'operationId' in value)
+    throw new PublishError(ErrorCode.MalformedRequest, 'unexpected operation ID');
   if (form.has('draft') || form.has('drafts') || 'draft' in value || 'drafts' in value)
     throw new PublishError(ErrorCode.MalformedRequest, 'drafts require the Site draft endpoint');
   if (accessFields.some((k) => k !== 'access' && k in value)) throw invalid();
@@ -251,14 +255,17 @@ export async function commitBundle(
   bundle: PreparedBundle,
   layout: Layout = 'legacy',
   createdAt = new Date().toISOString(),
+  operation?: OperationLease,
 ): Promise<void> {
   const root = documentRoot(layout, bundle.id);
   for (const asset of bundle.assets) {
+    checkOperationWrite(operation);
     await bucket.put(`${root}/assets/${asset.id}`, asset.bytes, {
       httpMetadata: { contentType: asset.contentType },
     });
   }
 
+  checkOperationWrite(operation);
   await bucket.put(`${root}/document.md`, bundle.markdownBytes);
 
   const manifest: DocumentManifest = {
@@ -279,6 +286,7 @@ export async function commitBundle(
     })),
   };
 
+  checkOperationWrite(operation);
   await bucket.put(`${root}/manifest.json`, JSON.stringify(manifest));
 }
 
@@ -288,6 +296,7 @@ export async function publishDocument(
   bucket: R2Bucket,
   target: PublishTarget,
   source: 'rest' | 'mcp-http',
+  operation?: OperationLease,
 ) {
   const access = await takeAccess(form, target.mode === 'managed' && !!target.accessEnabled);
   const bundle: PreparedBundle & AccessReceipt = await prepareBundle(form, bucket);
@@ -316,11 +325,27 @@ export async function publishDocument(
   try {
     for (let attempt = 0; attempt < MAX_ID_GENERATION_ATTEMPTS; attempt++) {
       if (attempt > 0) bundle.id = await allocateDocumentId(bucket);
-      if (!(await reserveDocument(db, operationId, actor, source, { ...metadata, id: bundle.id })))
+      if (
+        !(await reserveDocument(
+          db,
+          operationId,
+          actor,
+          source,
+          { ...metadata, id: bundle.id },
+          operation,
+        ))
+      )
         continue;
-      await commitBundle(bucket, bundle, 'managed', metadata.createdAt);
-      Object.assign(bundle, await activateDocument(db, operationId, actor.spaceId, access));
-      console.log(JSON.stringify({ ...stats, operationId }));
+      await commitBundle(bucket, bundle, 'managed', metadata.createdAt, operation);
+      Object.assign(
+        bundle,
+        await activateDocument(db, operationId, actor.spaceId, access, operation),
+      );
+      console.log(
+        JSON.stringify(
+          operation ? { event: 'publish', source, operationId } : { ...stats, operationId },
+        ),
+      );
       return bundle;
     }
   } catch {

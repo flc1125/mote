@@ -1,5 +1,5 @@
 import type { SiteBundle } from './site-bundle.js';
-import { isSiteId, siteAlias } from '@mote/core';
+import { isDocumentId, isSiteId, siteAlias } from '@mote/core';
 import {
   validateAccess,
   verifyReceipt,
@@ -9,6 +9,7 @@ import {
   isSitePublishResult,
 } from '@mote/protocol';
 
+import { beginOperation } from './operation-client.js';
 import type { Bundle } from './bundle.js';
 import { CliError } from './errors.js';
 import { apiOrigin } from './auth/urls.js';
@@ -19,6 +20,7 @@ export interface PublicationAccess {
   expiresIn?: string;
 }
 interface Receipt {
+  operationId?: string;
   access?: { mode: 'link' | 'pending' | 'password'; expiresAt: string | null };
   generatedPassword?: string;
 }
@@ -55,6 +57,13 @@ export interface PublishClientOptions {
   token?: string;
   headers?: Record<string, string>;
   authMode?: 'token' | 'oauth' | 'service';
+  /** @internal The CLI and stdio server opt in after validating local input. */
+  recovery?: {
+    configPath?: string;
+    projectRoot?: string;
+    operationId?: string;
+    warn?: (message: string) => void;
+  };
   /** fetch override, for tests. */
   fetchImpl?: typeof fetch;
 }
@@ -84,12 +93,22 @@ export async function publishBundle(
       }),
     );
   }
-  const response = await upload(options, PUBLISH_PATH, form);
+  const operation = await beginOperation(options, { action: 'create-document' });
+  const response = await upload(options, PUBLISH_PATH, form, operation);
   try {
-    const result = (await response.json()) as PublishResponse;
+    const raw: unknown = await response.json();
+    const result = (operation ? operation.unwrap(raw) : raw) as PublishResponse;
+    if (
+      operation &&
+      (Object.keys(result).some(
+        (key) => !['id', 'url', 'access', 'generatedPassword'].includes(key),
+      ) ||
+        result.url !== apiOrigin(options.apiUrl) + '/' + result.id)
+    )
+      throw new Error();
     const url = new URL(result.url);
     if (
-      !/^[A-Za-z0-9_-]{16}$/.test(result.id) ||
+      !isDocumentId(result.id) ||
       !['https:', 'http:'].includes(url.protocol) ||
       url.username ||
       url.password ||
@@ -97,7 +116,8 @@ export async function publishBundle(
       url.hash
     )
       throw new Error();
-    return { id: result.id, url: result.url, ...receipt(result, options, started) };
+    const confirmed = { id: result.id, url: result.url, ...receipt(result, options, started) };
+    return operation ? operation.complete(confirmed) : confirmed;
   } catch {
     throw new CliError('invalid publish response; outcome unknown, upload was not retried');
   }
@@ -138,11 +158,30 @@ export async function publishSite(
   const started = attachManifest(form, { ...bundle.manifest, subdomain: label }, options);
   appendSiteFiles(form, bundle);
   const path = siteId === undefined ? SITE_PUBLISH_PATH : siteDeploymentPath(siteId);
-  const response = await upload(options, path, form, Boolean(label));
+  const operation = await beginOperation(options, {
+    action: siteId ? 'deploy-site' : 'create-site',
+    id: siteId,
+  });
+  const response = await upload(options, path, form, operation, Boolean(label));
   try {
-    const result: unknown = await response.json();
+    const raw: unknown = await response.json();
+    const result: unknown = operation ? operation.unwrap(raw) : raw;
     if (
       !isSitePublishResult(result) ||
+      (operation &&
+        (Object.keys(result).some(
+          (key) =>
+            ![
+              'siteId',
+              'url',
+              'deploymentId',
+              'version',
+              'customUrl',
+              'access',
+              'generatedPassword',
+            ].includes(key),
+        ) ||
+          result.url !== 'https://' + result.siteId + '.' + new URL(options.apiUrl).hostname)) ||
       (siteId === undefined ? result.version !== 1 : result.siteId !== siteId || result.version < 2)
     )
       throw new Error();
@@ -156,7 +195,7 @@ export async function publishSite(
       new URL(url).hostname !== result.siteId + '.' + new URL(options.apiUrl).hostname
     )
       throw new Error();
-    return {
+    const confirmed = {
       ...receipt(result, options, started),
       siteId: result.siteId,
       url,
@@ -164,6 +203,7 @@ export async function publishSite(
       version,
       ...(customUrl ? { customUrl } : {}),
     };
+    return operation ? operation.complete(confirmed) : confirmed;
   } catch {
     throw new CliError(
       'invalid site response; outcome unknown, upload was not retried' +
@@ -176,6 +216,7 @@ async function upload(
   options: PublishClientOptions,
   path: string,
   form: FormData,
+  operation: Awaited<ReturnType<typeof beginOperation>>,
   requestingAlias = false,
 ): Promise<Response> {
   const fetchImpl = options.fetchImpl ?? fetch;
@@ -183,13 +224,16 @@ async function upload(
     options.apiUrl,
     options.authMode === 'oauth' || options.authMode === 'service',
   );
-  const url = `${api}${path}`;
+  const url = api + (operation?.path ?? path);
 
   let response: Response;
   try {
     response = await fetchImpl(url, {
       method: 'POST',
-      headers: options.headers ?? { Authorization: `Bearer ${options.token ?? ''}` },
+      headers: {
+        ...(options.headers ?? { Authorization: `Bearer ${options.token ?? ''}` }),
+        ...operation?.headers,
+      },
       body: form,
       redirect: 'error',
       signal: AbortSignal.timeout(60000),
@@ -199,6 +243,27 @@ async function upload(
   }
 
   if (response.status !== 201) {
+    if (operation) {
+      const raw: unknown = await response.json().catch(() => null);
+      const rejection = await operation.reject(response.status, raw);
+      if (rejection) {
+        if (requestingAlias && rejection === 'CONFLICT')
+          throw new CliError('HTTP 409: subdomain unavailable. No site was created.');
+        throw new CliError(
+          'HTTP ' +
+            response.status +
+            ' (' +
+            rejection +
+            '). Publication rejected. Nothing was committed.',
+        );
+      }
+      if (response.status !== 401)
+        throw new CliError(
+          'HTTP ' +
+            response.status +
+            '. Check the original operation and pending records before proceeding. Upload was not retried.',
+        );
+    }
     // Never echo untrusted server errors that may reflect authentication headers.
     if (response.status === 401)
       throw new CliError(

@@ -57,6 +57,7 @@ globalThis.fetch = async (input,init={})=>{
  const headers=new Headers(init.headers);
  const user=headers.get('Authorization')==='Bearer new-access';
  const service=headers.get('CF-Access-Client-Id')==='machine.access'&&headers.get('CF-Access-Client-Secret')==='machine-secret'&&!headers.has('Authorization');
+ if(url===${JSON.stringify(api + '/api/v1/operations')})return json({mode:'off',actions:[],retentionDays:30});
  if(url===${JSON.stringify(api + '/api/auth/session')})return json({authenticated:true,publisher:{kind:'user',subject:'user-1'}});
  if(url===${JSON.stringify(api + '/api/v1/management')}){
    const args=JSON.parse(init.body);
@@ -152,10 +153,13 @@ async function connect(extra: Record<string, string> = {}) {
     'check_site_subdomain',
     'clear_publication_expiry',
     'discard_site_draft',
+    'get_publication_operation',
     'get_publication_settings',
     'get_site_link',
     'link_site',
+    'list_pending_publication_operations',
     'list_site_drafts',
+    'new_publication_operation_id',
     'promote_site_draft',
     'publish_html',
     'publish_html_file',
@@ -339,6 +343,20 @@ it('keeps the stdio connection open for a full-size HTML payload and its JSON en
 
 it('rejects misplaced Site options before publication', async () => {
   const { client } = await connect(machine);
+  const misplacedOperation = {
+    name: 'publish_html',
+    arguments: { html: 'update' },
+    operationId: 'e22a7830-463b-4907-84a3-688966042044',
+  };
+  await expect(client.callTool(misplacedOperation)).rejects.toThrow(
+    'operationId belongs in arguments',
+  );
+  const misplacedMeta = {
+    name: 'publish_html',
+    arguments: { html: 'update' },
+    _meta: { operationId: misplacedOperation.operationId },
+  };
+  await expect(client.callTool(misplacedMeta)).rejects.toThrow('operationId belongs in arguments');
   const misplaced = { name: 'publish_html', arguments: { html: 'update' }, siteId: 'a'.repeat(20) };
   await expect(client.callTool(misplaced)).rejects.toThrow('siteId belongs in arguments');
   const alias = { name: 'publish_html', arguments: { html: 'create' }, subdomain: 'weekly' };

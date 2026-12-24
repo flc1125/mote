@@ -1,9 +1,12 @@
 import { isAbsolute } from 'node:path';
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { z } from 'zod';
-import { requestDraft } from '@mote/cli';
+import { localOperation } from './operations.js';
+import { requestDraft, OperationError } from '@mote/cli';
 import {
   draftCall,
+  optionalOperation,
+  trackedTool,
   draftSummary,
   draftToolConfig,
   draftTools,
@@ -14,18 +17,19 @@ import {
 } from '@mote/protocol';
 import { htmlBundle, publishOptions, type McpDeps } from './tools.js';
 
-type Save = { siteId: string } & ({ html: string } | { path: string });
+type Tracking = { operationId?: string; projectRoot?: string };
+type Save = Tracking & { siteId: string } & ({ html: string } | { path: string });
 
 export function registerDraftTools(server: McpServer, deps: McpDeps) {
-  async function execute(input: Save | DraftRequest | null) {
+  async function execute(input: Save | DraftRequest | null, tracking?: Tracking) {
     try {
       if (!input) throw new ManagementError('INVALID_ARGUMENT');
-      const options = await publishOptions(deps).catch(() => {
+      const options = await publishOptions(deps, 'action' in input ? tracking : input).catch(() => {
         throw new ManagementError('UNAUTHORIZED');
       });
       if (options.authMode !== 'oauth') throw new ManagementError('FORBIDDEN');
       const result = await requestDraft(
-        { ...options, fetchImpl: deps.fetchImpl },
+        options,
         'action' in input
           ? input
           : {
@@ -40,6 +44,11 @@ export function registerDraftTools(server: McpServer, deps: McpDeps) {
         structuredContent: result,
       };
     } catch (error) {
+      if (error instanceof OperationError)
+        return {
+          isError: true as const,
+          content: [{ type: 'text' as const, text: error.code + ' ' + error.message }],
+        };
       // Never return local paths, source HTML or reflected server bodies to the tool caller.
       return managementErrorResult(
         error instanceof ManagementError ? error : new ManagementError('INVALID_ARGUMENT'),
@@ -47,7 +56,15 @@ export function registerDraftTools(server: McpServer, deps: McpDeps) {
     }
   }
 
-  server.registerTool(saveHtmlDraftTool.name, saveHtmlDraftTool, execute);
+  server.registerTool(
+    saveHtmlDraftTool.name,
+    {
+      ...saveHtmlDraftTool,
+      inputSchema: saveHtmlDraftTool.inputSchema.extend(optionalOperation),
+      outputSchema: saveHtmlDraftTool.outputSchema.extend(optionalOperation),
+    },
+    (args) => execute(args),
+  );
   server.registerTool(
     'save_site_draft',
     {
@@ -55,14 +72,20 @@ export function registerDraftTools(server: McpServer, deps: McpDeps) {
         'Upload one absolute HTML file or build directory as a private draft for a known Site, only on explicit request. A single file excludes siblings. Promotion replaces the whole Site.',
       annotations: saveHtmlDraftTool.annotations,
       inputSchema: z.strictObject({
+        ...localOperation,
         siteId: saveHtmlDraftTool.inputSchema.shape.siteId,
         path: z.string().min(1).refine(isAbsolute, 'Supply an absolute local path'),
       }),
-      outputSchema: saveHtmlDraftTool.outputSchema,
+      outputSchema: saveHtmlDraftTool.outputSchema.extend(optionalOperation),
     },
-    execute,
+    (args) => execute(args),
   );
   for (const tool of draftTools) {
-    server.registerTool(tool.name, draftToolConfig(tool), (args) => execute(draftCall(tool, args)));
+    const config = draftToolConfig(tool);
+    if (tool.action === 'promote-draft') {
+      server.registerTool(tool.name, trackedTool(config), ({ operationId, ...args }) =>
+        execute(draftCall(tool, args), { operationId: operationId as string | undefined }),
+      );
+    } else server.registerTool(tool.name, config, (args) => execute(draftCall(tool, args)));
   }
 }

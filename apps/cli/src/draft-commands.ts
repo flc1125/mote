@@ -1,6 +1,8 @@
 import { parseArgs, type ParseArgsOptionsConfig } from 'node:util';
 import { isSiteId } from '@mote/core';
 import { draftSummary, ManagementError, type DraftList } from '@mote/protocol';
+import { recoveryOptions } from './operation-commands.js';
+import { OperationError } from './operation-client.js';
 import { requestDraft } from './draft-client.js';
 import { confirm, managementFailure, managementOptions, ManagementPromptError } from './manage.js';
 import type { CliIO, RunDeps } from './run.js';
@@ -18,6 +20,8 @@ Review the selected draft and revision before confirming. For non-interactive
 promotion or discard, also supply --if-revision <r> --yes --json.`;
 
 interface Options {
+  project?: string;
+  'operation-id'?: string;
   api?: string;
   'auth-mode'?: string;
   json?: boolean;
@@ -107,6 +111,7 @@ async function execute(
 ) {
   const [group, action, id] = parts;
   const allowed = ['json', 'api', 'auth-mode'];
+  if (values.draft || action === 'promote') allowed.push('operation-id', 'project');
   if (values.draft) allowed.push('draft', 'site', 'verbose');
   else if (action === 'drafts') allowed.push('before');
   else allowed.push('version', 'if-revision', 'yes');
@@ -134,7 +139,10 @@ async function execute(
       );
       for (const path of bundle.excluded) io.stderr('Excluded: ' + terminalText(path));
     }
-    return requestDraft(options, { action: 'save-draft', id: siteId, bundle });
+    return requestDraft(
+      { ...options, recovery: recoveryOptions(values, io, deps) },
+      { action: 'save-draft', id: siteId, bundle },
+    );
   }
 
   if (group !== 'site' || parts.length !== 3 || !isSiteId(id)) invalid();
@@ -200,7 +208,7 @@ async function execute(
       deploymentId: item.deploymentId,
     } as const;
     return requestDraft(
-      options,
+      action === 'promote' ? { ...options, recovery: recoveryOptions(values, io, deps) } : options,
       action === 'promote'
         ? { ...target, action: 'promote-draft' }
         : { ...target, action: 'discard-draft', confirmDeploymentId: item.deploymentId },
@@ -227,7 +235,10 @@ export async function runDraft(
       }
       if (result.nextBefore) lines.push('Next page: --before ' + result.nextBefore);
       io.stdout(lines.join('\n'));
-    } else io.stdout(draftSummary(result));
+    } else
+      io.stdout(
+        draftSummary(result) + (result.operationId ? '\nOperation: ' + result.operationId : ''),
+      );
     return 0;
   } catch (error) {
     if (
@@ -239,6 +250,11 @@ export async function runDraft(
         error instanceof SiteBundleError
           ? terminalText(error.message)
           : 'Use mote <html-file | directory> --site <site-id> --draft. Omit subdomain, password and expiration options.';
+      io.stderr(values.json ? JSON.stringify({ error: { code, message } }) : 'error: ' + message);
+      return 1;
+    }
+    if (error instanceof OperationError) {
+      const { code, message } = error;
       io.stderr(values.json ? JSON.stringify({ error: { code, message } }) : 'error: ' + message);
       return 1;
     }

@@ -1,5 +1,11 @@
 import { aliasHostname, siteAlias, isSiteId } from '@mote/core';
-import { InvalidAccess, ManagementError } from '@mote/protocol';
+import {
+  InvalidAccess,
+  MANAGEMENT_BYTES,
+  ManagementError,
+  operationMode,
+  OPERATION_HEADER,
+} from '@mote/protocol';
 import {
   setPublicationAccess,
   type PolicyChange,
@@ -20,9 +26,10 @@ import { manageAccess } from './lifecycle.js';
 import { siteVersions, deleteVersion, retryVersion, rollbackVersion } from './versions.js';
 import { page } from './page.js';
 import { draftAction, draftError, draftPreview, draftScope } from './drafts.js';
+import { adminOperation } from './operations.js';
 import { json, privateHeaders } from './headers.js';
 
-async function readInput(request: Request): Promise<Input> {
+async function readInput(request: Request, limit = 32768): Promise<Input> {
   if (
     request.headers.get('Content-Type')?.split(';')[0]?.trim().toLowerCase() !==
       'application/json' ||
@@ -30,7 +37,7 @@ async function readInput(request: Request): Promise<Input> {
   )
     throw new InvalidRequest();
   const reader = request.body.getReader();
-  const buffer = new Uint8Array(32768);
+  const buffer = new Uint8Array(limit);
   let length = 0;
   while (true) {
     const { done, value } = await reader.read();
@@ -65,6 +72,7 @@ export function createAdminWorker(keys?: KeyResolver) {
         if (!env.CATALOG || !env.DOCUMENTS) return json(503);
         const { pathname, search } = new URL(request.url);
         const drafts = draftScope(env, owner);
+        const recovery = drafts ? operationMode(env.MOTE_PUBLICATION_RECOVERY) : 'off';
         if (pathname === '/draft-preview')
           return drafts && !search ? await draftPreview(request, owner, drafts) : json(404);
         if (pathname === '/' && request.method === 'GET') {
@@ -77,6 +85,7 @@ export function createAdminWorker(keys?: KeyResolver) {
               owner.aliases,
               owner.accessWritable,
               drafts ? (drafts.writable ? 'write' : 'read') : 'off',
+              recovery,
             ),
             {
               headers: {
@@ -89,11 +98,16 @@ export function createAdminWorker(keys?: KeyResolver) {
         }
         if (request.method !== 'POST') return json(404);
         if (!(await owner.allowsPost())) return json(403);
-        if (
-          ['/api/sites/drafts', '/api/sites/preview-lookup', '/api/sites/retry-draft'].includes(
-            pathname,
-          )
-        ) {
+        if (request.headers.has(OPERATION_HEADER)) return json(400);
+        if (pathname === '/api/operations' || pathname === '/api/sites/drafts') {
+          if (!drafts || search || (pathname === '/api/operations' && recovery === 'off'))
+            return json(404);
+          const input = await readInput(request, MANAGEMENT_BYTES);
+          if (pathname === '/api/sites/drafts' && !('operationId' in input))
+            return await draftAction(drafts, pathname, input);
+          return await adminOperation(owner, drafts, recovery, pathname, input);
+        }
+        if (['/api/sites/preview-lookup', '/api/sites/retry-draft'].includes(pathname)) {
           if (!drafts || search) return json(404);
           return await draftAction(drafts, pathname, await readInput(request));
         }

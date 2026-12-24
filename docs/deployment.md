@@ -137,6 +137,18 @@ Drafts are off by default. The following steps require independent review for ea
 4. Use a disposable draft pre-seeded for the test owner in isolated test storage (both the D1 catalog and R2 objects). Keep draft mode at `read` and leave production disabled. In a real HTTPS browser, verify owner lookup, preview handoff, anonymous denial for HTML, HEAD and assets, and withdrawal after disabling the test Site. Only after separate approval for the test environment, enable `write` for Admin and API via the shared draft mode. API changes also need write access in owner management. Verify two drafts against an unchanged live address, promotion without a second upload, stale rejection, discard and cleanup.
 5. To suspend new changes, return draft mode to `read` on the writers. Admin can finish an already authorized cleanup. To revoke previews, also disable drafts on Site. Keep compatible writers and cleanup code until no drafts or jobs remain. Never downgrade to code that misses live changes or in-flight draft writes.
 
+## Publication recovery
+
+Recovery is off by default. Keep test and production approvals separate. No reader Worker needs the new flag.
+
+1. Deploy compatible code with recovery off. Back up D1, rehearse restoration and apply [0008](../packages/storage/migrations/0008_publication_requests.sql) after 0007. Verify the existing document and Site paths before enabling tracking. No R2 backfill is needed.
+2. Review Access coverage for both `/api/v1/operations` and `/api/v1/operations/*` on the existing API application. Keep the same publisher mapping, OAuth and management subject. Verify the exact HTTPS origin against `VIEWER_BASE_URL`. Admin uses its own existing Access application. Retain protection for `/api/mcp`.
+3. In that environment's `storage` in `scripts/workers/targets.json`, set `recovery` to `read`. Mirror it as `MOTE_PUBLICATION_RECOVERY` in the API Wrangler vars. Configure `crons = ["*/5 * * * *"]` under the corresponding API `[triggers]` or `[env.access-test.triggers]`. Verify the effective trigger in each environment. Rebuild the managed Admin configuration if using drafts. Validate the capabilities response and confirm tracked writes are rejected.
+4. After approval set both mode values to `write`. Use an approved fixture to interrupt the response and confirm that status returns one receipt. Check reuse, identity isolation, later versions and withdrawal. For [drafts](#private-site-drafts), also verify the owner can reload Admin and check a promotion without posting it again.
+5. Monitor scheduled runs, unresolved leases, cleanup backlog and D1 growth. Allow 8 in-flight operations per principal and 64 per space, 30 and 300 failed operations per hour, and 60 and 600 status queries per minute respectively. Each pass reconciles up to 10 expired leases and processes up to 10 cleanup jobs. The lease lasts 15 minutes. Cleanup starts at least 15 minutes after both failure confirmation and lease expiry. It checks the prefix again at least 15 minutes after emptying it. Any late objects restart the wait. This assumes in-flight puts finish before the last check. Investigate orphaned objects if storage interruptions exceed that window. Investigate fenced tasks with inconsistent evidence manually. Never force a replay.
+
+To roll back, return both switches to `read`. Keep the scheduled handler, Access routes, required draft read permissions and compatible code available until pending work drains and the last 30-day window has elapsed. Check cleanup and expiry processing before disabling the trigger. Keep the digest reservations and migration in place.
+
 ## Markdown release checklist
 
 Use this checklist for changes to Markdown syntax or reading interactions. Keep

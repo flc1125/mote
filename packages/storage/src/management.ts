@@ -1,5 +1,5 @@
 import { isDocumentId, isSiteId } from '@mote/core';
-import { advanceSiteChange, type CatalogDatabase } from './catalog.js';
+import { advanceSiteChange, hasPublicationRequests, type CatalogDatabase } from './catalog.js';
 
 export type Target = ({ kind?: 'document' } | { kind: 'site'; domain: string }) & {
   id: string;
@@ -93,6 +93,27 @@ export async function mutatePublication(
     );
   const required = writes.length;
   if (additional) writes.push(...additional(operationId));
+  // Withdraw a receipt as soon as deletion is authorized. R2 cleanup can
+  // finish much later. Existing installations may predate recovery support.
+  if (cleanup && (await hasPublicationRequests(db))) {
+    const affected = `status='committed' AND publication_id=(SELECT publication_id FROM operations WHERE operation_id=?)
+      ${deploymentId ? 'AND version=(SELECT version FROM deployments WHERE site_id=? AND deployment_id=?)' : ''}`;
+    const args = deploymentId ? [operationId, id, deploymentId] : [operationId];
+    writes.push(
+      db
+        .prepare(
+          `UPDATE publication_requests SET audit_id=NULL,publication_id=NULL,expected_revision=NULL,
+        version=NULL,base_version=NULL,access_mode=NULL,expires_at=NULL,generated=NULL WHERE ${affected}`,
+        )
+        .bind(...args),
+      db
+        .prepare(
+          `INSERT INTO publication_requests(digest) SELECT NULL
+        WHERE EXISTS(SELECT 1 FROM publication_requests WHERE ${affected})`,
+        )
+        .bind(...args),
+    );
+  }
   // Zero matching rows do not abort D1. Force a constraint violation on a
   // partial mutation so neither revocation nor a stray job can be committed.
   writes.push(

@@ -21,6 +21,7 @@ import {
   updateSite,
   type CatalogDatabase,
   type DraftScope,
+  type OperationLease,
   type PublicationActor,
   type PreparedSiteFile,
 } from '@mote/storage';
@@ -189,6 +190,7 @@ export async function publishSiteRequest(
   input: Request | { html: string; beforeRead: number; subdomain?: string; access?: unknown },
   { bucket, db, actor, domain, aliases, accessEnabled }: SitePublisher,
   siteId?: string,
+  operation?: OperationLease,
 ) {
   // Pin the revision before parsing multipart data or preparing an MCP snapshot.
   const target =
@@ -224,8 +226,9 @@ export async function publishSiteRequest(
         fromMcp ? 'mcp-http' : 'rest',
         subdomain,
         access,
+        operation,
       );
-    const published = await updateSite(db, bucket, target, operationId, files);
+    const published = await updateSite(db, bucket, target, operationId, files, operation);
     if (!published) throw new PublishError(ErrorCode.Conflict, 'site changed during upload');
     return published;
   } catch (error) {

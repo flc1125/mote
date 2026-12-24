@@ -83,7 +83,7 @@ beforeAll(async () => {
         if (managed) siteRequests++;
         const response = await apiWorker.fetch(
           request,
-          managed
+          managed || req.url === '/api/v1/operations'
             ? {
                 ...apiEnv,
                 MOTE_TOKEN: cli ? 'cli-test-token' : TOKEN,

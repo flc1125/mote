@@ -23,5 +23,6 @@ declare type R2Bucket = {
 };
 
 declare type ExportedHandler<Env = unknown> = {
+  scheduled?: (event: unknown, env: Env) => Promise<void>;
   fetch: (request: Request, env: Env) => Promise<Response> | Response;
 };

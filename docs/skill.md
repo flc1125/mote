@@ -102,7 +102,7 @@ readable source even when publication succeeds.
 
 Report authentication failures to the user. Start a browser login only with authorization. Never read another client's keychain or switch to an old token.
 Do not automatically repeat a publication after a timeout or unknown outcome.
-Preserve non-secret error details and ask the instance administrator to investigate, following [Unknown publication outcome](cli.md#unknown-publication-outcome).
+For a tracked write, [query the saved operation ID](cli.md#recover-a-publication) with the original identity. Report the committed version separately from the current version. See the [operation recovery guide](../skills/mote/references/recovery.md). For older uploads follow [Unknown publication outcome](cli.md#unknown-publication-outcome).
 If the outcome remains unknown, explain the duplicate-publication risk and publish again only with the user's explicit approval.
 
 For a multi-step change, check each result separately. If a rename succeeds and extending the deadline returns a revision conflict, the agent reads the latest settings and reports the new name and the outstanding change. See the [recovery guide](../skills/mote/references/troubleshooting.md).

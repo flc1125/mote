@@ -5,6 +5,7 @@ import {
   aliasVars,
   accessVars,
   draftVars,
+  recoveryVars,
   expectedConfig,
   root,
   targetFor,
@@ -101,6 +102,7 @@ export function publishingPlan(
       vars: {
         ...admin.vars,
         ...accessVars(storage),
+        ...(adminMode === 'managed' ? recoveryVars(storage) : {}),
         MOTE_ACCESS_ISSUER: targets.issuer,
         MOTE_ACCESS_AUD: adminAud,
         MOTE_ACCESS_HOSTNAME: 'admin.' + target.hostname,

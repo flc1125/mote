@@ -1,3 +1,11 @@
+import { operationIdSchema } from '@mote/protocol';
+import {
+  isOperationCommand,
+  OPERATION_HELP,
+  operationFailure,
+  recoveryOptions,
+  runOperation,
+} from './operation-commands.js';
 import {
   isLocalSiteCommand,
   localSiteFailure,
@@ -66,6 +74,7 @@ Usage:
   mote publish <markdown-file> [options]
   mote <html-file> [options]        Publish one file as index.html
   mote <directory> [options]        Publish a directory with a root index.html
+  mote operation pending|status|forget  Check or forget a private operation (see mote operation --help)
   mote site check <path>           Check HTML and CSS references offline
   mote site status|link|unlink     Manage a local association (see mote site --help)
   mote site drafts|promote|discard Manage private drafts (see mote site --help)
@@ -82,6 +91,8 @@ Options:
   --token <token>             Publish token (env: MOTE_TOKEN)
   --auth-mode <mode>          token | oauth | service (env: MOTE_AUTH_MODE)
   --json                      Machine-readable output (document or site)
+  --operation-id <uuid-v4>    Require recovery for this publication, save or promotion
+  --project <root>            Identify this project in pending records (default: working directory)
   --site <site-id>            Replace an existing site with this HTML file or directory
   --draft                     With --site, save a private draft and leave the live site unchanged
   --subdomain <name>          Request a subdomain for a new site (exclusive with --site)
@@ -149,6 +160,7 @@ function extractPublishInput(positionals: string[]): string {
 }
 
 const cliOptions = {
+  'operation-id': { type: 'string' },
   project: { type: 'string' },
   directory: { type: 'string' },
   'if-site': { type: 'string' },
@@ -205,7 +217,8 @@ export async function run(argv: string[], io: CliIO, deps: RunDeps = {}): Promis
     const isMcp = positionals[0] === 'mcp';
     const management = positionals[0] === 'site' || positionals[0] === 'access';
     if (values.help) {
-      if (positionals[0] === 'site')
+      if (positionals[0] === 'operation') io.stdout(OPERATION_HELP);
+      else if (positionals[0] === 'site')
         io.stdout([LOCAL_SITE_HELP, DRAFT_HELP, MANAGEMENT_HELP].join('\n\n'));
       else if (management) io.stdout(MANAGEMENT_HELP);
       else if (isMcp)
@@ -220,6 +233,16 @@ export async function run(argv: string[], io: CliIO, deps: RunDeps = {}): Promis
       return 0;
     }
     const flags = tokens.filter((t) => t.kind === 'option').map((t) => t.name);
+    if (isOperationCommand(positionals)) return runOperation(positionals, values, flags, io, deps);
+    if (
+      values['operation-id'] !== undefined &&
+      (!operationIdSchema.safeParse(values['operation-id']).success ||
+        flags.length !== new Set(flags).size ||
+        ['login', 'auth', 'mcp'].includes(positionals[0] ?? ''))
+    )
+      throw new CliError(
+        'Use one fresh lowercase UUID v4 with --operation-id on publication, draft save or promotion.',
+      );
     if (isLocalSiteCommand(positionals)) return runLocalSite(positionals, values, flags, io, deps);
     if (values.draft || targetVersion || (positionals[0] === 'site' && positionals[1] === 'drafts'))
       return runDraft(positionals, values, flags, io, deps);
@@ -227,7 +250,10 @@ export async function run(argv: string[], io: CliIO, deps: RunDeps = {}): Promis
     if (management && positionals.length > 1)
       return runManagement(positionals, values, flags, io, deps);
     if (
-      values.project !== undefined ||
+      (values.project !== undefined &&
+        (!values.project ||
+          flags.filter((f) => f === 'project').length !== 1 ||
+          ['auth', 'login', 'mcp'].includes(positionals[0] ?? ''))) ||
       values.directory !== undefined ||
       values['if-site'] !== undefined
     )
@@ -480,6 +506,7 @@ export async function run(argv: string[], io: CliIO, deps: RunDeps = {}): Promis
         : undefined;
     const options = {
       ...(access ? { access, password } : {}),
+      recovery: recoveryOptions(values, io, deps),
       apiUrl: config.apiUrl,
       headers: auth.headers,
       authMode: auth.mode,
@@ -511,7 +538,8 @@ export async function run(argv: string[], io: CliIO, deps: RunDeps = {}): Promis
             result.version +
             '\nDeployment: ' +
             result.deploymentId +
-            accessSummary(result),
+            accessSummary(result) +
+            (result.operationId ? '\nOperation: ' + result.operationId : ''),
         );
       return 0;
     }
@@ -535,7 +563,10 @@ export async function run(argv: string[], io: CliIO, deps: RunDeps = {}): Promis
     if (json) {
       io.stdout(JSON.stringify(result));
     } else {
-      io.stdout(`Published:\n${result.url}${accessSummary(result)}`);
+      io.stdout(
+        `Published:\n${result.url}${accessSummary(result)}` +
+          (result.operationId ? '\nOperation: ' + result.operationId : ''),
+      );
     }
     return 0;
   } catch (error) {
@@ -545,6 +576,12 @@ export async function run(argv: string[], io: CliIO, deps: RunDeps = {}): Promis
       ? parseArgs({ args: argv, options: cliOptions, allowPositionals: true, strict: false })
           .positionals
       : [];
+    if (parsing && isOperationCommand(command))
+      return operationFailure(io, argv.includes('--json'));
+    if (parsing && argv.some((a) => a.startsWith('--operation-id'))) {
+      io.stderr('error: Check --operation-id and the publication command.');
+      return 1;
+    }
     if (parsing && isLocalSiteCommand(command))
       return localSiteFailure(
         io,

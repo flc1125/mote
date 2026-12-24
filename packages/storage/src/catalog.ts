@@ -24,6 +24,13 @@ export interface CatalogDatabase {
   batch(statements: Statement[]): Promise<WriteResult[]>;
 }
 
+// Legacy publication and deletion must still work before migration 0008.
+export function hasPublicationRequests(db: CatalogDatabase) {
+  return db
+    .prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='publication_requests'")
+    .first();
+}
+
 // Remote MCP learns its target only after receiving JSON. Capture one indexed
 // value before the stream, then compare just the target's last committed change.
 // Allocate the next value in the same atomic UPDATE that advances its revision.
