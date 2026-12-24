@@ -4,7 +4,7 @@ import { parseArgs } from 'node:util';
 
 import packageJson from '../package.json' with { type: 'json' };
 
-import { isSiteId } from '@mote/core';
+import { isSiteId, siteAlias } from '@mote/core';
 import { buildBundle } from './bundle.js';
 import { buildSiteBundle } from './site-bundle.js';
 import { publishBundle, publishSite } from './client.js';
@@ -65,6 +65,7 @@ Options:
   --auth-mode <mode>          token | oauth | service (env: MOTE_AUTH_MODE)
   --json                      Machine-readable output (document or site)
   --site <site-id>            Replace an existing site with this HTML file or directory
+  --subdomain <name>          Request a subdomain for a new site (exclusive with --site)
   --no-assets                 Do not upload local images (Markdown only)
   --verbose                   Show progress even when stderr is redirected
   -h, --help                  Show this help
@@ -134,6 +135,7 @@ export async function run(argv: string[], io: CliIO, deps: RunDeps = {}): Promis
         json: { type: 'boolean', default: false },
         verbose: { type: 'boolean', default: false },
         site: { type: 'string', multiple: true },
+        subdomain: { type: 'string', multiple: true },
         'no-assets': { type: 'boolean', default: false },
         help: { type: 'boolean', short: 'h', default: false },
         version: { type: 'boolean', short: 'v', default: false },
@@ -165,6 +167,18 @@ export async function run(argv: string[], io: CliIO, deps: RunDeps = {}): Promis
     }
 
     const siteId = values.site?.[0];
+    const subdomain = values.subdomain?.[0];
+    if (
+      values.subdomain &&
+      (values.subdomain.length !== 1 ||
+        !siteAlias(subdomain) ||
+        values.site ||
+        positionals[0] === 'auth' ||
+        positionals[0] === 'login')
+    )
+      throw new CliError(
+        '--subdomain requires one available name for a new site and cannot be combined with --site',
+      );
     if (
       values.site &&
       (values.site.length !== 1 ||
@@ -326,6 +340,8 @@ export async function run(argv: string[], io: CliIO, deps: RunDeps = {}): Promis
     const file = extractPublishInput(positionals);
     const input = await lstat(resolve(file)).catch(() => null);
     const isSite = input?.isDirectory() || /\.html?$/i.test(file);
+    if (subdomain !== undefined && !isSite)
+      throw new CliError('--subdomain requires an HTML file or site directory');
     if (siteId !== undefined && !isSite)
       throw new CliError('--site requires an HTML file or site directory');
     const auth = await prepareAuth(config, store, deps.fetchImpl);
@@ -356,12 +372,12 @@ export async function run(argv: string[], io: CliIO, deps: RunDeps = {}): Promis
         for (const path of site.excluded) progress('  ' + terminalText(path));
         progress('Publishing…');
       }
-      const result = await publishSite(options, site, siteId);
+      const result = await publishSite(options, site, siteId, subdomain);
       if (json) io.stdout(JSON.stringify(result));
       else
         io.stdout(
           'Published:\n' +
-            result.url +
+            (result.customUrl ?? result.url) +
             '\nSite ID: ' +
             result.siteId +
             '\nVersion: ' +

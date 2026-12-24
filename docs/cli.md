@@ -142,17 +142,18 @@ Logout does not change static/service credentials or Codex credentials, and does
 
 These options apply to publishing. Login, status and logout have separate options described under [Authentication commands](#authentication-commands).
 
-| Option             | Description                                                         |
-| ------------------ | ------------------------------------------------------------------- |
-| `--json`           | Print only the result JSON on stdout (`id` and `url` for Markdown)  |
-| `--token`          | Publish token (overrides `MOTE_TOKEN`)                              |
-| `--auth-mode`      | Select `token`, `oauth` or `service`; no implicit fallback          |
-| `--api`            | API base URL (overrides `MOTE_API_URL`)                             |
-| `--site <site-id>` | Publish an HTML file or directory to an existing site               |
-| `--no-assets`      | Skip local-image uploads; preserve the original Markdown references |
-| `--verbose`        | Show progress even when stderr is redirected; ignored with `--json` |
-| `-h, --help`       | Show help                                                           |
-| `-v, --version`    | Show version                                                        |
+| Option               | Description                                                          |
+| -------------------- | -------------------------------------------------------------------- |
+| `--json`             | Print only the result JSON on stdout (`id` and `url` for Markdown)   |
+| `--token`            | Publish token (overrides `MOTE_TOKEN`)                               |
+| `--auth-mode`        | Select `token`, `oauth` or `service`; no implicit fallback           |
+| `--api`              | API base URL (overrides `MOTE_API_URL`)                              |
+| `--subdomain <name>` | Request a subdomain on a new Site (mutually exclusive with `--site`) |
+| `--site <site-id>`   | Publish an HTML file or directory to an existing site                |
+| `--no-assets`        | Skip local-image uploads; preserve the original Markdown references  |
+| `--verbose`          | Show progress even when stderr is redirected; ignored with `--json`  |
+| `-h, --help`         | Show help                                                            |
+| `-v, --version`      | Show version                                                         |
 
 Human output in a terminal (progress and the summary go to stderr; the final result goes to stdout):
 
@@ -209,9 +210,17 @@ A single `.html` or `.htm` file becomes `index.html`. The CLI uploads just that 
 
 - Review the directory before publishing. Anyone with the URL can read the files and run the page's JavaScript. The CLI skips hidden files, dependency directories, source maps and common credential filenames. These checks cannot detect secrets embedded in your files.
 - The CLI accepts HTML, CSS, JS/MJS, JSON, PNG, JPEG, WebP, GIF, AVIF and WOFF/WOFF2. It rejects symlinks, SVG and other unsupported files. Each file can be up to 10 MiB. The entire directory can contain up to 20 MiB and 200 files, counting the entry and each path separately.
-- Progress includes the file count, total size and excluded paths. Use `--json` for just `siteId`, `url`, `deploymentId` and `version`. The `--no-assets` option applies only to Markdown.
+- Progress includes the file count, total size and excluded paths. Use `--json` for `siteId`, `url`, `deploymentId`, `version` and optional `customUrl`. The `--no-assets` option applies only to Markdown.
 
 Build with `pnpm --filter @mote/cli build` and substitute `node apps/cli/dist/cli.js` for `mote` to run the checked-out version. A [Site MCP tool](mcp.md#publishing-a-site) can use the CLI's `siteId` and vice versa. A preview ID or `deploymentId` cannot identify the target site.
+
+### Custom subdomains
+
+Check `mote --help` for `--subdomain` and confirm the instance has [enabled subdomains](deployment.md#site-subdomains). To publish a new weekly report with a memorable address, run `mote ./dist --subdomain weekly --json`. A single HTML file works too. Share `customUrl` when present. Keep the original `url` and the returned `siteId` for automation. After rebuilding the report, run `mote ./dist --site "$SITE_ID"` with the saved ID. Both addresses now serve the new version.
+
+- Supply a single label of 3–63 ASCII letters, digits or hyphens. Letters fold to lowercase. Start and end with a letter or digit. System names, `v-`, `xn--` and names matching a random Site ID are reserved. Short names are easy to guess. Anyone with either URL can read the files.
+- Only request a name on creation. A conflict never updates another Site or silently creates an unnamed Site. If the result is uncertain, check Admin before trying again.
+- In Admin, the owner can search by label or URL and bind, rename or remove the one optional subdomain. An old name returns 404 and remains reserved for that Site. Deletion retires all names. Each host has its own browser storage. Relative links work on either host.
 
 ## How assets are handled
 

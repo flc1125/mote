@@ -31,6 +31,9 @@ description: Publish Markdown, standalone HTML or a static build with Mote, or u
 
 ## 新建和更新
 
+- 仅在用户明确要求新建并指定子域名时申请。先确认 CLI 帮助中有 `--subdomain` 或 MCP 工具声明了 `subdomain`。例如 `mote ./dist --subdomain weekly --json`，MCP 把 `"subdomain": "weekly"` 和 `path` 或 `html` 一起放在 `params.arguments`。只传前缀，不能同时传站点 ID。
+- 别名易被猜到。名称不可用或服务端不支持时停止，不擅自换名或去掉参数重试。更新时只使用已确认的 `siteId`。用户只给别名且没有可靠的对应 ID 时，先请本人在后台核对。绑定、更换、移除现有站点的别名也在后台操作。
+
 - Markdown 不可变。改稿后再次发布会得到新 URL。
 - 新建 Site 时省略 `siteId` 和 `--site`。只有用户明确要求更新指定站点时，才使用上次返回的 `siteId` 或已核实的固定网址 `https://<siteId>.<实例域名>/` 中的站点 ID。核对实例，目标不明确时先询问。不能用预览地址、部署 ID 或文档 ID 代替。
 - 更新会在固定地址**完整替换**当前版本。未提供的文件不再可用。用单文件替换目录前确认用户希望移除其余文件。同一空间中不同发布凭据可接续更新。更新失败时保留指定目标，禁止省略 ID 改为新建。
@@ -57,7 +60,7 @@ description: Publish Markdown, standalone HTML or a static build with Mote, or u
 
 ## 如何处理返回的 URL
 
-读取 MCP 的 `structuredContent` 或 CLI 的 JSON。Markdown 返回 `id`、`url`，Site 返回 `siteId`、`url`、`deploymentId`、`version`。将成功返回的 URL 原样交给用户一次，Site 另附站点 ID 和版本号，便于后续更新。不要猜测预览链接或把私密地址写入日志、提交或第三方服务。
+读取 MCP 的 `structuredContent` 或 CLI 的 JSON。Markdown 返回 `id`、`url`，Site 返回 `siteId`、`url`、`deploymentId`、`version` 和可选的 `customUrl`。优先分享 `customUrl`，否则分享 `url`。将成功返回的 URL 原样交给用户一次，Site 另附站点 ID 和版本号，便于后续更新。不要猜测预览链接或把私密地址写入日志、提交或第三方服务。
 
 页面的禁止索引指令不能控制访问。停用后已下载的副本仍可能存在。Viewer 升级可能影响 Markdown 呈现，远程资源取决于来源站点。
 

@@ -116,6 +116,22 @@ describe('run — argument handling', () => {
     }
   });
 
+  it('rejects invalid or misplaced --subdomain before upload', async () => {
+    for (const argv of [
+      ['README.md', '--subdomain', 'abc'],
+      ['auth', 'status', '--subdomain', 'abc'],
+      ['demo.html', '--subdomain', 'admin'],
+      ['demo.html', '--subdomain', ''],
+      ['demo.html', '--subdomain', 'abc', '--subdomain', 'def'],
+      ['demo.html', '--site', 'a'.repeat(20), '--subdomain', 'abc'],
+    ]) {
+      const { io, err } = capture();
+      expect(await run(argv, io, { env: {}, configPath: '/nonexistent/config.json' })).toBe(1);
+      expect(err.join()).toContain('--subdomain');
+      expect(err.join()).not.toMatch(/unknown option/i);
+    }
+  });
+
   it('fails when no token is configured', async () => {
     const { io, err } = capture();
     const code = await run(['README.md'], io, { env: {}, configPath: '/nonexistent/config.json' });

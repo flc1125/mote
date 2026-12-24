@@ -113,6 +113,34 @@ describe('site client', () => {
   };
   const options = { apiUrl: 'https://mote.pub', token: TOKEN };
   const siteId = 'a'.repeat(20);
+  it('rejects missing, unexpected or off-domain aliases without retrying', async () => {
+    for (const customUrl of [
+      undefined,
+      'https://else.mote.pub',
+      'https://news.example.org',
+      'https://news.mote.pub/a',
+      'https://admin.mote.pub',
+    ]) {
+      let count = 0;
+      const fetchImpl = async () => {
+        count++;
+        return Response.json(
+          {
+            siteId,
+            url: 'https://' + siteId + '.mote.pub',
+            customUrl,
+            deploymentId: 'c'.repeat(20),
+            version: 1,
+          },
+          { status: 201 },
+        );
+      };
+      await expect(
+        publishSite({ ...options, fetchImpl }, bundle, undefined, 'news'),
+      ).rejects.toThrow(/outcome unknown.*Check Admin/);
+      expect(count).toBe(1);
+    }
+  });
   it('sends exactly one POST to the requested deployment endpoint on failure', async () => {
     for (const failure of [409, 404, 'timeout'] as const) {
       const seen: string[] = [];

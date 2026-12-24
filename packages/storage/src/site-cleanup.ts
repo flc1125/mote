@@ -167,6 +167,10 @@ async function resumeWholeSite(
   const guard = [jobId, attempt];
   const { publicationId, operationId } = job;
   const now = new Date().toISOString();
+  // Older managed instances can still delete before applying migration 0005.
+  const aliases = await db
+    .prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='site_aliases'")
+    .first();
   const result = await db.batch([
     db
       .prepare(`UPDATE sites SET current_deployment=NULL WHERE site_id=? AND ${running}`)
@@ -182,6 +186,15 @@ async function resumeWholeSite(
       OR preview_id IN (SELECT key FROM json_each(?) JOIN retired_previews ON digest=value))`,
       )
       .bind(siteId, ...guard, hashes),
+    ...(aliases
+      ? [
+          db
+            .prepare(
+              `UPDATE site_aliases SET state='retired',hostname=NULL,site_id=NULL WHERE site_id=? AND ${running}`,
+            )
+            .bind(siteId, ...guard),
+        ]
+      : []),
     db
       .prepare(
         `DELETE FROM sites WHERE site_id=? AND ${running}
@@ -220,6 +233,7 @@ async function resumeWholeSite(
       .bind(operationId, siteId, jobId),
   ]);
   if (result[0]?.meta.changes !== 1) return siteCleanupProgress(db, jobId);
-  if (result[4]?.meta.changes === 1) return { pending: false };
+  // The publication tombstone precedes the final three audit and job statements.
+  if (result.at(-4)?.meta.changes === 1) return { pending: false };
   return recordProgress(db, jobId, attempt, 'pending');
 }

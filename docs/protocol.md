@@ -203,6 +203,12 @@ documents/{document-id}/
 | Site 整包   | ≤ 20 MiB | 20,971,520 字节                    |
 | Site 文件数 | ≤ 200    | 含入口，内容相同的不同路径分别计数 |
 
+### 可选子域名
+
+启用别名写入后，仅在新建时向 multipart 的 `manifest` JSON 添加字符串字段 `subdomain`，例如 `"subdomain": "weekly"`。省略时使用原有协议。不得在文件名、查询、路径或更新清单中指定别名。名称按 [CLI 规则](zh-CN/cli.md#自定义子域名) 校验并转为小写。格式错误返回 400，关闭写入时返回 403，名称被占用时返回 409，均不自动重试。
+
+两个发布入口成功时，`url` 仍与 `siteId` 匹配。存在生效的别名且允许读取时，另返回 `customUrl` 作为首选分享地址。上传、回滚和停用同时作用于两个地址，版本清单和预览地址不变。
+
 ## 更新静态站点
 
 `POST /api/v1/sites/<site-id>/deployments` 使用和新建相同的 multipart 字段与限额。每次提交完整目录或单文件。成功返回 201 和相同的 `siteId`、`url`，以及新的 `deploymentId` 和递增的 `version`。限额只计算本次快照。
@@ -213,7 +219,7 @@ documents/{document-id}/
 
 ## MCP 发布
 
-`POST /api/mcp` 先鉴权，再读取 JSON-RPC。通过 `tools/list` 查询可用工具。远程始终支持 `publish_markdown`。API 在 `managed` 模式下启用 Site 且域名与 Viewer 地址一致时，另提供 `publish_html`。参数仅为非空 `html` 文本和可选的 `siteId`，禁止传入本地路径字段。省略 ID 表示新建，指定 ID 表示整站替换为单个 `index.html`。
+`POST /api/mcp` 先鉴权，再读取 JSON-RPC。通过 `tools/list` 查询可用工具。远程始终支持 `publish_markdown`。API 在 `managed` 模式下启用 Site 且域名与 Viewer 地址一致时，另提供 `publish_html`。参数为非空 `html` 文本和可选的 `siteId`，禁止传入本地路径字段。开放别名写入时还可在 `params.arguments` 中传新建专用的 `subdomain`，与 `siteId` 互斥。省略 ID 表示新建，指定 ID 表示整站替换为单个 `index.html`。
 
 更新目标必须放在 `params.arguments.siteId`。启用 Site 后，远程 MCP 在接收 JSON 前先读取 D1 中的站点变更序号。解析后若目标在接收期间发生更新或回滚，返回 `CONFLICT`，其他站点的变更不影响本次提交。之后继续按修订号提交。指定目标失败时不会新建站点。
 

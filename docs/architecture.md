@@ -60,6 +60,8 @@ The CDN is the materialized view.  → 纯 R2 模式下渲染结果由 CDN 长�
 
 ## 静态站点
 
+[自定义子域名](zh-CN/deployment.md#自定义子域名)由实例选择开启。`sites.hostname` 和 R2 前缀继续使用随机 ID。D1 的 `site_aliases` 按完整主机名摘要唯一，每站至多一个 `bound` 名称。新建与首版一同提交。改名或解绑时，曾用名以 `reserved` 状态留给本站。永久删除时清除站点关联和明文，只保留 `retired` 占用记录。别名变更推进修订号和站点变更序号，不创建部署。
+
 `apps/site` 与 `apps/admin` 默认使用本地模拟配置。[上线配置](zh-CN/deployment.md#托管模式上线检查)按环境生成，后台的精确主机、Origin、检索链接和版本操作均与该环境的根域绑定。启用 Site 时，API 与 Viewer 均须处于 `managed` 模式。API 和 Site 共用 D1 `CATALOG`、私有 R2 `DOCUMENTS` 和 `MOTE_SITE_DOMAIN`。API 要求 `VIEWER_BASE_URL` 等于该域的 HTTPS 源。生产和测试后台均仅允许本人登录，并已开启 Markdown 管理写入。生产环境已启用 Site 发布和版本管理，测试环境的 Site 发布入口保持关闭。
 
 CLI 与本地 stdio 共用文件扫描、凭据和 REST 上传逻辑。远程 MCP 只接收文本。`publish_html` 把正文作为唯一的 `index.html`，复用 API 的站点校验和提交路径。两端共用工具参数和返回结构。只有明确给出 `siteId` 才更新，省略时新建。发布操作按实际身份记账，跨工具接手仍须在同一空间重新鉴权。详见 [MCP 协议](protocol.md#mcp-发布)。

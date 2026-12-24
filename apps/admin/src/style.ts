@@ -464,6 +464,31 @@ dialog .between {
 #feedback:empty {
   display: none;
 }
+#domains {
+  margin-top: 16px;
+  padding: 12px 0;
+  border-block: 1px solid var(--line);
+}
+#domains summary {
+  cursor: pointer;
+  font-weight: 600;
+}
+#domains .between, #domains .inline {
+  margin-top: 10px;
+}
+#domains .address {
+  min-width: 0;
+  flex: 1;
+  overflow-wrap: anywhere;
+}
+#domains input {
+  min-width: 0;
+  flex: 1;
+}
+#suffix {
+  max-width: 55%;
+  overflow-wrap: anywhere;
+}
 #history {
   margin-top: 20px;
 }

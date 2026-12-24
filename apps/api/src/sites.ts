@@ -1,5 +1,8 @@
 import {
   SITE_ENTRY,
+  aliasHostname,
+  siteAlias,
+  type AliasPolicy,
   MAX_SITE_FILE_BYTES,
   MAX_SITE_BYTES,
   MAX_SITE_FILES,
@@ -11,6 +14,7 @@ import {
 import { ErrorCode, isSiteUpload, type SiteUpload } from '@mote/protocol';
 import {
   createSite,
+  AliasConflict,
   siteUpdateTarget,
   updateSite,
   type CatalogDatabase,
@@ -92,13 +96,19 @@ function parseManifest(form: FormData): SiteUpload {
     manifest.files.length > MAX_SITE_FILES
   )
     tooLarge();
+  if (
+    manifest &&
+    typeof manifest === 'object' &&
+    'subdomain' in manifest &&
+    !siteAlias(manifest.subdomain)
+  )
+    malformed();
   if (!isSiteUpload(manifest))
     throw new PublishError(ErrorCode.InvalidDocument, 'invalid site manifest');
   return manifest;
 }
 
-async function prepareSite(form: FormData) {
-  const manifest = parseManifest(form);
+async function prepareSite(form: FormData, manifest: SiteUpload) {
   let count = 0;
   form.forEach(() => count++);
   if (count !== manifest.files.length + 1) malformed();
@@ -138,6 +148,7 @@ export interface SitePublisher {
   actor: PublicationActor;
   domain: string;
   bucket: R2Bucket;
+  aliases: AliasPolicy;
 }
 
 function htmlForm(html: string) {
@@ -157,22 +168,30 @@ function htmlForm(html: string) {
 }
 
 export async function publishSiteRequest(
-  input: Request | { html: string; beforeRead: number },
-  { bucket, db, actor, domain }: SitePublisher,
+  input: Request | { html: string; beforeRead: number; subdomain?: string },
+  { bucket, db, actor, domain, aliases }: SitePublisher,
   siteId?: string,
 ) {
   // Pin the revision before parsing multipart data or preparing an MCP snapshot.
   const target =
     siteId === undefined
       ? null
-      : await siteUpdateTarget(db, actor, domain, siteId).catch(() => {
+      : await siteUpdateTarget(db, actor, domain, siteId, aliases).catch(() => {
           throw new PublishError(ErrorCode.InternalError, 'site state unavailable');
         });
   if (siteId !== undefined && !target) throw new PublishError(ErrorCode.NotFound, 'site not found');
   const fromMcp = 'html' in input;
   if (fromMcp && target && target.lastChange > input.beforeRead)
     throw new PublishError(ErrorCode.Conflict, 'site changed during upload');
-  const files = await prepareSite(fromMcp ? htmlForm(input.html) : await parseForm(input));
+  const form = fromMcp ? htmlForm(input.html) : await parseForm(input);
+  const manifest = parseManifest(form);
+  const subdomain = fromMcp ? input.subdomain : manifest.subdomain;
+  if (subdomain !== undefined) {
+    if (target || !aliasHostname(subdomain, domain, aliases.reserved)) malformed();
+    if (!aliases.writable)
+      throw new PublishError(ErrorCode.Forbidden, 'custom subdomains disabled');
+  }
+  const files = await prepareSite(form, manifest);
   const operationId = crypto.randomUUID();
   try {
     if (!target)
@@ -184,11 +203,14 @@ export async function publishSiteRequest(
         operationId,
         files,
         fromMcp ? 'mcp-http' : 'rest',
+        subdomain,
       );
     const published = await updateSite(db, bucket, target, operationId, files);
     if (!published) throw new PublishError(ErrorCode.Conflict, 'site changed during upload');
     return published;
   } catch (error) {
+    if (error instanceof AliasConflict)
+      throw new PublishError(ErrorCode.Conflict, 'subdomain unavailable');
     if (error instanceof PublishError) throw error;
     console.error(JSON.stringify({ event: 'site_publish_unconfirmed', operationId }));
     throw new PublishError(

@@ -1,3 +1,5 @@
+import { aliasHostname, siteAlias, isSiteId } from '@mote/core';
+import { checkSiteAlias, setSiteAlias } from '@mote/storage';
 import type { KeyResolver } from '@mote/access';
 import { createOwnerVerifier, type AdminBindings } from './auth.js';
 import {
@@ -70,7 +72,7 @@ export function createAdminWorker(keys?: KeyResolver) {
         const { pathname } = new URL(request.url);
         if (pathname === '/' && request.method === 'GET') {
           const nonce = crypto.randomUUID();
-          return new Response(page(nonce, await owner.csrf(), owner.writable), {
+          return new Response(page(nonce, await owner.csrf(), owner.writable, owner.aliases), {
             headers: {
               ...privateHeaders,
               'Content-Type': 'text/html; charset=utf-8',
@@ -84,6 +86,41 @@ export function createAdminWorker(keys?: KeyResolver) {
           const input = await readInput(request);
           if (pathname === '/api/documents/search') input.kind = 'document';
           return json(200, await searchPublications(env.CATALOG, owner, input));
+        }
+        if (pathname === '/api/sites/subdomain/check' || pathname === '/api/sites/subdomain') {
+          if (!owner.writable || !owner.aliases.writable) return json(403);
+          const input = await readInput(request);
+          const check = pathname.endsWith('/check');
+          const name = siteAlias(input.subdomain);
+          const { id } = input;
+          if (
+            !isSiteId(id) ||
+            ((check || input.subdomain !== null) &&
+              !aliasHostname(name, owner.siteDomain, owner.aliases.reserved))
+          )
+            throw new InvalidRequest();
+          const site = { id, spaceId: owner.spaceId, domain: owner.siteDomain };
+          if (check) {
+            const state = await checkSiteAlias(env.CATALOG, site, name, owner.aliases.reserved);
+            return state
+              ? json(200, { available: state.available, current: state.unchanged, subdomain: name })
+              : json(409);
+          }
+          const target = publicationTarget(owner, input, true);
+          const result = await setSiteAlias(
+            env.CATALOG,
+            { ...target, ...site, kind: 'site' },
+            name,
+            owner.aliases.reserved,
+          );
+          if (result) return json(200, result);
+          // Availability can change between the check and a confirmed save.
+          if (name) {
+            const state = await checkSiteAlias(env.CATALOG, site, name, owner.aliases.reserved);
+            if (state?.revision === target.revision && !state.available)
+              return json(409, { error: 'SUBDOMAIN_UNAVAILABLE' });
+          }
+          return json(409);
         }
         if (pathname === '/api/sites/details') {
           const result = await siteVersions(env, owner, await readInput(request));

@@ -89,6 +89,8 @@ export async function prepareBundle(
   bucket: R2Bucket,
   random?: RandomSource,
 ): Promise<PreparedBundle> {
+  if (form.has('subdomain') || form.has('siteId'))
+    throw new PublishError(ErrorCode.MalformedRequest, 'Site options are invalid for Markdown');
   // --- document field ---
   const documentField = form.get('document');
   if (!isFile(documentField)) {

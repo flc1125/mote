@@ -98,6 +98,8 @@ The skill drives the CLI or MCP tools — details: [docs/skill.md](docs/skill.md
 
 ## 🌐 Static sites
 
+On instances that enable [custom subdomains](docs/cli.md#custom-subdomains), request a name when creating a Site with `mote ./dist --subdomain weekly --json`. The owner can also name an existing Site in Admin. Both addresses follow the same version.
+
 Use the installed [CLI](docs/cli.md) with a Site-enabled instance. Publish the build directory, then use the returned site ID for updates.
 
 ```bash

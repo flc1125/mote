@@ -96,6 +96,15 @@ The generator checks the repository configuration only. Verify DNS, TLS, Access,
 - Disable early cache hits and purge old edge entries before enabling revocation. From multiple locations check warmed page, image, Site and preview URLs with GET, HEAD, Range and conditional requests. Expect 404 while disabled and normal reads on restore. Previously downloaded browser copies can persist.
 - Roll back an individual site through its current version pointer in Admin. After revocation is available, roll back Workers only to builds that still check the catalog. Block affected routes if necessary. Reconcile deletions and disabled records after database recovery before resuming traffic.
 
+### Site subdomains
+
+The repository leaves custom subdomains off by default. No extra route is needed on an instance that already serves Sites on a proxied wildcard with valid HTTPS. Recheck wildcard coverage, exact routes and authentication cookie scope before rollout. Keep your existing service names reserved.
+
+1. Back up D1 and apply migrations through `0005_site_aliases.sql`. No Site or R2 backfill is needed. Upgrade the readers, API and Admin cleanup code before allowing writes.
+2. In the environment's `storage` settings in `scripts/workers/targets.json`, set `aliases` to `read` with `sites: true`. Optional `reservedSubdomains` is an array of additional lowercase labels. Mirror the mode in the matching API Wrangler vars under `MOTE_SITE_ALIASES` and the nonempty list as comma-separated `MOTE_RESERVED_SUBDOMAINS`. The Site and Admin generators use these same settings. Deploy Site first, then Admin and API.
+3. After verifying original links, previews and the owner login, set the mode to `write` on all three Workers. Use an approved sample to check creation, rename, rollback and withdrawal at both addresses. Verify that unknown and removed names return 404.
+4. To pause new bindings, return to `read`. For an emergency shutdown of alias reads, remove the mode and reserved-name settings from the target and corresponding API vars. Original hosts still serve Sites. Retain the migration and cleanup logic to protect previously used names.
+
 ## Markdown release checklist
 
 Use this checklist for changes to Markdown syntax or reading interactions. Keep

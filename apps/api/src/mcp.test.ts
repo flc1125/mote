@@ -2,7 +2,7 @@ import { env, exports } from 'cloudflare:workers';
 import { describe, expect, it } from 'vitest';
 
 import { MAX_SITE_FILE_BYTES, isDocumentId } from '@mote/core';
-import { isDocumentManifest } from '@mote/protocol';
+import { isDocumentManifest, type SitePublishResult } from '@mote/protocol';
 import { rollbackSite } from '@mote/storage';
 
 import api from './index.js';
@@ -93,6 +93,17 @@ describe('POST /api/mcp — tools/call publish_markdown', () => {
     if (isDocumentManifest(manifest)) {
       expect(manifest.source.name).toBe('note.md');
       expect(manifest.assets).toEqual([]);
+    }
+  });
+
+  it('rejects site options in Markdown calls, including misplaced subdomains', async () => {
+    for (const params of [
+      { arguments: { markdown: 'report', subdomain: 'weekly' } },
+      { arguments: { markdown: 'report', siteId: 'a'.repeat(20) } },
+      { arguments: { markdown: 'report' }, subdomain: 'weekly' },
+    ]) {
+      const res = await mcpPost(rpc('tools/call', { name: 'publish_markdown', ...params }));
+      expect(await res.json()).toMatchObject({ error: { code: -32602 } });
     }
   });
 
@@ -455,3 +466,26 @@ it.each(['sequence', 'target'])(
     expect(JSON.stringify(body)).not.toContain('private fixture value');
   },
 );
+
+it('advertises alias input only when writable and shares the alias as the first result', async () => {
+  const { request, call } = await siteMcp();
+  const on = { MOTE_SITE_ALIASES: 'write' };
+  const list = async (overrides = {}) =>
+    JSON.stringify((await resultOf(await request(rpc('tools/list'), overrides))).tools);
+  expect(await list()).not.toContain('"subdomain"');
+  expect(await list(on)).toContain('"subdomain"');
+  const input = { html: '<h1>Report</h1>', subdomain: 'mcp-report' };
+  expect(await (await call(input)).json()).toMatchObject({ error: { code: -32602 } });
+  const { structuredContent, content } = await resultOf(await call(input, on));
+  const { siteId, url } = structuredContent as SitePublishResult;
+  const customUrl = 'https://mcp-report.mote.pub';
+  expect(content).toEqual([{ type: 'text', text: customUrl }]);
+  expect(structuredContent).toMatchObject({ customUrl, url: 'https://' + siteId + '.mote.pub' });
+  expect(await (await call({ ...input, siteId }, on)).json()).toMatchObject({
+    error: { code: -32602 },
+  });
+  expect(await resultOf(await call({ html: 'updated', siteId }, on))).toMatchObject({
+    structuredContent: { siteId, url, version: 2, customUrl },
+  });
+  expect(await resultOf(await call(input, on))).toMatchObject({ isError: true });
+});

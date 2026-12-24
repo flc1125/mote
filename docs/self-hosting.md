@@ -188,6 +188,7 @@ The steps above keep Markdown on R2. The checked-in Site and Admin Wrangler file
 1. Follow the [catalog migration](migrations.md#optional-catalog-migration). Each environment needs its own private R2 bucket and D1 database. Bind the same `DOCUMENTS` and `CATALOG` to the Workers in that environment. Set the API's private `MOTE_PUBLISHERS` mapping from verified identities to a space and distinct actor IDs. A static-token instance uses the `token` key.
 2. After reconciliation, API and Viewer both need `MOTE_STORAGE_MODE=managed`. For Sites, set the same mode on the Site Worker. Use the bare root hostname for `MOTE_SITE_DOMAIN` on API and Site, and its exact HTTPS origin for `VIEWER_BASE_URL` on API. Verify `publish_html` in remote MCP discovery. Keep Site disabled until the wildcard and credential isolation checks pass.
 3. Admin requires its own Access application, audience, issuer verification, exact host, owner `MOTE_ADMIN_SUBJECT`, matching `MOTE_SPACE_ID` and a private random `MOTE_CSRF_SECRET` of at least 32 bytes. In `migrating` mode management is read-only. Set `MOTE_SITE_DOMAIN` to the same root as API and `MOTE_ACCESS_HOSTNAME` to `admin.` plus that root. Admin derives its origin and public links from those bindings. Keep cookies host-only. See the [rollout checks](deployment.md#managed-worker-rollout).
+4. To offer a second address such as `weekly.example.org`, follow the [Site subdomain rollout](deployment.md#site-subdomains). The feature is off by default.
 
 ## Costs
 

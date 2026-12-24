@@ -33,12 +33,14 @@ export async function writeSnapshot(
   bucket: SiteBucket,
   job: SnapshotId,
   files: PreparedSiteFile[],
+  written?: string[],
 ) {
   const { siteId, deploymentId } = job;
   const prefix = deploymentRoot(siteId, deploymentId);
   const write = async (key: string, data: string | Uint8Array) => {
     const saved = await bucket.put(prefix + key, data, { onlyIf: { etagDoesNotMatch: '*' } });
     if (saved === null) throw new Error('Snapshot already exists');
+    written?.push(prefix + key);
   };
   const manifest: SiteManifest = { version: 1, entry: SITE_ENTRY, siteId, deploymentId, files: [] };
   for (const { bytes, ...file } of files) {

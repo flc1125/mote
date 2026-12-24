@@ -1,4 +1,4 @@
-import { isSiteDomain } from '@mote/core';
+import { aliasPolicy, type AliasBindings, isSiteDomain } from '@mote/core';
 import { publishSiteRequest } from './sites.js';
 import {
   ERROR_HTTP_STATUS,
@@ -22,7 +22,7 @@ import {
 
 // Shared with Node-hosted CLI/MCP integration adapters. Keep generated Worker
 // globals out of their type graph (notably NodeJS.ProcessEnv augmentation).
-export interface Env extends AuthConfig, StorageBindings {
+export interface Env extends AuthConfig, StorageBindings, AliasBindings {
   MOTE_PUBLISHERS?: string;
   MOTE_SITE_DOMAIN?: string;
   DOCUMENTS: Parameters<typeof publishDocument>[1];
@@ -73,7 +73,8 @@ async function handleRequest(
   env: Env,
   verify: typeof authenticate,
 ): Promise<Response> {
-  const { pathname } = new URL(request.url);
+  const url = new URL(request.url);
+  const { pathname, searchParams } = url;
 
   if (pathname === '/api/health' && request.method === 'GET') {
     // Deliberately does not touch R2 (baseline §47).
@@ -97,7 +98,7 @@ async function handleRequest(
 
   // A browser on another mote.pub origin must not publish using ambient Access cookies.
   const origin = request.headers.get('Origin');
-  if (request.method === 'POST' && origin !== null && origin !== new URL(request.url).origin) {
+  if (request.method === 'POST' && origin !== null && origin !== url.origin) {
     return errorJson(ErrorCode.Forbidden, 'origin not allowed');
   }
   const storage = storageFor(env);
@@ -108,10 +109,24 @@ async function handleRequest(
     target = { mode: storage.mode, db: storage.db, actor: { ...actor, actorKind: publisher.kind } };
   }
 
+  // An ignored target in the query would silently create an unintended Site.
+  if (
+    request.method === 'POST' &&
+    (siteRequest || pathname === PUBLISH_PATH || pathname === '/api/mcp') &&
+    (searchParams.has('subdomain') || searchParams.has('siteId') || searchParams.has('siteID'))
+  )
+    return errorJson(ErrorCode.MalformedRequest, 'Site options are not allowed in the query');
+
   const domain = env.MOTE_SITE_DOMAIN;
   const sites =
     target.mode === 'managed' && isSiteDomain(domain) && env.VIEWER_BASE_URL === 'https://' + domain
-      ? { db: target.db, actor: target.actor, domain, bucket: env.DOCUMENTS }
+      ? {
+          db: target.db,
+          actor: target.actor,
+          domain,
+          bucket: env.DOCUMENTS,
+          aliases: aliasPolicy(env),
+        }
       : undefined;
   if (siteRequest) {
     if (request.method !== 'POST')

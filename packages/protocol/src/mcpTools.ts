@@ -1,4 +1,4 @@
-import { MAX_MARKDOWN_BYTES, MAX_SITE_FILE_BYTES, SITE_ID_PATTERN } from '@mote/core';
+import { MAX_MARKDOWN_BYTES, MAX_SITE_FILE_BYTES, SITE_ID_PATTERN, siteAlias } from '@mote/core';
 import { z } from 'zod';
 
 /**
@@ -18,8 +18,9 @@ export function mcpMessageLimit(sites: boolean): number {
   return 6 * (sites ? MAX_SITE_FILE_BYTES : MAX_MARKDOWN_BYTES) + 64 * 1024;
 }
 
-export function misplacedSiteId(params: Record<string, unknown>): boolean {
-  return 'siteId' in params || 'siteID' in params;
+export function misplacedSiteArgument(params: Record<string, unknown>) {
+  if ('subdomain' in params) return 'subdomain belongs in arguments';
+  if ('siteId' in params || 'siteID' in params) return 'siteId belongs in arguments';
 }
 
 export const PUBLISH_MARKDOWN_TOOL_NAME = 'publish_markdown';
@@ -40,7 +41,7 @@ export const publishMarkdownInputShape = {
   name: z.string().optional().describe(NAME_DESCRIPTION),
 };
 
-export const publishMarkdownInputSchema = z.object(publishMarkdownInputShape);
+export const publishMarkdownInputSchema = z.strictObject(publishMarkdownInputShape);
 
 /** JSON Schema — returned by tools/list on the remote endpoint. */
 export const publishMarkdownInputJsonSchema = {
@@ -84,19 +85,36 @@ const siteIdentifier = z.string().regex(SITE_ID_PATTERN);
 export const siteIdArgument = siteIdentifier
   .optional()
   .describe('Existing site ID for an explicit full replacement. Omit to create.');
+export const subdomainArgument = z
+  .string()
+  .min(3)
+  .max(63)
+  .regex(/^[a-zA-Z0-9][a-zA-Z0-9-]*[a-zA-Z0-9]$/)
+  .refine((s) => siteAlias(s) !== null)
+  .optional()
+  .describe(
+    'Optional subdomain for a new site only. Supply only when explicitly requested. Never combine with siteId.',
+  );
 export const publishHtmlInputSchema = z.strictObject({
   html: z.string().min(1).describe('HTML content, up to 10 MiB of UTF-8. No local files are read.'),
   siteId: siteIdArgument,
+  subdomain: subdomainArgument,
 });
 export const publishSiteOutputSchema = z.strictObject({
   siteId: siteIdentifier,
   url: z.string().describe('Fixed site URL'),
+  customUrl: z.string().optional().describe('Preferred public URL when a subdomain is bound'),
   deploymentId: siteIdentifier,
   version: z.number().int().positive(),
 });
 export const PUBLISH_HTML_TOOL_DESCRIPTOR = {
   name: PUBLISH_HTML_TOOL_NAME,
   description: PUBLISH_HTML_TOOL_DESCRIPTION,
-  inputSchema: z.toJSONSchema(publishHtmlInputSchema),
+  inputSchema: z.toJSONSchema(publishHtmlInputSchema.omit({ subdomain: true })),
   outputSchema: z.toJSONSchema(publishSiteOutputSchema),
+} as const;
+
+export const PUBLISH_HTML_WITH_SUBDOMAIN = {
+  ...PUBLISH_HTML_TOOL_DESCRIPTOR,
+  inputSchema: z.toJSONSchema(publishHtmlInputSchema),
 } as const;

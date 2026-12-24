@@ -6,7 +6,7 @@ import {
   siteCleanupProgress,
 } from '@mote/storage';
 import type { AdminBindings, Owner } from './auth.js';
-import { publicationTarget, InvalidRequest, type Input } from './catalog.js';
+import { aliasFields, publicationTarget, InvalidRequest, type Input } from './catalog.js';
 
 function versionTarget(owner: Owner, input: Input) {
   const { siteId, deploymentId, revision } = input;
@@ -66,6 +66,7 @@ export async function siteVersions(env: AdminBindings, owner: Owner, input: Inpu
     `SELECT d.version,d.deployment_id deploymentId,d.file_count fileCount,d.bytes,
     d.committed_at committedAt,d.state,d.deployment_id=s.current_deployment live,
     CASE WHEN d.state='committed' AND p.state='active' THEN d.preview_id END preview,
+    ${owner.aliases.readable ? "(SELECT hostname FROM site_aliases WHERE site_id=s.site_id AND state='bound')" : 'NULL'} aliasHost,
     j.id jobId,j.state jobState,j.attempts
     FROM publications p JOIN sites s ON p.kind=s.kind AND s.site_id=p.public_id
     LEFT JOIN deployments d ON d.site_id=s.site_id AND d.state IN ('committed','deleting') AND (? IS NULL OR d.version<?)
@@ -76,7 +77,20 @@ export async function siteVersions(env: AdminBindings, owner: Owner, input: Inpu
     ORDER BY d.version DESC LIMIT ?`,
   )
     .bind(before, before, revision, spaceId, id, id + '.' + owner.siteDomain, limit + 1)
-    .all<{ deploymentId: string | null; version: number; preview: string | null; live: number }>();
+    .all<{
+      aliasHost: string | null;
+      fileCount: number;
+      bytes: number;
+      committedAt: string;
+      state: string;
+      jobId: number | null;
+      jobState: string | null;
+      attempts: number | null;
+      deploymentId: string | null;
+      version: number;
+      preview: string | null;
+      live: number;
+    }>();
   if (!results.length) return null;
   const versions = results
     .slice(0, limit)
@@ -85,10 +99,22 @@ export async function siteVersions(env: AdminBindings, owner: Owner, input: Inpu
       if (!isSiteId(version.deploymentId) || (preview !== null && !isSiteId(preview)))
         throw new Error('Invalid version');
       return {
-        ...version,
+        deploymentId: version.deploymentId,
+        version: version.version,
+        fileCount: version.fileCount,
+        bytes: version.bytes,
+        committedAt: version.committedAt,
+        state: version.state,
+        jobId: version.jobId,
+        jobState: version.jobState,
+        attempts: version.attempts,
         current: Boolean(live),
         previewUrl: preview ? 'https://v-' + preview + '.' + owner.siteDomain : null,
       };
     });
-  return { versions, next: results.length > limit ? versions.at(-1)?.version : null };
+  return {
+    ...aliasFields(results[0]!.aliasHost, owner.siteDomain, owner.aliases.reserved),
+    versions,
+    next: results.length > limit ? versions.at(-1)?.version : null,
+  };
 }

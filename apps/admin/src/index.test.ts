@@ -98,6 +98,7 @@ beforeEach(async () => {
   await db.batch([
     db.prepare('UPDATE sites SET current_deployment=NULL'),
     ...[
+      'site_aliases',
       'retired_previews',
       'cleanup_jobs',
       'operations',
@@ -851,4 +852,61 @@ it('binds CSRF to the exact Admin hostname even with the same session, space and
   });
   expect(response.status).toBe(403);
   expect(request.bodyUsed).toBe(false);
+});
+
+it('allows only the owner to check, bind, find, rename and remove an alias', async () => {
+  const { siteId: id, url } = await versionedSite();
+  const config = { ...bindings, MOTE_SITE_ALIASES: 'write', MOTE_RESERVED_SUBDOMAINS: 'mail' };
+  const path = '/api/sites/subdomain';
+  const input = { id, revision: 3, subdomain: 'Weekly' };
+  const write = (data: unknown) => worker.fetch(req(path, data), config);
+  const check = (subdomain: string) =>
+    worker.fetch(req(path + '/check', { id, subdomain }), config);
+  expect((await worker.fetch(req(path, input, { 'X-Mote-CSRF': 'invalid' }), config)).status).toBe(
+    403,
+  );
+  expect(
+    (await worker.fetch(req(path, input, { Origin: 'https://weekly.mote.pub' }), config)).status,
+  ).toBe(403);
+  expect(
+    (await worker.fetch(req(path, input), { ...config, MOTE_SITE_ALIASES: 'read' })).status,
+  ).toBe(403);
+  expect((await check('mail')).status).toBe(400);
+  expect((await check('weekly.mote.pub')).status).toBe(400);
+  expect(await (await check('Weekly')).json()).toMatchObject({
+    available: true,
+    subdomain: 'weekly',
+  });
+  const customUrl = 'https://weekly.mote.pub';
+  expect(await (await write(input)).json()).toMatchObject({ revision: 4, customUrl, url });
+  expect((await write(input)).status).toBe(409);
+  const second = await versionedSite();
+  const conflict = await write({ ...input, id: second.siteId });
+  expect(conflict.status).toBe(409);
+  expect(await conflict.json()).toEqual({ error: 'SUBDOMAIN_UNAVAILABLE' });
+  const find = async (q: string) =>
+    (await worker.fetch(req('/api/publications/search', { kind: 'site', q }), config)).json<{
+      items: unknown[];
+    }>();
+  for (const q of ['weekly', 'WEEKLY.MOTE.PUB', customUrl + '/guide/', id, url]) {
+    expect((await find(q)).items).toMatchObject([{ id, url, customUrl, version: 2 }]);
+  }
+  expect(
+    await (await worker.fetch(req('/api/sites/details', { id, revision: 4 }), config)).json(),
+  ).toMatchObject({ customUrl });
+  expect((await write({ id, revision: 4, subdomain: 'report' })).status).toBe(200);
+  expect((await find(customUrl)).items).toEqual([]);
+  expect((await write({ id, revision: 5, subdomain: null })).status).toBe(200);
+  expect((await find('report.mote.pub')).items).toEqual([]);
+  expect((await write({ id, revision: 6, subdomain: 'weekly' })).status).toBe(200);
+  expect(
+    (
+      await worker.fetch(req(path, { id, revision: 7, subdomain: null }), {
+        ...config,
+        MOTE_SPACE_ID: 'other',
+      })
+    ).status,
+  ).toBe(403);
+  const other = await versionedSite('other');
+  expect((await write({ ...input, id: other.siteId })).status).toBe(409);
 });

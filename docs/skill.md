@@ -43,6 +43,8 @@ See the [CLI reference](cli.md), [authentication guide](authentication.md) and [
 
 ## What it does
 
+On supported instances, ask for a specific subdomain only when creating a Site. The Skill checks CLI help or the MCP tool schema, prefers `customUrl` for sharing and keeps `siteId` for updates. If you only know the alias, look up the Site ID in Admin. See [custom subdomains](cli.md#custom-subdomains).
+
 Ask the agent to publish a document, share a self-contained HTML page, or publish a static build directory. The skill checks the configured instance, available tools, file limits and link privacy.
 
 - Markdown text uses `publish_markdown`. With local images, use the CLI or local `publish_markdown_file` and preserve relative paths. Edits require a new URL.

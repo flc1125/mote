@@ -1,8 +1,8 @@
-import { isSiteDomain } from '@mote/core';
+import { aliasPolicy, type AliasBindings, isSiteDomain } from '@mote/core';
 import { readSnapshotManifest, resolveSiteDeployment, type StorageBindings } from '@mote/storage';
 import { siteRoute } from './route.js';
 
-export interface SiteBindings extends StorageBindings {
+export interface SiteBindings extends StorageBindings, AliasBindings {
   MOTE_SITE_DOMAIN?: string;
   DOCUMENTS: R2Bucket;
 }
@@ -29,9 +29,16 @@ async function serve(request: Request, env: SiteBindings) {
     !env.DOCUMENTS
   )
     return unavailable();
-  const route = siteRoute(request, domain);
+  const aliases = aliasPolicy(env);
+  const route = siteRoute(request, domain, aliases);
   if (!route) return missing();
-  const deployment = await resolveSiteDeployment(env.CATALOG, domain, route.id, route.preview);
+  const deployment = await resolveSiteDeployment(
+    env.CATALOG,
+    domain,
+    route.id,
+    route.preview,
+    aliases,
+  );
   if (!deployment) return missing();
 
   const manifest = await readSnapshotManifest(env.DOCUMENTS, deployment);
