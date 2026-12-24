@@ -107,7 +107,7 @@ Production enables custom subdomains on `mote.pub`. The `access-test` environmen
 
 ## Publication access
 
-Writes default to off. The reader checks remain active even when writes are off. Review each environment independently.
+The production configuration enables password and expiration changes in the API and Admin. The `access-test` configuration keeps these writes off. Reader checks remain active even when writes are off. Review each environment independently.
 
 1. Back up D1 and rehearse restoration in isolation. Apply `packages/storage/migrations/0006_publication_access.sql` after 0005. Check publication counts, lifecycle states, aliases and current deployments. Existing rows default to link access without expiration. No R2 rewrite is needed.
 2. Deploy compatible Viewer, Site, Admin and API builds before allowing policy changes. Keep pre-Worker caches off, require HTTPS, and check that the root `/unlock` and Site `POST /_mote/reader` reach the correct Workers. Test password verification CPU and concurrency against the actual Workers plan.

@@ -242,9 +242,12 @@ describe('Worker source configuration allowlist', () => {
       expect(config.cache.enabled).toBe(false);
       expect(config.vars).not.toHaveProperty('MOTE_SITE_DOMAIN');
       expect(config.vars).not.toHaveProperty('MOTE_SITE_ALIASES');
+      expect(config.vars).not.toHaveProperty('MOTE_ACCESS_WRITES');
     } else {
       expect(storage.sites).toBe(true);
       expect(storage.aliases).toBe('write');
+      expect(storage.accessWrites).toBe(true);
+      expect(config.vars.MOTE_ACCESS_WRITES).toBe('enabled');
       expect(config.vars.MOTE_SITE_ALIASES).toBe('write');
       expect(config.vars.MOTE_SITE_DOMAIN).toBe('mote.pub');
     }
@@ -255,6 +258,7 @@ describe('Worker source configuration allowlist', () => {
     (role) => {
       const config = sourceConfig(role).env['access-test'];
       expect(config.vars).not.toHaveProperty('MOTE_SITE_ALIASES');
+      expect(config.vars).not.toHaveProperty('MOTE_ACCESS_WRITES');
       const suffix = role === 'api' ? '/api/*' : '/*';
       expect(config.routes).toEqual([{ pattern: 'test.mote.pub' + suffix, zone_name: 'mote.pub' }]);
       expect(config.vars.MOTE_STORAGE_MODE).toBe('managed');

@@ -51,6 +51,7 @@ it('keeps production Admin on its exact hostname alongside the Site wildcard', (
     MOTE_STORAGE_MODE: 'managed',
     MOTE_SITE_DOMAIN: 'mote.pub',
     MOTE_SITE_ALIASES: 'write',
+    MOTE_ACCESS_WRITES: 'enabled',
     MOTE_ACCESS_HOSTNAME: 'admin.mote.pub',
     MOTE_ACCESS_ISSUER: targets.issuer,
     MOTE_ACCESS_AUD: targets.publishingWorkers.production.adminAud,
@@ -68,10 +69,11 @@ it('can prepare a read-only production Admin before enabling Site', () => {
   const fallback = publishingPlan(
     'production',
     { ...targets.publishingWorkers.production, adminMode: 'migrating', siteEnabled: false },
-    { ...targetFor('production').storage, sites: false, aliases: 'off' },
+    { ...targetFor('production').storage, sites: false, aliases: 'off', accessWrites: false },
   );
   const vars = { ...admin.vars, MOTE_STORAGE_MODE: 'migrating' };
   delete vars.MOTE_SITE_ALIASES;
+  delete vars.MOTE_ACCESS_WRITES;
   expect(fallback).toEqual({
     admin: { ...admin, vars },
     site: null,
@@ -87,12 +89,17 @@ it('keeps disabled production Workers out of the deployment plan', () => {
   };
   expect(() => publishingPlan('production', off)).toThrow(/before the Site API/);
   const storage = { ...targetFor('production').storage, sites: false, aliases: 'off' };
-  expect(publishingPlan('production', off, storage)).toEqual({ admin: null, site: null });
+  expect(() => publishingPlan('production', off, storage)).toThrow(/access requires managed Admin/);
+  expect(publishingPlan('production', off, { ...storage, accessWrites: false })).toEqual({
+    admin: null,
+    site: null,
+  });
 });
 
 it('keeps the test Admin managed and its Site disabled', () => {
   const { admin, site } = publishingPlan('access-test');
   expect(site).toBeNull();
+  expect(admin.vars).not.toHaveProperty('MOTE_ACCESS_WRITES');
   expect(admin.vars).toMatchObject({
     MOTE_STORAGE_MODE: 'managed',
     MOTE_SITE_DOMAIN: 'test.mote.pub',

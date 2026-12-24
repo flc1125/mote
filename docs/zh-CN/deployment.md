@@ -107,7 +107,7 @@ node scripts/workers/prepare.mjs site production && pnpm --filter @mote/site exe
 
 ## 访问权限上线
 
-权限写入默认关闭，读取检查始终生效。各环境分别评审。
+生产配置在 API 和 Admin 开启密码与有效期写入，`access-test` 配置仍关闭这两项写入。关闭写入后，读取检查仍然生效。各环境分别评审。
 
 1. 备份 D1，在隔离环境演练还原。按顺序在 0005 后应用 `packages/storage/migrations/0006_publication_access.sql`。核对记录数、状态、别名和线上版本。历史记录默认凭链接、长期有效，无需重写 R2。
 2. 先升级 Viewer、Site、Admin 和 API。保持执行前缓存关闭，使用 HTTPS。核对根域 `/unlock`、站点 `POST /_mote/reader` 的路由，在目标 Workers 套餐验证密码校验的 CPU 用量和并发预算。
