@@ -1,7 +1,14 @@
 import assert from 'node:assert/strict';
 import { writeFile } from 'node:fs/promises';
 import { dirname, join, relative } from 'node:path';
-import { expectedConfig, root, targetFor, targets, validatePublishingRoutes } from './config.mjs';
+import {
+  aliasVars,
+  expectedConfig,
+  root,
+  targetFor,
+  targets,
+  validatePublishingRoutes,
+} from './config.mjs';
 
 // Derive both Workers from the same reviewed catalog, bucket, hostname and zone.
 // Only offline verification supplies overrides. The preparation command always uses targets.json.
@@ -70,7 +77,11 @@ export function publishingPlan(
     workers_dev: false,
     preview_urls: false,
     routes: [{ pattern: targets.publishingRoutes[environment][role], zone_name: target.zoneName }],
-    vars: { MOTE_STORAGE_MODE: adminMode, MOTE_SITE_DOMAIN: target.hostname },
+    vars: {
+      MOTE_STORAGE_MODE: adminMode,
+      MOTE_SITE_DOMAIN: target.hostname,
+      ...aliasVars(storage),
+    },
   });
   const admin = base('admin');
   // Keep the exact route ahead of Site and the custom domain for nested test TLS.

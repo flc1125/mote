@@ -1,8 +1,9 @@
+import type { AliasPolicy } from '@mote/core';
 import { ICON_SVG, TOKENS_CSS, BASE_CSS } from '@mote/theme';
 import { styles } from './style.js';
 import { client } from './client.js';
 
-export function page(nonce: string, csrf: string, writable: boolean) {
+export function page(nonce: string, csrf: string, writable: boolean, aliases: AliasPolicy) {
   return `<!doctype html>
 <html lang="zh-CN"><head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
@@ -10,7 +11,7 @@ export function page(nonce: string, csrf: string, writable: boolean) {
 <title>发布库 · Mote</title>
 <link rel="icon" href="data:image/svg+xml,${encodeURIComponent(ICON_SVG)}">
 <style nonce="${nonce}">${TOKENS_CSS}${BASE_CSS}${styles}</style></head>
-<body data-writable="${writable}">
+<body data-writable="${writable}" data-aliases="${aliases.writable && writable}">
 <svg xmlns="http://www.w3.org/2000/svg" width="0" height="0" aria-hidden="true"><defs>
   <g id="i-lock"><rect x="5" y="10" width="14" height="11" rx="3"/><path d="M8 10V7a4 4 0 1 1 8 0v3M12 15v2"/></g>
   <g id="i-doc"><path d="M14 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9l-6-6ZM14 3v6h6M8 12h8M8 16h5"/></g>
@@ -42,6 +43,21 @@ export function page(nonce: string, csrf: string, writable: boolean) {
   <div class="between"><h2 id="heading">管理文档</h2><button id="close" class="action" aria-label="关闭">${icon('close', 18)}</button></div>
   <p id="original"></p><p class="muted" id="file"></p><p class="address" id="address"></p>
   <section id="editor">
+    <details id="domains" hidden>
+      <summary>站点地址</summary>
+      <div id="siteLinks"></div>
+      ${aliases.readable ? '' : '<p class="muted">自定义地址未启用，请分享原始地址。</p>'}
+      <section id="aliasEditor">
+        <label for="alias">自定义子域名</label>
+        <div class="inline"><input id="alias" placeholder="weekly" spellcheck="false" autocomplete="off" autocapitalize="none"><span id="suffix"></span></div>
+        <p class="muted" id="availability" role="status"></p>
+        <div class="between">
+          <button class="btn" id="checkAlias">检查名称</button>
+          <button class="danger" id="unbind">解绑</button>
+          <button class="btn primary" id="bind" disabled>绑定</button>
+        </div>
+      </section>
+    </details>
     <section id="history" hidden><h3>历史版本</h3><div id="versions"></div><button id="moreVersions" class="btn" hidden>加载更早版本</button></section>
     <label>管理名称<input id="name" maxlength="160" placeholder="留空使用公开标题" autocomplete="off"></label>
     <label>备注<textarea id="note" rows="3" maxlength="4000" placeholder="仅自己可见"></textarea></label>

@@ -90,6 +90,7 @@ beforeAll(async () => {
                 VIEWER_BASE_URL: 'https://mote.pub',
                 CATALOG: db,
                 MOTE_SITE_DOMAIN: 'mote.pub',
+                MOTE_SITE_ALIASES: 'write',
                 MOTE_STORAGE_MODE: 'managed',
                 MOTE_PUBLISHERS: JSON.stringify({
                   spaceId: 'personal',
@@ -168,7 +169,7 @@ describe('MCP integration (publish -> view)', () => {
   });
 });
 
-async function cli(path: string, siteId?: string) {
+async function cli(path: string, siteId?: string, subdomain?: string) {
   let out = '',
     err = '';
   const result = await run(
@@ -180,6 +181,7 @@ async function cli(path: string, siteId?: string) {
       'cli-test-token',
       '--json',
       ...(siteId ? ['--site', siteId] : []),
+      ...(subdomain ? ['--subdomain', subdomain] : []),
     ],
     {
       stdout: (t) => {
@@ -200,6 +202,7 @@ const readSite = (url: string) =>
     CATALOG: db,
     MOTE_STORAGE_MODE: 'managed',
     MOTE_SITE_DOMAIN: 'mote.pub',
+    MOTE_SITE_ALIASES: 'write',
   });
 it('updates a CLI site from local and remote MCP, then updates an MCP site from CLI', async () => {
   const dir = await mkdtemp(join(workDir, 'site-'));
@@ -287,3 +290,37 @@ it('keeps file and directory selection distinct and enforces all site limits bef
   await tooBig();
   expect(siteRequests).toBe(before);
 }, 15000);
+
+it('shares a CLI alias with local MCP, and creates aliases with all three Site tools', async () => {
+  const dir = await mkdtemp(join(workDir, 'alias-'));
+  const path = join(dir, 'index.html');
+  await writeFile(path, '<h1>one</h1>');
+  const first = await cli(dir, undefined, 'WeeKly');
+  const customUrl = 'https://weekly.mote.pub';
+  expect(first.customUrl).toBe(customUrl);
+  const updated = await client.callTool({
+    name: 'publish_html',
+    arguments: { html: 'two', siteId: first.siteId },
+  });
+  expect(updated.structuredContent).toMatchObject({ customUrl, url: first.url, version: 2 });
+  expect(updated.content).toEqual([{ type: 'text', text: customUrl }]);
+  expect(await (await readSite(customUrl)).text()).toBe('two');
+  for (const [name, subdomain, args] of [
+    ['publish_html', 'inline', { html: 'ok' }],
+    ['publish_html_file', 'standalone', { path }],
+    ['publish_site', 'build', { path: dir }],
+  ] as const) {
+    const result = await client.callTool({ name, arguments: { ...args, subdomain } });
+    expect(result.structuredContent).toMatchObject({
+      customUrl: 'https://' + subdomain + '.mote.pub',
+      version: 1,
+    });
+    const count = siteRequests;
+    const denied = await client.callTool({
+      name,
+      arguments: { ...args, subdomain, siteId: first.siteId },
+    });
+    expect(denied.isError).toBe(true);
+    expect(siteRequests).toBe(count);
+  }
+});

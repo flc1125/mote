@@ -35,7 +35,10 @@ export type PublishManifestValidationResult =
   | { ok: true }
   | {
       ok: false;
-      code: typeof ErrorCode.InvalidDocument | typeof ErrorCode.BundleTooLarge;
+      code:
+        | typeof ErrorCode.MalformedRequest
+        | typeof ErrorCode.InvalidDocument
+        | typeof ErrorCode.BundleTooLarge;
       issues: string[];
     };
 
@@ -45,6 +48,14 @@ export function validatePublishManifest(value: unknown): PublishManifestValidati
 
   if (!isRecord(value)) {
     return { ok: false, code: ErrorCode.InvalidDocument, issues: ['manifest must be an object'] };
+  }
+
+  if ('subdomain' in value || 'siteId' in value) {
+    return {
+      ok: false,
+      code: ErrorCode.MalformedRequest,
+      issues: ['Site options are invalid for Markdown'],
+    };
   }
 
   // Reject count overruns before traversing entries or reading any image bytes.

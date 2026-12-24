@@ -1,7 +1,7 @@
 import { createAccessVerifier, type AccessConfig, type KeyResolver } from '@mote/access';
-import { isSiteDomain } from '@mote/core';
+import { aliasPolicy, type AliasBindings, isSiteDomain } from '@mote/core';
 
-export interface AdminBindings extends AccessConfig {
+export interface AdminBindings extends AccessConfig, AliasBindings {
   MOTE_SITE_DOMAIN?: string;
   MOTE_ADMIN_SUBJECT?: string;
   MOTE_SPACE_ID?: string;
@@ -45,6 +45,7 @@ export function createOwnerVerifier(keys?: KeyResolver) {
     return {
       spaceId,
       siteDomain,
+      aliases: aliasPolicy(env),
       actorId: 'owner',
       writable: env.MOTE_STORAGE_MODE === 'managed',
       async csrf() {

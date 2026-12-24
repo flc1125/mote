@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest';
-import { targets, targetFor } from './config.mjs';
+import { targets, targetFor, expectedConfig } from './config.mjs';
 import { publishingPlan } from './publishing.mjs';
 
 const workers = {
@@ -184,4 +184,26 @@ it('rejects reused Admin audiences and D1 resources across environments', () => 
     Object.assign(production, snapshot);
     targetFor('production').storage = otherStorage;
   }
+});
+
+it('keeps alias policy consistent across the three Site components, excluded from Viewer', () => {
+  for (const aliases of ['read', 'write']) {
+    const changes = { sites: true, aliases, reservedSubdomains: ['billing', 'mail'] };
+    const { site, admin } = plan({}, changes);
+    const target = targetFor('access-test');
+    const override = { ...target, storage: { ...storage, ...changes } };
+    for (const config of [site, admin, expectedConfig('api', 'access-test', override)])
+      expect(config.vars).toMatchObject({
+        MOTE_SITE_ALIASES: aliases,
+        MOTE_RESERVED_SUBDOMAINS: 'billing,mail',
+      });
+    expect(expectedConfig('viewer', 'access-test', override).vars).not.toHaveProperty(
+      'MOTE_SITE_ALIASES',
+    );
+  }
+  expect(() => plan({}, { aliases: 'write' })).toThrow();
+  expect(() => plan({}, { sites: true, aliases: 'invalid' })).toThrow();
+  expect(() =>
+    plan({}, { sites: true, aliases: 'write', reservedSubdomains: ['mail.example'] }),
+  ).toThrow();
 });

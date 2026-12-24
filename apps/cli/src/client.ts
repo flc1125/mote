@@ -1,5 +1,5 @@
 import type { SiteBundle } from './site-bundle.js';
-import { isSiteId } from '@mote/core';
+import { isSiteId, siteAlias } from '@mote/core';
 import {
   PUBLISH_PATH,
   SITE_PUBLISH_PATH,
@@ -70,6 +70,7 @@ export async function publishBundle(
 }
 
 export interface SitePublishResult {
+  customUrl?: string;
   siteId: string;
   url: string;
   deploymentId: string;
@@ -80,11 +81,15 @@ export async function publishSite(
   options: PublishClientOptions,
   bundle: SiteBundle,
   siteId?: string,
+  subdomain?: string,
 ): Promise<SitePublishResult> {
   // An explicit target must never fall back to creating another site.
   if (siteId !== undefined && !isSiteId(siteId)) throw new CliError('Invalid site ID');
+  const label = subdomain === undefined ? undefined : siteAlias(subdomain);
+  if (label === null || (label && siteId !== undefined) || 'subdomain' in bundle.manifest)
+    throw new CliError('Invalid subdomain or conflicting update target');
   const form = new FormData();
-  form.append('manifest', JSON.stringify(bundle.manifest));
+  form.append('manifest', JSON.stringify({ ...bundle.manifest, subdomain: label }));
   for (const file of bundle.files) {
     form.append(
       file.field,
@@ -92,7 +97,7 @@ export async function publishSite(
     );
   }
   const path = siteId === undefined ? SITE_PUBLISH_PATH : siteDeploymentPath(siteId);
-  const response = await upload(options, path, form);
+  const response = await upload(options, path, form, Boolean(label));
   try {
     const result: unknown = await response.json();
     if (
@@ -100,10 +105,28 @@ export async function publishSite(
       (siteId === undefined ? result.version !== 1 : result.siteId !== siteId || result.version < 2)
     )
       throw new Error();
-    const { url, deploymentId, version } = result;
-    return { siteId: result.siteId, url, deploymentId, version };
+    const { url, customUrl, deploymentId, version } = result;
+    if (label && (!customUrl || new URL(customUrl).hostname.split('.')[0] !== label))
+      throw new Error();
+    if (!siteId && !label && customUrl) throw new Error();
+    if (
+      customUrl &&
+      new URL(options.apiUrl).protocol === 'https:' &&
+      new URL(url).hostname !== result.siteId + '.' + new URL(options.apiUrl).hostname
+    )
+      throw new Error();
+    return {
+      siteId: result.siteId,
+      url,
+      deploymentId,
+      version,
+      ...(customUrl ? { customUrl } : {}),
+    };
   } catch {
-    throw new CliError('invalid site response; outcome unknown, upload was not retried');
+    throw new CliError(
+      'invalid site response; outcome unknown, upload was not retried' +
+        (label ? '. Check Admin before publishing again.' : ''),
+    );
   }
 }
 
@@ -111,6 +134,7 @@ async function upload(
   options: PublishClientOptions,
   path: string,
   form: FormData,
+  requestingAlias = false,
 ): Promise<Response> {
   const fetchImpl = options.fetchImpl ?? fetch;
   const api = apiOrigin(
@@ -145,6 +169,14 @@ async function upload(
         `HTTP ${response.status}, site publication outcome unknown. Upload was not retried.`,
       );
     }
+    if (requestingAlias && response.status === 409)
+      throw new CliError('HTTP 409: subdomain unavailable. No site was created.');
+    if (requestingAlias && (response.status === 403 || response.status === 422))
+      throw new CliError(
+        'HTTP ' +
+          response.status +
+          ': check subdomain support and permissions on this instance. Upload was not retried.',
+      );
     throw new CliError(`publish failed: HTTP ${response.status}; upload was not retried`);
   }
 

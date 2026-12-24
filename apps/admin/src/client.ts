@@ -68,10 +68,14 @@ async function api(path, input) {
     headers: { 'Content-Type': 'application/json', 'X-Mote-CSRF': csrf },
     body: JSON.stringify(input),
   });
+  if (path === 'sites/subdomain' && response.status === 409) {
+    const result = await response.json();
+    if (result.error === 'SUBDOMAIN_UNAVAILABLE') throw new Error('该名称已不可用，请换一个。');
+  }
   if (!response.ok)
     throw new Error(
       {
-        400: '输入无效，请检查后重试。',
+        400: path.startsWith('sites/subdomain') ? '名称格式无效或已保留，请仅输入 3–63 位可用前缀。' : '输入无效，请检查后重试。',
         403: '会话已失效，请刷新页面并重新登录。',
         409: '内容已发生变化，请关闭窗口，刷新列表后重试。',
       }[response.status] || '操作结果暂时无法确认，请先刷新列表。',
@@ -92,11 +96,12 @@ function row(item) {
   doc.append(icon('doc', 22));
   const info = node('div', 'info');
   const site = item.kind === 'site';
+  const share = item.customUrl || item.url;
   const label = item.displayName || item.title || item.filename || item.id;
   const link = node(item.state === 'active' ? 'a' : 'strong', '', label);
   link.title = label;
   if (item.state === 'active') {
-    link.href = item.url;
+    link.href = share;
     link.target = '_blank';
     link.rel = 'noopener noreferrer';
   }
@@ -107,7 +112,7 @@ function row(item) {
       'address truncate',
       (site ? 'Site' + (item.version ? ' v' + item.version : '') : 'Markdown') +
         ' · ' +
-        item.url.slice(8),
+        share.slice(8),
     ),
   );
   title.append(doc, info);
@@ -144,14 +149,7 @@ function row(item) {
       tools.append(star);
     }
     tools.append(
-      action('copy', site ? '复制固定链接' : '复制链接', async () => {
-        try {
-          await navigator.clipboard.writeText(item.url);
-          feedback('链接已复制');
-        } catch {
-          window.prompt('请手动复制链接', item.url);
-        }
-      }),
+      action('copy', item.customUrl ? '复制自定义地址' : site ? '复制固定链接' : '复制链接', () => copyValue(share)),
     );
   }
   tools.append(action('more', site ? '管理站点' : '管理文档', () => openDetails(item)));
@@ -336,6 +334,67 @@ async function loadVersions(item, token, before = null) {
   }
 }
 
+async function copyValue(value) {
+  try {
+    await navigator.clipboard.writeText(value);
+    feedback('已复制');
+  } catch {
+    window.prompt('请手动复制', value);
+  }
+}
+
+let checkedAlias;
+function clearAliasCheck() {
+  checkedAlias = null;
+  $('availability').textContent = '3–63 位字母、数字或连字符，首尾不能是连字符。';
+  $('bind').disabled = true;
+}
+
+function showDomains(item) {
+  $('domains').hidden = item.kind !== 'site';
+  $('domains').open = false;
+  $('siteLinks').replaceChildren();
+  if (item.kind !== 'site') return;
+  for (const [label, value] of [['自定义地址', item.customUrl], ['原始地址', item.url], ['站点 ID', item.id]]) {
+    if (!value) continue;
+    const line = node('div', 'between');
+    line.append(node('span', 'muted', label), node('span', 'address', value),
+      action('copy', '复制' + label, () => copyValue(value)));
+    $('siteLinks').append(line);
+  }
+  $('aliasEditor').hidden = document.body.dataset.aliases !== 'true' || item.state !== 'active';
+  $('suffix').textContent = new URL(item.url).hostname.slice(item.id.length);
+  $('alias').value = item.subdomain || '';
+  $('unbind').hidden = !item.customUrl;
+  $('bind').textContent = item.customUrl ? '更换' : '绑定';
+  clearAliasCheck();
+}
+
+$('alias').oninput = clearAliasCheck;
+$('checkAlias').onclick = async () => {
+  const token = detailToken;
+  const subdomain = $('alias').value;
+  clearAliasCheck();
+  const current = () => dialog.open && detailToken === token && $('alias').value === subdomain;
+  $('availability').textContent = '正在检查…';
+  try {
+    const data = await api('sites/subdomain/check', {id: editing.id, subdomain});
+    if (!current()) return;
+    if (data.available && !data.current) {
+      checkedAlias = data.subdomain;
+      $('bind').disabled = false;
+    }
+    $('availability').textContent = data.current ? '本站已使用此名称。' :
+      data.available ? data.subdomain + $('suffix').textContent + ' 可用。' : '该名称不可用，请换一个。';
+  } catch (e) {
+    if (current()) $('availability').textContent = e.message;
+  }
+};
+$('bind').onclick = () => {
+  if (checkedAlias) confirmChange('bind');
+};
+$('unbind').onclick = () => confirmChange('unbind');
+
 function openDetails(item) {
   if (busy) return;
   editing = item;
@@ -345,7 +404,8 @@ function openDetails(item) {
   $('heading').textContent =
     item.state === 'deleting' ? '清理进度' : site ? '管理站点' : '管理文档';
   $('original').textContent = site ? item.displayName || item.id : item.title;
-  $('address').textContent = item.url;
+  $('address').textContent = item.customUrl || item.url;
+  showDomains(item);
   $('file').textContent =
     item.state === 'deleting'
       ? ''
@@ -397,12 +457,25 @@ function confirmChange(kind, version) {
   returnFocus = document.activeElement;
   const site = editing.kind === 'site';
   const remove = kind === 'delete';
+  const addresses = editing.customUrl ? '原始地址和自定义地址' : '固定链接';
   const current = 'v' + editing.version;
   const label = version ? 'v' + version.version : '';
   const [heading, impact, submit] = {
+    bind: [
+      '确认自定义地址',
+      '任何人都能通过 ' + checkedAlias + $('suffix').textContent + ' 访问站点。' +
+        (editing.customUrl ? '旧地址 ' + editing.customUrl + ' 将失效。' : '') +
+        '原始地址仍然有效。不同地址的浏览器本地数据独立。',
+      '确认绑定',
+    ],
+    unbind: [
+      '确认解绑',
+      '解绑后 ' + editing.customUrl + ' 将无法访问。原始地址仍然有效，只有本站可重新绑定该名称。',
+      '确认解绑',
+    ],
     rollback: [
       '确认回滚',
-      '将当前 ' + current + ' 切换到 ' + label + '。固定链接不变，所有版本都会保留。',
+      '将当前 ' + current + ' 切换到 ' + label + '。' + addresses + '不变，所有版本都会保留。',
       '确认回滚',
     ],
     'delete-version': [
@@ -413,13 +486,13 @@ function confirmChange(kind, version) {
         size(version?.bytes || 0) +
         '）的文件和预览，无法再回滚到该版本。当前 ' +
         current +
-        '、固定链接和其他版本不受影响。',
+        '、' + addresses + '和其他版本不受影响。',
       '永久删除版本',
     ],
     delete: site
       ? [
           '永久删除整站',
-          '固定链接和全部预览将立即失效。当前 ' +
+          addresses + '及全部预览将立即失效。当前 ' +
             current +
             '、所有历史版本、资源和管理信息将永久清除，无法撤销。',
           '永久删除整站',
@@ -432,7 +505,7 @@ function confirmChange(kind, version) {
     disable: [
       '停用链接',
       site
-        ? '固定链接、所有版本预览和资源都将停止访问。恢复后原链接和版本保持不变。'
+        ? addresses + '、所有版本预览和资源都将停止访问。恢复后原链接和版本保持不变。'
         : '新请求将无法查看正文和图片。你可以随时恢复原链接。',
       '确认停用',
     ],
@@ -461,7 +534,9 @@ async function change(item, action, fields, message) {
   dialog.inert = true;
   try {
     const versionAction = ['rollback', 'delete-version', 'retry-version'].includes(action);
-    const result = versionAction
+    const result = action === 'subdomain'
+      ? await api('sites/subdomain', {id: item.id, revision: item.revision, ...fields})
+      : versionAction
       ? await api('sites/' + action, { siteId: item.id, revision: item.revision, ...fields })
       : await api((item.kind === 'site' ? 'sites' : 'documents') + '/update', {
           id: item.id,
@@ -524,6 +599,10 @@ $('access').onclick = () =>
 $('remove').onclick = () => confirmChange('delete');
 const removed = () => (editing.kind === 'site' ? '站点已删除' : '文档已删除');
 $('confirm').onclick = () => {
+  if (confirmAction === 'bind' && checkedAlias)
+    return change(editing, 'subdomain', {subdomain: checkedAlias}, '自定义地址已保存');
+  if (confirmAction === 'unbind')
+    return change(editing, 'subdomain', {subdomain: null}, '已恢复原始地址');
   if (selectedVersion) {
     const { deploymentId, version } = selectedVersion;
     if (confirmAction === 'rollback')

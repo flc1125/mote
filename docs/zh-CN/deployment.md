@@ -96,6 +96,15 @@ node scripts/workers/prepare.mjs site production && pnpm --filter @mote/site exe
 - 启用撤回前关闭执行前缓存，清理旧边缘缓存。从多个位置预热并复测正文、图片、站点和预览。停用后 GET、HEAD、Range 及条件请求都应返回 404，恢复后应能正常读取。浏览器已下载的副本仍可能存在。
 - 单站故障可在后台切换当前版本指针。开放撤回后，Worker 只能回退到仍检查目录状态的版本，无法保证时先阻断对应路由。数据库恢复后先核对删除和停用记录，再恢复流量。
 
+### 自定义子域名
+
+仓库默认关闭别名。已经启用通配 DNS、HTTPS 与 Site 路由的实例无需为每个名称配置路由。上线前复核通配覆盖、精确服务路由、保留名和登录 Cookie 范围。
+
+1. 备份 D1，迁移到 `0005_site_aliases.sql`。无需回填站点或重写 R2。先升级所有读取、写入和清理逻辑。
+2. 环境清单 `scripts/workers/targets.json` 中的 `storage` 需启用 `sites: true`。先设 `aliases: "read"`，可用 `reservedSubdomains` 小写名称数组追加系统保留名。在对应环境 API 的 Wrangler 变量中同步 `MOTE_SITE_ALIASES`，非空保留名列表用逗号连接写入 `MOTE_RESERVED_SUBDOMAINS`。Site 和 Admin 的生成配置会使用同一份清单。先部署 Site，再部署 Admin 和 API。
+3. 验证旧地址、预览、本人登录后，将三个 Worker 的模式切到 `write`。用获准样本核对申请、更名、回滚及两个地址的撤回，验证未知名称和旧名返回 404。
+4. 暂停新绑定时退回 `read`。紧急关闭别名读取时，移除清单及对应 API 的别名模式和保留名变量。保留数据库迁移和新版清理逻辑，原始主机继续可用。
+
 ## Markdown 发布检查清单
 
 Markdown 语法或阅读交互变更使用以下清单。版本差异与升级说明集中在

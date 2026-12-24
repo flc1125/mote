@@ -5,6 +5,7 @@
  * actually use is declared.
  */
 declare type R2Bucket = {
+  delete(keys: string[]): Promise<void>;
   get(key: string): Promise<{
     size: number;
     text(): Promise<string>;

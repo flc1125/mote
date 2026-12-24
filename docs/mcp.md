@@ -15,6 +15,8 @@ Production `mote.pub` uses Access. Client/platform verification is listed above;
 
 ## Publishing a site
 
+When the tool advertises `subdomain` and the instance allows it, request a name on creation only. For example, call `publish_html` with `{"html":"<h1>Report</h1>","subdomain":"weekly"}`. Local `publish_html_file` and `publish_site` also accept this argument with `path`. Never combine it with `siteId`. To update, supply only the verified `siteId` with the content or path. A subdomain does not identify an update target. If a name is unavailable, stop and ask for a different name.
+
 Check `tools/list` on the target instance. The remote API advertises `publish_html` only with managed storage and a matching Site domain. The local server registers all five tools. Its Site calls also require an enabled API.
 
 | Tool                        | Input                       | Resulting snapshot                           |
@@ -29,7 +31,7 @@ Each Site tool accepts an optional `siteId`. Omit it to create a site. For examp
 { "html": "<!doctype html><h1>First version</h1>" }
 ```
 
-For local paths, clients requesting progress receive file count, total bytes and excluded relative paths before upload. The first text result is the URL. When files were skipped, a second text item lists their relative paths. Read `{ siteId, url, deploymentId, version }` from `structuredContent`. Treat URLs and identifiers as private. For an update, put `siteId` inside `params.arguments` alongside `html` or `path`. Putting it beside `arguments` is invalid. This complete request uses the local server and a build directory. Replace the placeholder with the ID from the first result.
+For local paths, clients requesting progress receive file count, total bytes and excluded relative paths before upload. The first text result is the URL. When files were skipped, a second text item lists their relative paths. Read `siteId`, `url`, `deploymentId`, `version` and optional `customUrl` from `structuredContent`. The first text item prefers `customUrl` when bound. Treat URLs and identifiers as private. For an update, put `siteId` inside `params.arguments` alongside `html` or `path`. Putting it beside `arguments` is invalid. This complete request uses the local server and a build directory. Replace the placeholder with the ID from the first result.
 
 ```json
 {

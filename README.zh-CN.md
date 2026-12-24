@@ -98,6 +98,8 @@ Skill 通过驱动 CLI 或 MCP 工具完成发布——详见 [Skill 指南（�
 
 ## 🌐 静态站点
 
+已启用[自定义子域名](docs/zh-CN/cli.md#自定义子域名)的实例可用 `mote ./dist --subdomain weekly --json` 新建带别名的站点。已有站点可由本人在后台绑定。两个地址始终指向同一版本。
+
 安装 [CLI](docs/zh-CN/cli.md) 并登录已启用 Site 的实例。首次发布构建目录后，用返回的站点 ID 更新同一网址。
 
 ```bash

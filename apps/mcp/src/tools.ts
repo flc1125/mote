@@ -118,18 +118,23 @@ function htmlBundle(html: string): SiteBundle {
 }
 
 export async function publishSiteInput(
-  input: SiteInput,
+  input: SiteInput & { subdomain?: string },
   siteId: string | undefined,
   deps: McpDeps,
   report?: (message: string) => Promise<void>,
 ) {
+  if (input.subdomain !== undefined && siteId !== undefined)
+    throw new Error('subdomain and siteId are mutually exclusive');
   const options = await publishOptions(deps);
   const bundle =
     'html' in input ? htmlBundle(input.html) : await deps.buildSiteBundle(input.path, input.kind);
   const exclusions = 'Excluded paths: ' + JSON.stringify(bundle.excluded);
   await report?.(`${bundle.files.length} files, ${bundle.totalBytes} bytes. ${exclusions}`);
-  const result = await deps.publishSite(options, bundle, siteId);
-  const content = [{ type: 'text' as const, text: result.url }];
+  const result =
+    input.subdomain === undefined
+      ? await deps.publishSite(options, bundle, siteId)
+      : await deps.publishSite(options, bundle, undefined, input.subdomain);
+  const content = [{ type: 'text' as const, text: result.customUrl ?? result.url }];
   if (bundle.excluded.length) content.push({ type: 'text', text: exclusions });
   return {
     content,

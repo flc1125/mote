@@ -6,6 +6,15 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Added
+
+- Give a Site a memorable address such as `weekly.mote.pub`. On instances with custom subdomains enabled, create one with `mote ./dist --subdomain weekly` or the `subdomain` argument in a Site MCP tool. The owner can also name an existing Site in Admin without uploading it again.
+- Both addresses serve the current version directly and follow updates, rollbacks and access changes. Keep using `siteId` for updates. The original `url` stays stable and `customUrl` is the preferred share link when present.
+
+### Upgrade notes
+
+- Custom subdomains are opt-in. Apply catalog migration 0005 and upgrade the Site, API and Admin Workers before enabling writes. See the [rollout guide](docs/deployment.md#site-subdomains).
+
 ## [0.9.0] - 2026-12-24
 
 ### Added

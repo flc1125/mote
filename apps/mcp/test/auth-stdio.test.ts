@@ -227,10 +227,20 @@ it('keeps the stdio connection open for a full-size HTML payload and its JSON en
   expect(await events()).toEqual([{ event: 'deploy', authorized: true }]);
 }, 15000);
 
-it('rejects a siteId sent outside arguments before publication', async () => {
+it('rejects misplaced Site options before publication', async () => {
   const { client } = await connect(machine);
   const misplaced = { name: 'publish_html', arguments: { html: 'update' }, siteId: 'a'.repeat(20) };
   await expect(client.callTool(misplaced)).rejects.toThrow('siteId belongs in arguments');
+  const alias = { name: 'publish_html', arguments: { html: 'create' }, subdomain: 'weekly' };
+  await expect(client.callTool(alias)).rejects.toThrow('subdomain belongs in arguments');
+  for (const request of [
+    { name: 'publish_markdown', arguments: { markdown: 'test', subdomain: 'weekly' } },
+    { name: 'publish_markdown_file', arguments: { path: 'test.md', subdomain: 'weekly' } },
+  ]) {
+    const result = await client.callTool(request);
+    expect(result.isError).toBe(true);
+    expect(JSON.stringify(result.content)).toContain('subdomain');
+  }
   expect(await events()).toEqual([]);
 });
 

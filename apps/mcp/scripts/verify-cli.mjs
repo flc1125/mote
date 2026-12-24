@@ -26,6 +26,10 @@ export async function verifyMcpCommand(command, cwd, version) {
       'publish_markdown_file',
       'publish_site',
     ]);
+    for (const tool of tools.filter((tool) => !tool.name.startsWith('publish_markdown'))) {
+      assert.equal(tool.inputSchema.properties?.subdomain?.type, 'string');
+      assert.equal(tool.outputSchema?.properties?.customUrl?.type, 'string');
+    }
   } finally {
     await client.close();
   }

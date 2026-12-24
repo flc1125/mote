@@ -37,6 +37,27 @@ export function validatePublishingRoutes(
     'Invalid Admin or Site route',
   );
 }
+
+export function aliasVars(storage) {
+  const { aliases = 'off', reservedSubdomains = [] } = storage;
+  assert(['off', 'read', 'write'].includes(aliases), 'Unknown Site alias mode');
+  assert(aliases === 'off' || storage.sites === true, 'Aliases require Site publishing');
+  assert(
+    Array.isArray(reservedSubdomains) &&
+      reservedSubdomains.every(
+        (label) =>
+          typeof label === 'string' && /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(label),
+      ),
+    'Invalid reserved subdomains',
+  );
+  if (aliases === 'off') return {};
+  return {
+    MOTE_SITE_ALIASES: aliases,
+    ...(reservedSubdomains.length
+      ? { MOTE_RESERVED_SUBDOMAINS: reservedSubdomains.join(',') }
+      : {}),
+  };
+}
 export function expectedConfig(component, environment, target = targetFor(environment)) {
   assert(['api', 'viewer'].includes(component), 'Only formal api/viewer Workers are allowed');
   assert(!Object.hasOwn(target, 'previous'), 'Alternate Worker hosts are disabled');
@@ -110,6 +131,7 @@ export function expectedConfig(component, environment, target = targetFor(enviro
           vars: {
             MOTE_STORAGE_MODE: mode,
             ...(storage.sites ? { MOTE_SITE_DOMAIN: target.hostname } : {}),
+            ...aliasVars(storage),
             VIEWER_BASE_URL: `https://${target.hostname}`,
             MOTE_AUTH_MODE: 'cloudflare-access',
             MOTE_ACCESS_ISSUER: targets.issuer,

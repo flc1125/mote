@@ -142,17 +142,18 @@ Waiting for authorization…
 
 以下参数用于发布。登录、状态查询和退出的专用参数见[鉴权命令](#鉴权命令)。
 
-| 参数               | 说明                                                   |
-| ------------------ | ------------------------------------------------------ |
-| `--json`           | stdout 只输出结果 JSON，Markdown 返回 `id` 和 `url`    |
-| `--token`          | 发布 token，覆盖 `MOTE_TOKEN`                          |
-| `--auth-mode`      | 选择 `token`、`oauth` 或 `service`，不隐式回退         |
-| `--api`            | API 基础地址，覆盖 `MOTE_API_URL`                      |
-| `--site <site-id>` | 将 HTML 文件或目录发布到已有站点                       |
-| `--no-assets`      | 跳过本地图片上传，保留原始 Markdown 引用               |
-| `--verbose`        | 即使 stderr 被重定向也显示进度；与 `--json` 同用时忽略 |
-| `-h, --help`       | 显示帮助                                               |
-| `-v, --version`    | 显示版本                                               |
+| 参数                 | 说明                                                   |
+| -------------------- | ------------------------------------------------------ |
+| `--json`             | stdout 只输出结果 JSON，Markdown 返回 `id` 和 `url`    |
+| `--token`            | 发布 token，覆盖 `MOTE_TOKEN`                          |
+| `--auth-mode`        | 选择 `token`、`oauth` 或 `service`，不隐式回退         |
+| `--api`              | API 基础地址，覆盖 `MOTE_API_URL`                      |
+| `--subdomain <name>` | 为新站点申请子域名前缀，与 `--site` 互斥               |
+| `--site <site-id>`   | 将 HTML 文件或目录发布到已有站点                       |
+| `--no-assets`        | 跳过本地图片上传，保留原始 Markdown 引用               |
+| `--verbose`          | 即使 stderr 被重定向也显示进度；与 `--json` 同用时忽略 |
+| `-h, --help`         | 显示帮助                                               |
+| `-v, --version`      | 显示版本                                               |
 
 终端中的可读输出如下。进度与摘要写入 stderr，最终结果写入 stdout：
 
@@ -205,9 +206,17 @@ mote ./dist --site "$SITE_ID" --verbose
 
 - 发布前请检查目录。持有链接的人可以读取站点文件，页面可执行 JavaScript。CLI 默认跳过隐藏文件、依赖目录、源映射和常见凭据文件名，无法识别文件内容中的秘密。
 - 支持 HTML、CSS、JS/MJS、JSON、PNG、JPEG、WebP、GIF、AVIF 和 WOFF/WOFF2。拒绝软链接、SVG 和其他不支持的文件。单文件最大 10 MiB，单次最多 20 MiB、200 个文件，包含入口。内容相同的不同路径分别计算。
-- 进度显示文件数、总量和排除项。使用 `--json` 时只输出 `siteId`、`url`、`deploymentId` 和 `version`。仅 Markdown 支持 `--no-assets`。
+- 进度显示文件数、总量和排除项。使用 `--json` 时返回 `siteId`、`url`、`deploymentId`、`version` 和可选的 `customUrl`。仅 Markdown 支持 `--no-assets`。
 
 运行 `pnpm --filter @mote/cli build` 后，可把示例中的 `mote` 换成 `node apps/cli/dist/cli.js` 使用当前源码版本。CLI 和 [MCP 站点工具](../mcp.md#publishing-a-site)可以互用上次返回的 `siteId`。预览 ID 和 `deploymentId` 不能用作更新目标。
+
+### 自定义子域名
+
+先用 `mote --help` 检查是否支持 `--subdomain`，并确认实例[已启用子域名](deployment.md#自定义子域名)。例如，用 `mote ./dist --subdomain weekly --json` 新建周报站点。单个 HTML 文件也适用。优先分享 `customUrl`，原始 `url` 保持不变。下次把首次返回的 `siteId` 设为 `SITE_ID`，执行 `mote ./dist --site "$SITE_ID"`，两个地址一起更新。
+
+- 仅填写 3～63 个 ASCII 字母、数字或连字符，首尾必须是字母或数字。自动转小写。系统主机、`v-`、`xn--` 和随机站点 ID 格式保留。自定义地址容易被猜到，知道任一地址即可读取文件。
+- 仅在新建时申请。名称冲突不会覆盖已有站点或自动改用随机地址。结果未知时先在后台核对。
+- 本人可在后台按名称或地址搜索，在站点详情中检查、绑定、更换或移除唯一别名。旧地址返回 404，仅原站点能重新绑定。永久删除后所有曾用名不再分配。两个主机的浏览器本地存储相互独立，建议站内使用相对链接。
 
 ## 资产处理方式
 

@@ -2,8 +2,9 @@ import { latestSiteChange } from '@mote/storage';
 import {
   ErrorCode,
   mcpMessageLimit,
-  misplacedSiteId,
+  misplacedSiteArgument,
   PUBLISH_HTML_TOOL_DESCRIPTOR,
+  PUBLISH_HTML_WITH_SUBDOMAIN,
   PUBLISH_HTML_TOOL_NAME,
   publishHtmlInputSchema,
   MCP_PROTOCOL_VERSION,
@@ -74,17 +75,26 @@ async function handleToolCall(
   sites?: SitePublisher & { beforeRead: number | null },
 ): Promise<Response> {
   if (!isRecord(params)) return rpcError(id, INVALID_PARAMS, 'invalid tool call');
+  const misplaced = misplacedSiteArgument(params);
+  if (misplaced) return rpcError(id, INVALID_PARAMS, misplaced);
   if (params.name === PUBLISH_HTML_TOOL_NAME && sites) {
-    if (misplacedSiteId(params)) return rpcError(id, INVALID_PARAMS, 'siteId belongs in arguments');
     const parsed = publishHtmlInputSchema.safeParse(params.arguments);
-    if (!parsed.success)
-      return rpcError(id, INVALID_PARAMS, 'expected HTML text and an optional siteId');
-    const { html, siteId } = parsed.data;
+    if (
+      !parsed.success ||
+      (parsed.data.subdomain !== undefined &&
+        (!sites.aliases.writable || parsed.data.siteId !== undefined))
+    )
+      return rpcError(id, INVALID_PARAMS, 'invalid HTML or site arguments');
+    const { html, siteId, subdomain } = parsed.data;
     if (sites.beforeRead === null)
       throw new PublishError(ErrorCode.InternalError, 'site state unavailable');
-    const result = await publishSiteRequest({ html, beforeRead: sites.beforeRead }, sites, siteId);
+    const result = await publishSiteRequest(
+      { html, subdomain, beforeRead: sites.beforeRead },
+      sites,
+      siteId,
+    );
     return rpcResult(id, {
-      content: [{ type: 'text', text: result.url }],
+      content: [{ type: 'text', text: result.customUrl ?? result.url }],
       structuredContent: result,
     });
   }
@@ -193,7 +203,10 @@ export async function handleMcp(
     case 'tools/list':
       return rpcResult(message.id, {
         tools: sites
-          ? [PUBLISH_MARKDOWN_TOOL_DESCRIPTOR, PUBLISH_HTML_TOOL_DESCRIPTOR]
+          ? [
+              PUBLISH_MARKDOWN_TOOL_DESCRIPTOR,
+              sites.aliases.writable ? PUBLISH_HTML_WITH_SUBDOMAIN : PUBLISH_HTML_TOOL_DESCRIPTOR,
+            ]
           : [PUBLISH_MARKDOWN_TOOL_DESCRIPTOR],
       });
 

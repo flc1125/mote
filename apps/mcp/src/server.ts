@@ -8,9 +8,10 @@ import {
   publishHtmlInputSchema,
   publishSiteOutputSchema,
   siteIdArgument,
+  subdomainArgument,
   PUBLISH_MARKDOWN_TOOL_DESCRIPTION,
   PUBLISH_MARKDOWN_TOOL_NAME,
-  publishMarkdownInputShape,
+  publishMarkdownInputSchema,
   publishMarkdownOutputShape,
 } from '@mote/protocol';
 
@@ -48,7 +49,7 @@ export function createMoteMcpServer(deps: McpDeps = realDeps): McpServer {
     PUBLISH_MARKDOWN_TOOL_NAME,
     {
       description: PUBLISH_MARKDOWN_TOOL_DESCRIPTION,
-      inputSchema: publishMarkdownInputShape,
+      inputSchema: publishMarkdownInputSchema,
       outputSchema: publishMarkdownOutputShape,
     },
     async ({ markdown, name }) => {
@@ -70,7 +71,7 @@ export function createMoteMcpServer(deps: McpDeps = realDeps): McpServer {
       description:
         'Publish a local Markdown file as an immutable, unguessable web page and return its shareable URL. ' +
         'Local images referenced by the Markdown are uploaded automatically (deduplicated by content).',
-      inputSchema: {
+      inputSchema: z.strictObject({
         path: z
           .string()
           .min(1)
@@ -81,7 +82,7 @@ export function createMoteMcpServer(deps: McpDeps = realDeps): McpServer {
           .boolean()
           .optional()
           .describe('Publish without uploading local images (default: false)'),
-      },
+      }),
       outputSchema: {
         id: z.string().describe('Document ID'),
         url: z.string().describe('Public URL of the published page'),
@@ -110,9 +111,9 @@ export function createMoteMcpServer(deps: McpDeps = realDeps): McpServer {
       inputSchema: publishHtmlInputSchema,
       outputSchema: publishSiteOutputSchema,
     },
-    async ({ html, siteId }) => {
+    async ({ html, siteId, subdomain }) => {
       try {
-        return await publishSiteInput({ html }, siteId, deps);
+        return await publishSiteInput({ html, subdomain }, siteId, deps);
       } catch (error) {
         return errorResult(error);
       }
@@ -142,20 +143,26 @@ export function createMoteMcpServer(deps: McpDeps = realDeps): McpServer {
             .min(1)
             .describe('Local ' + kind + ' path'),
           siteId: siteIdArgument,
+          subdomain: subdomainArgument,
         }),
         outputSchema: publishSiteOutputSchema,
       },
-      async ({ path, siteId }, extra) => {
+      async ({ path, siteId, subdomain }, extra) => {
         try {
           const progressToken = extra._meta?.progressToken;
-          return await publishSiteInput({ path, kind }, siteId, deps, async (message) => {
-            if (progressToken !== undefined) {
-              await extra.sendNotification({
-                method: 'notifications/progress',
-                params: { progressToken, progress: 0, total: 1, message },
-              });
-            }
-          });
+          return await publishSiteInput(
+            { path, kind, subdomain },
+            siteId,
+            deps,
+            async (message) => {
+              if (progressToken !== undefined) {
+                await extra.sendNotification({
+                  method: 'notifications/progress',
+                  params: { progressToken, progress: 0, total: 1, message },
+                });
+              }
+            },
+          );
         } catch (error) {
           return errorResult(error);
         }
