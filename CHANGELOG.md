@@ -12,6 +12,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 - Publish one HTML file or a directory with a root `index.html` using `mote`. Use `--site <siteId>` to replace the complete snapshot at the same URL. The JSON result includes the site ID, deployment ID, URL and version.
 - Run the local MCP server with `mote mcp` from the same `mote-cli` installation. It shares the CLI login and offers five tools for Markdown, HTML and directories. The remote MCP endpoint also accepts HTML text on Site-enabled instances.
+- The Mote Skill now helps agents check Site support, choose between CLI and MCP tools, and update a site at its existing URL.
 - Manage links and Site versions in the owner library. Preview historical versions, roll back, or disable and restore a site together with its previews.
 
 ### Upgrade notes
