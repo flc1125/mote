@@ -238,8 +238,13 @@ describe('Worker source configuration allowlist', () => {
       { binding: 'CATALOG', database_name: 'mote-catalog', database_id: storage.databaseId },
     ]);
     expect(config.r2_buckets).toEqual([{ binding: 'DOCUMENTS', bucket_name: 'mote-documents' }]);
-    if (role === 'viewer') expect(config.cache.enabled).toBe(false);
-    else expect(config.vars).not.toHaveProperty('MOTE_SITE_DOMAIN');
+    if (role === 'viewer') {
+      expect(config.cache.enabled).toBe(false);
+      expect(config.vars).not.toHaveProperty('MOTE_SITE_DOMAIN');
+    } else {
+      expect(storage.sites).toBe(true);
+      expect(config.vars.MOTE_SITE_DOMAIN).toBe('mote.pub');
+    }
   });
 
   it.each(['api', 'viewer'])(

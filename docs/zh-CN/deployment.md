@@ -53,11 +53,13 @@
 
 生产 API 和 Viewer 已切换到 `managed`，共用 D1 数据库 `mote-catalog` 和私有 R2 桶 `mote-documents`。历史 Markdown 的 URL 和 R2 路径保持不变。Viewer 已关闭执行前缓存，每次读取文档和附件前都会查询索引。API 通过 `MOTE_PUBLISHERS` 密钥映射本人身份。
 
-[生产后台](https://admin.mote.pub/) 已开启管理写入（`adminMode: "managed"`）。独立的 Cloudflare Access 应用仅允许本人登录。登录后可以编辑管理名称和备注、收藏、归档、停用、恢复或永久删除 Markdown 文档。Site 仍关闭。
+[生产后台](https://admin.mote.pub/) 已开启管理写入（`adminMode: "managed"`）。独立的 Cloudflare Access 应用仅允许本人登录。登录后可以编辑管理名称和备注、收藏、归档、停用、恢复或永久删除 Markdown 文档。还可以查看 Site 版本、打开预览、回滚和管理访问状态。
 
-如需暂停管理写入，可将 `adminMode` 设为 `"migrating"` 后单独部署 Admin，或回退到最近的只读后台版本。API 和 Viewer 保持 `managed`，以便继续拦截已停用的链接。
+生产 Site 通过 `*.mote.pub/*` 提供固定地址和版本预览。保留后台及测试环境的精确路由。发布端 Access 应用同时保护 `/api/v1/sites` 和 `/api/v1/sites/*`。CLI 和 MCP 通过 API 发布，生产 API 的 `MOTE_SITE_DOMAIN` 设为 `mote.pub`。
 
-`access-test` 的 API、Viewer 和 Admin 已切换到 `managed`，共用 `mote-test-catalog` 和 `mote-test-documents`。Admin 和 Site 保留本地开发配置。两个环境都未启用 Site。在仓库根目录执行 `pnpm --filter @mote/site --filter @mote/admin build`，分别验证本地、测试和生产配置。日志标有 `(simulation)` 时，对应 Worker 尚未启用，构建使用临时绑定。此时准备命令会拒绝生成部署文件。
+如需暂停 Site 发布，移除 `storage.sites` 和生产 API 的 `MOTE_SITE_DOMAIN`，再单独部署 API。保留 Site Worker 和泛域名路由，确保已有链接可用。如需暂停管理写入，将 Admin 回退到最近的只读版本。API 和 Viewer 保持 `managed`，以便继续拦截已停用的链接。
+
+`access-test` 的 API、Viewer 和 Admin 已切换到 `managed`，共用 `mote-test-catalog` 和 `mote-test-documents`。Admin 和 Site 保留本地开发配置。测试环境保持关闭 Site 发布。在仓库根目录执行 `pnpm --filter @mote/site --filter @mote/admin build`，分别验证本地、测试和生产配置。日志标有 `(simulation)` 时，对应 Worker 尚未启用，构建使用临时绑定。此时准备命令会拒绝生成部署文件。
 
 | 环境          | Admin Worker 和路由                         | Site Worker 和路由                     |
 | ------------- | ------------------------------------------- | -------------------------------------- |
@@ -71,7 +73,7 @@
 1. 核对现有别名、[DNS 代理和路由优先级](https://developers.cloudflare.com/workers/configuration/routing/routes/)。验证后台、站点和预览的 TLS。如果 `mote.pub` 采用完整 DNS 接入，`admin.test.mote.pub` 和 `*.test.mote.pub` 的层级超出 [Universal SSL 的覆盖范围](https://developers.cloudflare.com/ssl/edge-certificates/universal-ssl/limitations/)。测试后台使用精确的 [Worker 自定义域名](https://developers.cloudflare.com/workers/configuration/routing/custom-domains/)。启用 Site 前要单独核实泛域名证书。为后台精确主机配置独立的 Access 应用，只允许本人登录，排除服务身份。实测 API 和后台的 Cookie 仅发送给各自的主机。
 2. 每个环境使用独立 D1，按顺序应用 0001 至 0004。一并核对 [targets.json](../../scripts/workers/targets.json) 中对应环境的 `storage.databaseName`、`storage.databaseId`、`storage.spaceId` 以及 API 和 Viewer 的 Wrangler 绑定。遵循[迁移顺序](migrations.md#可选的目录迁移)，先把 Viewer 切到 `migrating`，关闭执行前缓存并验证旧链接。再为 API 私下配置本人及自动化工具的 `MOTE_PUBLISHERS` 映射，切到 `migrating`。
 3. 在 `publishingWorkers` 对应环境填入独立的 `adminAud`，设置 `adminMode: "migrating"`。为后台单独配置并核实运行时密钥 `MOTE_ADMIN_SUBJECT` 和至少 32 字节的随机 `MOTE_CSRF_SECRET`。部署只读后台，确认精确路由及本人登录。Viewer 仍处于迁移模式时[先盘点，另行批准后导入历史文档](../../scripts/migrations/README.md#cutover-order)。停用全部旧写入端，用新检查点复跑，要求完整结束、无异常、`valid = matched = unique` 且 `inserted = 0`。
-4. 对账后将 API 与 Viewer 切到 `managed`。验证缓存撤回后将 `adminMode` 切到 `managed`。确认后台精确路由已生效，再设 `siteEnabled: true` 并部署 Site。确认泛域名、未知主机拒绝访问及 Cookie 隔离后，最后启用 `storage.sites: true` 并同步 API 的 `MOTE_SITE_DOMAIN`。用获准的样本验证 CLI 和 MCP 发布、更新后地址不变、历史预览及回滚。
+4. 对账后将 API 与 Viewer 切到 `managed`。验证缓存撤回后将 `adminMode` 切到 `managed`。确认后台精确路由已生效，再设 `siteEnabled: true` 并部署 Site。确认泛域名、未知主机拒绝访问、Cookie 隔离及两条 Site 发布路径的 Access 保护后，最后启用 `storage.sites: true` 并同步 API 的 `MOTE_SITE_DOMAIN`。用获准的样本验证 CLI 和 MCP 发布、更新后地址不变、历史预览及回滚。
 
 ### 逐个准备 Worker
 

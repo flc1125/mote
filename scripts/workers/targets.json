@@ -15,7 +15,7 @@
       "site": "mote-site",
       "adminMode": "managed",
       "adminAud": "d5a3f67060179bf4a1e37d47620dd9d5617487d817fbc094e79df9a59790b2ba",
-      "siteEnabled": false
+      "siteEnabled": true
     },
     "access-test": {
       "admin": "mote-test-admin",
@@ -33,6 +33,7 @@
       "storage": {
         "api": "managed",
         "viewer": "managed",
+        "sites": true,
         "databaseName": "mote-catalog",
         "databaseId": "67357347-3c0b-4904-924d-ee16a5f91e11",
         "spaceId": "mote-production"
