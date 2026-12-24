@@ -1,5 +1,13 @@
-import { latestSiteChange } from '@mote/storage';
+import { readMessage } from './read-message.js';
+import { ownerTools, managementFailure } from './management.js';
+import { managePublication, type ManagementScope, latestSiteChange } from '@mote/storage';
 import {
+  managementDescriptor,
+  managementCall,
+  managementTools,
+  managementToolResult,
+  managementErrorResult,
+  ManagementError,
   ErrorCode,
   shareText,
   protectedDescriptors,
@@ -153,34 +161,13 @@ async function handleToolCall(
   });
 }
 
-// A single UTF-8 byte may use six JSON bytes (a Unicode escape). Cap
-// transport separately and check the decoded file again in the publisher.
-async function readMessage(request: Request, limit: number): Promise<unknown> {
-  if (!request.body) throw new Error('Missing body');
-  if (Number(request.headers.get('Content-Length')) > limit) return undefined;
-  const reader = request.body.getReader();
-  const decoder = new TextDecoder('utf-8', { fatal: true });
-  let total = 0;
-  let text = '';
-  while (true) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    total += value.byteLength;
-    if (total > limit) {
-      await reader.cancel();
-      return undefined;
-    }
-    text += decoder.decode(value, { stream: true });
-  }
-  return JSON.parse(text + decoder.decode());
-}
-
 /** Internal dispatch only: index.ts authenticates every request before calling. */
 export async function handleMcp(
   request: Request,
   env: McpEnv,
   target: PublishTarget,
   sites?: SitePublisher,
+  owner?: ManagementScope,
 ): Promise<Response> {
   if (request.method !== 'POST') {
     // Stateless mode: no SSE stream (baseline plan 002 §Phase 1).
@@ -232,6 +219,7 @@ export async function handleMcp(
     case 'tools/list':
       return rpcResult(message.id, {
         tools: [
+          ...ownerTools(owner).map(managementDescriptor),
           PUBLISH_MARKDOWN_TOOL_DESCRIPTOR,
           ...(sites
             ? [sites.aliases.writable ? PUBLISH_HTML_WITH_SUBDOMAIN : PUBLISH_HTML_TOOL_DESCRIPTOR]
@@ -244,6 +232,29 @@ export async function handleMcp(
 
     case 'tools/call':
       try {
+        const params = message.params;
+        if (isRecord(params)) {
+          const tool = managementTools.find((t) => t.name === params.name);
+          if (tool) {
+            if (!owner || !ownerTools(owner).includes(tool))
+              return rpcResult(message.id, managementErrorResult(new ManagementError('FORBIDDEN')));
+            if (
+              new URL(request.url).search ||
+              Object.keys(params).some((k) => !['name', 'arguments', '_meta'].includes(k))
+            )
+              return rpcError(message.id, INVALID_PARAMS, 'invalid management parameters');
+            const input = managementCall(tool, params.arguments);
+            if (!input) return rpcError(message.id, INVALID_PARAMS, 'invalid management arguments');
+            try {
+              return rpcResult(
+                message.id,
+                managementToolResult(await managePublication(owner, input)),
+              );
+            } catch (error) {
+              return rpcResult(message.id, managementErrorResult(managementFailure(error)));
+            }
+          }
+        }
         return await handleToolCall(message.id, message.params, env, target, siteCall);
       } catch (error) {
         if (!(error instanceof PublishError)) throw error;

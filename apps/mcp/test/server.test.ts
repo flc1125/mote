@@ -47,10 +47,13 @@ const okDeps: McpDeps = {
 };
 
 describe('MCP server (protocol level)', () => {
-  it('lists public and protected creation tools', async () => {
+  it('lists publishing and owner management tools', async () => {
     const client = await connect(okDeps);
     const { tools } = await client.listTools();
     expect(tools.map((tool) => tool.name).sort()).toEqual([
+      'check_site_subdomain',
+      'clear_publication_expiry',
+      'get_publication_settings',
       'publish_html',
       'publish_html_file',
       'publish_html_file_with_access',
@@ -61,7 +64,74 @@ describe('MCP server (protocol level)', () => {
       'publish_markdown_with_access',
       'publish_site',
       'publish_site_with_access',
+      'remove_publication_password',
+      'remove_site_subdomain',
+      'revoke_publication_sessions',
+      'set_publication_expiry',
+      'set_publication_password',
+      'set_site_subdomain',
     ]);
+  });
+
+  it('requires consent for password generation and returns the secret only in structured content', async () => {
+    const generatedPassword = 'c'.repeat(32);
+    const fetchImpl = vi.fn(async (_url: string | URL | Request, options?: RequestInit) => {
+      expect(JSON.parse(String(options?.body))).toEqual({
+        action: 'generate',
+        kind: 'document',
+        id: DOC_ID,
+        revision: 3,
+      });
+      return Response.json({
+        kind: 'document',
+        id: DOC_ID,
+        url: DOC_URL,
+        state: 'active',
+        expired: false,
+        access: { mode: 'password', expiresAt: null },
+        actions: ['password', 'generate', 'revoke'],
+        changed: true,
+        revision: 4,
+        generatedPassword,
+      });
+    });
+    const client = await connect({
+      ...okDeps,
+      resolveConfig: async () => ({ apiUrl: 'https://mote.pub', authMode: 'oauth' }),
+      prepareAuth: async () => ({
+        mode: 'oauth',
+        headers: { Authorization: 'Bearer fixture-only' },
+      }),
+      fetchImpl,
+    });
+    const call = async (extra: Record<string, unknown>) =>
+      client.callTool({
+        name: 'set_publication_password',
+        arguments: {
+          kind: 'document',
+          id: DOC_ID,
+          revision: 3,
+          passwordMode: 'generate',
+          ...extra,
+        },
+      }) as Promise<ToolResult>;
+    for (const input of [
+      {},
+      { allowPasswordInChat: true, password: 'private-test-value' },
+      { passwordMode: 'pending', allowPasswordInChat: true },
+    ]) {
+      const rejected = await call(input);
+      expect(rejected.isError).toBe(true);
+      expect(JSON.stringify(rejected)).not.toContain('private-test-value');
+    }
+    expect(fetchImpl).not.toHaveBeenCalled();
+    const result = await call({ allowPasswordInChat: true });
+    expect(result.structuredContent).toMatchObject({
+      generatedPassword,
+      actions: ['generate', 'revoke'],
+    });
+    expect(JSON.stringify(result.content)).not.toContain(generatedPassword);
+    expect(fetchImpl).toHaveBeenCalledTimes(1);
   });
 
   it('publish_markdown returns the URL in text and structured content', async () => {

@@ -1,7 +1,7 @@
 interface:
   display_name: 'Mote'
-  short_description: 'Share Markdown and sites with optional passwords and expiry'
+  short_description: 'Publish and manage Mote links, subdomains and access'
   icon_small: './assets/icon.png'
   icon_large: './assets/icon.svg'
   brand_color: '#EF5552'
-  default_prompt: 'Use $mote to publish this document or site with my requested subdomain and access settings. Return the preferred URL, any access conditions and the Site ID and version for a site.'
+  default_prompt: 'Use $mote to publish or manage this link as requested. For existing links, check the ID and settings before changing them. Report the confirmed URL and access conditions.'

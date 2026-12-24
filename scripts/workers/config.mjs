@@ -100,6 +100,12 @@ export function expectedConfig(component, environment, target = targetFor(enviro
     );
   }
   const access = accessVars(storage);
+  const management = storage.management ?? 'off';
+  assert(['off', 'read', 'write'].includes(management), 'Unknown owner management mode');
+  assert(
+    management === 'off' || (storage.api === 'managed' && storage.viewer === 'managed'),
+    'Owner management requires managed storage',
+  );
   const mode = storage[component];
   const useCatalog = mode !== 'r2';
   if (useCatalog) {
@@ -145,6 +151,7 @@ export function expectedConfig(component, environment, target = targetFor(enviro
             ...(storage.sites ? { MOTE_SITE_DOMAIN: target.hostname } : {}),
             ...aliasVars(storage),
             ...access,
+            ...(management === 'off' ? {} : { MOTE_MANAGEMENT_MODE: management }),
             VIEWER_BASE_URL: `https://${target.hostname}`,
             MOTE_AUTH_MODE: 'cloudflare-access',
             MOTE_ACCESS_ISSUER: targets.issuer,

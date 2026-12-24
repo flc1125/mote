@@ -69,8 +69,15 @@ describe('run — argument handling', () => {
     }
   });
 
-  it('accepts explicit publication paths named mcp', async () => {
-    for (const args of [['publish', 'mcp'], ['./mcp']]) {
+  it('preserves directory publication for names shared with commands', async () => {
+    for (const args of [
+      ['publish', 'mcp'],
+      ['./mcp'],
+      ['access'],
+      ['site'],
+      ['publish', 'access'],
+      ['./site'],
+    ]) {
       const { io, err } = capture();
       const code = await run(args, io, {
         env: {},

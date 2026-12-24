@@ -5,3 +5,5 @@ export * from './mcpTools.js';
 export * from './publish.js';
 export * from './validate.js';
 export * from './site.js';
+export * from './management.js';
+export * from './management-client.js';

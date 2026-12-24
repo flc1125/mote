@@ -1,6 +1,8 @@
 import { aliasPolicy, type AliasBindings, isSiteDomain } from '@mote/core';
+import { handleManagement, managementScope, type ManagementBindings } from './management.js';
 import { publishSiteRequest } from './sites.js';
 import {
+  MANAGEMENT_PATH,
   ERROR_HTTP_STATUS,
   ErrorCode,
   errorResponse,
@@ -23,7 +25,7 @@ import {
 
 // Shared with Node-hosted CLI/MCP integration adapters. Keep generated Worker
 // globals out of their type graph (notably NodeJS.ProcessEnv augmentation).
-export interface Env extends AuthConfig, StorageBindings, AliasBindings {
+export interface Env extends AuthConfig, StorageBindings, AliasBindings, ManagementBindings {
   MOTE_ACCESS_WRITES?: string;
   MOTE_PUBLISHERS?: string;
   MOTE_SITE_DOMAIN?: string;
@@ -90,6 +92,7 @@ async function handleRequest(
   const siteRequest = pathname === SITE_PUBLISH_PATH || siteId !== undefined;
   if (
     !siteRequest &&
+    pathname !== MANAGEMENT_PATH &&
     pathname !== PUBLISH_PATH &&
     pathname !== '/api/mcp' &&
     pathname !== '/api/auth/session'
@@ -145,6 +148,8 @@ async function handleRequest(
           aliases: aliasPolicy(env),
         }
       : undefined;
+  if (pathname === MANAGEMENT_PATH)
+    return handleManagement(request, managementScope(env, publisher, target, url));
   if (siteRequest) {
     if (request.method !== 'POST')
       return new Response(null, { status: 405, headers: { ...JSON_HEADERS, Allow: 'POST' } });
@@ -168,7 +173,7 @@ async function handleRequest(
 
   // Stateless remote MCP endpoint (plan 002), protected by the same boundary.
   if (pathname === '/api/mcp') {
-    return handleMcp(request, env, target, sites);
+    return handleMcp(request, env, target, sites, managementScope(env, publisher, target, url));
   }
 
   return errorJson(ErrorCode.MalformedRequest, 'not found');

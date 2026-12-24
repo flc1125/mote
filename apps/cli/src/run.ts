@@ -1,3 +1,4 @@
+import { MANAGEMENT_HELP, runManagement } from './manage.js';
 import { lstat } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import { parseArgs } from 'node:util';
@@ -41,6 +42,7 @@ export interface RunDeps {
   configPath?: string;
   store?: CredentialStore;
   interactive?: boolean;
+  confirmManagement?: (message: string, io: CliIO) => Promise<boolean>;
   openBrowser?: typeof openBrowser;
   copyLink?: typeof copyLink;
   input?: LoginInput;
@@ -56,6 +58,8 @@ Usage:
   mote publish <markdown-file> [options]
   mote <html-file> [options]        Publish one file as index.html
   mote <directory> [options]        Publish a directory with a root index.html
+  mote site subdomain <action>      Check, bind or detach a site name
+  mote access <action>              Show settings, manage passwords, sessions and expiry
   mote mcp                          Start the local MCP server over stdio
   mote login [--api <url>] [login options]
   mote auth login [--no-browser] [--client-id <id>] [--credential-store keyring|file]
@@ -138,15 +142,19 @@ function extractPublishInput(positionals: string[]): string {
  */
 export async function run(argv: string[], io: CliIO, deps: RunDeps = {}): Promise<number> {
   const env = deps.env ?? process.env;
+  let parsing = true;
   try {
     if (
       argv.some((v) => /^--(?:password|password-stdin|generate-password|lock-until-set)=/.test(v))
     )
       throw new CliError('Never pass a password on the command line');
-    const { values, positionals } = parseArgs({
+    const { values, positionals, tokens } = parseArgs({
+      tokens: true,
       args: argv,
       allowPositionals: true,
       options: {
+        yes: { type: 'boolean' },
+        'if-revision': { type: 'string' },
         api: { type: 'string' },
         token: { type: 'string' },
         'auth-mode': { type: 'string' },
@@ -171,12 +179,16 @@ export async function run(argv: string[], io: CliIO, deps: RunDeps = {}): Promis
       },
     });
 
+    parsing = false;
     const isMcp = positionals[0] === 'mcp';
+    const management = positionals[0] === 'site' || positionals[0] === 'access';
     if (values.help) {
       io.stdout(
-        isMcp
-          ? 'Usage: mote mcp\nStart the local MCP server over stdio. Run mote login separately or configure the environment.'
-          : USAGE,
+        management
+          ? MANAGEMENT_HELP
+          : isMcp
+            ? 'Usage: mote mcp\nStart the local MCP server over stdio. Run mote login separately or configure the environment.'
+            : USAGE,
       );
       return 0;
     }
@@ -184,6 +196,16 @@ export async function run(argv: string[], io: CliIO, deps: RunDeps = {}): Promis
       io.stdout(CLI_VERSION);
       return 0;
     }
+    if (management && positionals.length > 1)
+      return runManagement(
+        positionals,
+        values,
+        tokens.filter((t) => t.kind === 'option').map((t) => t.name),
+        io,
+        deps,
+      );
+    if (values.yes || values['if-revision'] !== undefined)
+      throw new CliError('Use management options with a management command');
     if (isMcp) {
       if (argv.length !== 1)
         throw new CliError(
@@ -234,7 +256,7 @@ export async function run(argv: string[], io: CliIO, deps: RunDeps = {}): Promis
         ['login', 'auth'].includes(positionals[0] ?? ''))
     )
       throw new CliError(
-        'Choose one password mode and one expiration option on creation only. Use Admin for existing links.',
+        'Choose one password mode and one expiration option on creation only. Use Admin or mote access for existing links.',
       );
     if (values['generate-password'] && (values.json || !io.stdoutIsTTY))
       throw new CliError(
@@ -489,6 +511,17 @@ export async function run(argv: string[], io: CliIO, deps: RunDeps = {}): Promis
     }
     return 0;
   } catch (error) {
+    // Parsing can fail before dispatch. Never reflect raw management arguments.
+    if (parsing && (argv[0] === 'site' || argv[0] === 'access') && argv.length > 1) {
+      const message =
+        'Check the management command and options. Never pass passwords as arguments.';
+      io.stderr(
+        argv.includes('--json')
+          ? JSON.stringify({ error: { code: 'INVALID_ARGUMENT', message } })
+          : 'error: ' + message,
+      );
+      return 1;
+    }
     const message = error instanceof Error ? error.message : String(error);
     io.stderr(`error: ${terminalText(message)}`);
     return 1;

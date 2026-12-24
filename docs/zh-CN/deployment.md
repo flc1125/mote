@@ -116,6 +116,17 @@ node scripts/workers/prepare.mjs site production && pnpm --filter @mote/site exe
 
 回退时移除两处写入配置，重新部署兼容的写入端。保留数据库迁移与现有读取端，保留停用和删除。已有受保护内容后禁止切回纯 R2 或不识别新策略的 Worker。恢复备份后先对账备份以来的权限变更和撤销记录，再恢复访问。
 
+## 本人管理接口
+
+默认关闭，测试与生产环境分别评审。完成子域名和访问权限迁移后，无需新增迁移。
+
+1. 确认 API 与 Viewer 都已启用 `managed`，`VIEWER_BASE_URL` 与 HTTPS API 同源。核对 `MOTE_PUBLISHERS` 映射和使用本人 API 身份的所有客户端及自动化。它们会共享管理权限。仅发布的任务应使用独立身份。
+2. 单独评审 Access 后，将精确路径 `/api/v1/management` 纳入保护 `/api/mcp` 的 API Access 应用，核对 Worker 路由。在 API Worker 的 `MOTE_MANAGEMENT_SUBJECT` 密钥中设置 **API Access 验证的用户 subject**。不要填邮箱、照搬后台主体或将值写入仓库。
+3. 在 `scripts/workers/targets.json` 对应环境设置 `storage.management` 为 `"read"`，同步设置 `apps/api/wrangler.toml` 的 `MOTE_MANAGEMENT_MODE = "read"`。用获准样本验证本人可读、`actions` 为空、写入和其他身份被拒绝。远程 MCP 只增加 `get_publication_settings`。
+4. 经批准后两处改为 `"write"`。子域名检查和变更还需匹配站点域名且 `MOTE_SITE_ALIASES = "write"`。访问策略变更还需 `MOTE_ACCESS_WRITES = "enabled"`。用获准样本验收 CLI、两种 MCP、旧修订号冲突与旧版客户端更新。
+
+暂停写入时两处改回 `"read"`，完全关闭时移除两项配置。保留读者校验和已经生效的设置。待设密内容可在后台完成设密。
+
 ## Markdown 发布检查清单
 
 Markdown 语法或阅读交互变更使用以下清单。版本差异与升级说明集中在

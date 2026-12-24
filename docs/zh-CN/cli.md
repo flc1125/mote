@@ -202,9 +202,48 @@ mote report.html --expires-at 2030-01-15T18:00:00+08:00
 - 密码方式四选一。`--password` 隐藏输入并要求确认两次。自动化可用 `--password-stdin` 从受控来源读取一行。密码不能全为空白，最多 256 个 UTF-8 字节，禁止换行。请勿把密码放进命令行参数或网址。
 - `--generate-password` 在交互终端仅显示一次随机密码，不接受输出重定向或 `--json`。`--lock-until-set` 先上传并阻断所有读取，等本人在后台设密或明确允许凭链接访问。
 - `--expires-in` 接受正整数加 `m`、`h` 或 `d`，从发布成功起计算。`--expires-at` 要求带时区的时间。两者互斥，可以单独使用或配合密码。回执的 `access.expiresAt` 为 UTC 时间或 null。浏览器记住验证结果最多 24 小时，分享先到期就提前失效。
-- 已发布的链接可在后台设密、改密、撤销全部会话和续期。到期保留文件及原链接。站点原始地址、自定义地址、各版本预览和静态资源共用相同的权限。`--site` 更新保留权限，不能带上述创建参数。
+- 已发布的链接可用[管理命令](#管理已有链接)或在后台设密、改密、撤销全部会话和续期。到期保留文件及原链接。站点原始地址、自定义地址、各版本预览和静态资源共用相同的权限。`--site` 更新保留权限，不能带上述创建参数。
 
 若实例未启用此功能或返回结果不明确，先在后台核对。不要删除限制参数后重试。
+
+## 管理已有链接
+
+在[启用本人管理](deployment.md#本人管理接口)的实例上，用本人 OAuth 登录。通过 `mote access --help` 和 `mote site --help` 核对支持情况。v0.9.1 的发布选项仅限新建。文档使用发布回执的 `id`，站点用 `siteId`，遗失 ID 时在后台查询。更改分享设置无需源文件，也不会创建新版本。
+
+```sh
+mote access show site "$SITE_ID" --json
+mote site subdomain check "$SITE_ID" weekly
+mote site subdomain set "$SITE_ID" weekly
+mote site subdomain remove "$SITE_ID"
+```
+
+`check` 只检查名称，不会占用。`set` 一次完成绑定或更名。更换或移除后旧别名停止访问，名称留给原站点。原始地址和内容版本保持不变。
+
+按需选择下面一条命令，每条都可以使用 `document "$DOC_ID"` 或 `site "$SITE_ID"`。
+
+```sh
+mote access show document "$DOC_ID"
+mote access password set document "$DOC_ID"
+mote access password set site "$SITE_ID" --generate-password
+mote access password set document "$DOC_ID" --lock-until-set
+mote access sessions revoke site "$SITE_ID"
+mote access password remove document "$DOC_ID"
+mote access expiry set site "$SITE_ID" --expires-in 7d
+mote access expiry set document "$DOC_ID" --expires-at 2030-01-15T18:00:00+08:00
+mote access expiry clear site "$SITE_ID"
+```
+
+- 设置或重设密码时默认隐藏输入两次，自动化可用 `--password-stdin` 从受控来源读取一行。生成密码只在交互终端显示一次，不接受重定向或 `--json`。待设密时无法阅读，已有密码不能改为待设密。
+- 改密会撤销旧读者会话。单独撤销会话保留原密码。移除密码后，已启用且未过期的内容可以凭链接访问。
+- 相对期限从服务端保存时起算。若要在原有未来期限上延长七天，算出新的截止时间并用 `--expires-at` 提交。续期或清除期限可能重新开放访问。结合 `state`、`expired` 和 `access.mode` 判断是否可读。
+
+交互写入会显示当前设置并要求确认。自动化先用 `show --json` 查询 `revision`。非交互写入（含 `--json` 或 `--password-stdin`）须同时提供修订号和确认参数。以下示例假设刚查到的修订号为 12。
+
+```sh
+mote access expiry set site "$SITE_ID" --expires-in 7d --if-revision 12 --yes --json
+```
+
+后续修改用上一次成功回执中的实际修订号，`changed` 为假时也一样。发生冲突或结果未知时先停止，重新读取并核对设置，再决定是否继续。生成的密码无法通过查询找回。旧服务端缺少管理能力时用后台操作。发布名为 `access` 或 `site` 的目录可显式写为 `mote ./site`。
 
 ## 静态站点
 
@@ -232,7 +271,7 @@ mote ./dist --site "$SITE_ID" --verbose
 先用 `mote --help` 检查是否支持 `--subdomain`，并确认实例[已启用子域名](deployment.md#自定义子域名)。例如，用 `mote ./dist --subdomain weekly --json` 新建周报站点。单个 HTML 文件也适用。优先分享 `customUrl`，原始 `url` 保持不变。下次把首次返回的 `siteId` 设为 `SITE_ID`，执行 `mote ./dist --site "$SITE_ID"`，两个地址一起更新。
 
 - 仅填写 3～63 个 ASCII 字母、数字或连字符，首尾必须是字母或数字。自动转小写。系统主机、`v-`、`xn--` 和随机站点 ID 格式保留。自定义地址容易被猜到，两个地址共用访问权限。
-- 仅在新建时申请。名称冲突不会覆盖已有站点或自动改用随机地址。结果未知时先在后台核对。
+- 发布参数 `--subdomain` 仅在新建时使用。名称冲突不会覆盖已有站点或自动改用随机地址。结果未知时先在后台核对。
 - 本人可在后台按名称或地址搜索，在站点详情中检查、绑定、更换或移除唯一别名。旧地址返回 404，仅原站点能重新绑定。永久删除后所有曾用名不再分配。两个主机的浏览器本地存储相互独立，建议站内使用相对链接。
 
 ## 资产处理方式

@@ -20,6 +20,9 @@ export async function verifyMcpCommand(command, cwd, version) {
     assert.deepEqual(client.getServerVersion(), { name: 'mote', version });
     const { tools } = await client.listTools();
     assert.deepEqual(tools.map((tool) => tool.name).sort(), [
+      'check_site_subdomain',
+      'clear_publication_expiry',
+      'get_publication_settings',
       'publish_html',
       'publish_html_file',
       'publish_html_file_with_access',
@@ -30,10 +33,24 @@ export async function verifyMcpCommand(command, cwd, version) {
       'publish_markdown_with_access',
       'publish_site',
       'publish_site_with_access',
+      'remove_publication_password',
+      'remove_site_subdomain',
+      'revoke_publication_sessions',
+      'set_publication_expiry',
+      'set_publication_password',
+      'set_site_subdomain',
     ]);
-    for (const tool of tools.filter((tool) => !tool.name.startsWith('publish_markdown'))) {
+    for (const tool of tools.filter(
+      (tool) => tool.name.startsWith('publish_') && !tool.name.startsWith('publish_markdown'),
+    )) {
       assert.equal(tool.inputSchema.properties?.subdomain?.type, 'string');
       assert.equal(tool.outputSchema?.properties?.customUrl?.type, 'string');
+    }
+    for (const tool of tools.filter((t) => !t.name.startsWith('publish_'))) {
+      const readOnly = ['get_publication_settings', 'check_site_subdomain'].includes(tool.name);
+      assert.equal(tool.annotations?.readOnlyHint, readOnly, tool.name);
+      assert.equal(tool.inputSchema.properties?.password, undefined, tool.name);
+      if (!readOnly) assert.ok(tool.inputSchema.required?.includes('revision'), tool.name);
     }
     for (const tool of tools.filter((tool) => tool.name.endsWith('_with_access'))) {
       assert.ok(tool.inputSchema.required?.includes('access'), tool.name);

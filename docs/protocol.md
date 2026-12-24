@@ -235,6 +235,35 @@ documents/{document-id}/
 - 成功响应增加 `access`，包含 `mode` 和 `expiresAt`。模式为 `link`、`pending` 或 `password`，截止时间为 UTC 字符串或 null。缺少确认或策略不符时按结果未知处理。旧服务拒绝版本 2。禁止移除保护参数重试。
 - 未解锁的页面导航转入根域 `/unlock`。资源、HEAD、范围请求及条件请求未获授权时返回 404。已到期或待设密的内容统一返回 404，认证及受保护响应使用 `no-store`。
 
+## 管理已有链接
+
+`POST /api/v1/management` 只接受 HTTPS、无查询参数的 `application/json`，请求体最多 8 KiB，一次一个动作。接口默认关闭，需[配置本人管理权限](zh-CN/deployment.md#本人管理接口)。通过身份与来源检查后按映射空间访问单条已知记录。响应禁止缓存。远程 [MCP 管理工具](mcp.md#manage-existing-links) 使用相同的权限与存储逻辑。
+
+每次提供 `action`、`kind`（`document` 或 `site`）和公开 `id`。子域名操作只接受站点 ID。除两个查询外，必须再传当前正整数 `revision`。拒绝未声明字段。
+
+| 动作                                | 附加参数和语义                                                                                    |
+| ----------------------------------- | ------------------------------------------------------------------------------------------------- |
+| `settings`                          | 查询当前设置和可用动作                                                                            |
+| `check-subdomain`                   | `subdomain`，只返回规范化前缀、`available`、`current` 和 `revision`                               |
+| `set-subdomain`、`remove-subdomain` | 仅设置时传 `subdomain`，更换时一次提交                                                            |
+| `password`、`generate`、`lock`      | 仅 CLI 私下设密时用 `password` 动作和同名字段。生成密码或锁定待设密不传原文。已设密不能改为待设密 |
+| `remove-password`、`revoke`         | 恢复凭链接访问或只撤销读者会话                                                                    |
+| `expiry`、`clear-expiry`            | 仅设置时传从本次保存起算的 `expiresIn` 或带时区的 `expiresAt`，二选一                             |
+
+```json
+{
+  "action": "set-subdomain",
+  "kind": "site",
+  "id": "aaaaaaaaaaaaaaaaaaaa",
+  "subdomain": "weekly",
+  "revision": 12
+}
+```
+
+成功返回 200。设置回执包含 `kind`、`id`、原始 `url`、`revision`、`state`、`expired`、`access`（`mode` 及 UTC `expiresAt` 或 null）和 `actions`。站点另含内容 `version`、`subdomain`（可为 null），绑定后附 `customUrl`。写入另含 `changed`，实际变更时修订号加一，无变化时不变。仅 `generate` 在成功响应中包含一次性 `generatedPassword`。MCP 不接受自选密码，回执剔除 `password` 动作。
+
+参数错误返回 400，未认证或无权返回 401 或 403。目标不存在、已删除或跨空间统一为 404 `TARGET_UNAVAILABLE`。409 可为 `REVISION_CONFLICT`、`SUBDOMAIN_UNAVAILABLE` 或 `STATE_CONFLICT`。服务端错误、断线或回执不符时按 `RESULT_UNKNOWN` 处理，只读核对后再决定是否继续。旧版服务未提供此路由时不能据此判断原链接已删除。
+
 ## MCP 发布
 
 `POST /api/mcp` 先鉴权，再读取 JSON-RPC。通过 `tools/list` 查询可用工具。远程始终支持 `publish_markdown`。API 在 `managed` 模式下启用 Site 且域名与 Viewer 地址一致时，另提供 `publish_html`。参数为非空 `html` 文本和可选的 `siteId`，禁止传入本地路径字段。开放别名写入时还可在 `params.arguments` 中传新建专用的 `subdomain`，与 `siteId` 互斥。省略 ID 表示新建，指定 ID 表示整站替换为单个 `index.html`。

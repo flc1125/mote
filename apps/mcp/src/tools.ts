@@ -24,6 +24,7 @@ export interface McpDeps {
   publishBundle: typeof publishBundle;
   resolveConfig: typeof resolveConfig;
   prepareAuth: (config: CliConfig) => Promise<AuthHeaders>;
+  fetchImpl?: typeof fetch;
 }
 
 export const realDeps: McpDeps = {
@@ -50,7 +51,7 @@ export type PublishFileResult = PublishMarkdownResult & {
   totalBytes: number;
 };
 
-async function publishOptions(deps: McpDeps): Promise<PublishClientOptions> {
+export async function publishOptions(deps: McpDeps): Promise<PublishClientOptions> {
   const config = await deps.resolveConfig();
   // This is the same noninteractive path as CLI publish: never opens a browser.
   const auth = await deps.prepareAuth(config);
