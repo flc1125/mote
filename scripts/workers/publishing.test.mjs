@@ -19,10 +19,20 @@ const storage = {
 const plan = (overrides = {}, changes = {}) =>
   publishingPlan('access-test', { ...workers, ...overrides }, { ...storage, ...changes });
 
-it('keeps the production Admin managed on its exact hostname with Site disabled', () => {
+it('keeps production Admin on its exact hostname alongside the Site wildcard', () => {
   const { admin, site } = publishingPlan('production');
   const { storage } = targetFor('production');
-  expect(site).toBeNull();
+  expect(site).toMatchObject({
+    name: 'mote-site',
+    workers_dev: false,
+    preview_urls: false,
+    cache: { enabled: false },
+    d1_databases: [{ binding: 'CATALOG', database_id: storage.databaseId }],
+    r2_buckets: [{ binding: 'DOCUMENTS', bucket_name: 'mote-documents' }],
+  });
+  expect(site.routes).toEqual([{ pattern: '*.mote.pub/*', zone_name: 'mote.pub' }]);
+  expect(site.vars).toEqual({ MOTE_STORAGE_MODE: 'managed', MOTE_SITE_DOMAIN: 'mote.pub' });
+  expect(site).not.toHaveProperty('secrets');
   expect(admin.routes).toEqual([{ pattern: 'admin.mote.pub/*', zone_name: 'mote.pub' }]);
   expect(admin).toMatchObject({
     name: 'mote-admin',
@@ -43,21 +53,34 @@ it('keeps the production Admin managed on its exact hostname with Site disabled'
   });
 });
 
-it('can return production Admin to read-only without changing storage or routes', () => {
+it('requires managed Admin while the production wildcard is enabled', () => {
+  const workers = { ...targets.publishingWorkers.production, adminMode: 'migrating' };
+  expect(() => publishingPlan('production', workers)).toThrow(/managed Admin/);
+});
+
+it('can prepare a read-only production Admin before enabling Site', () => {
   const { admin } = publishingPlan('production');
-  const fallback = publishingPlan('production', {
-    ...targets.publishingWorkers.production,
-    adminMode: 'migrating',
-  });
+  const fallback = publishingPlan(
+    'production',
+    { ...targets.publishingWorkers.production, adminMode: 'migrating', siteEnabled: false },
+    { ...targetFor('production').storage, sites: false },
+  );
   expect(fallback).toEqual({
     admin: { ...admin, vars: { ...admin.vars, MOTE_STORAGE_MODE: 'migrating' } },
     site: null,
   });
 });
 
-it('keeps a disabled production Admin out of the deployment plan', () => {
-  const off = { ...targets.publishingWorkers.production, adminMode: 'off', adminAud: null };
-  expect(publishingPlan('production', off)).toEqual({ admin: null, site: null });
+it('keeps disabled production Workers out of the deployment plan', () => {
+  const off = {
+    ...targets.publishingWorkers.production,
+    adminMode: 'off',
+    adminAud: null,
+    siteEnabled: false,
+  };
+  expect(() => publishingPlan('production', off)).toThrow(/before the Site API/);
+  const storage = { ...targetFor('production').storage, sites: false };
+  expect(publishingPlan('production', off, storage)).toEqual({ admin: null, site: null });
 });
 
 it('keeps the test Admin managed and its Site disabled', () => {
