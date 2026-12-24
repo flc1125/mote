@@ -6,6 +6,7 @@ import {
 } from './site-commands.js';
 import { SiteProjectError } from './site-project.js';
 import { MANAGEMENT_HELP, runManagement } from './manage.js';
+import { DRAFT_HELP, runDraft, selectsDraftVersion } from './draft-commands.js';
 import { lstat } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import { parseArgs } from 'node:util';
@@ -67,6 +68,7 @@ Usage:
   mote <directory> [options]        Publish a directory with a root index.html
   mote site check <path>           Check HTML and CSS references offline
   mote site status|link|unlink     Manage a local association (see mote site --help)
+  mote site drafts|promote|discard Manage private drafts (see mote site --help)
   mote site subdomain <action>      Check, bind or detach a site name
   mote access <action>              Show settings, manage passwords, sessions and expiry
   mote mcp                          Start the local MCP server over stdio
@@ -81,6 +83,7 @@ Options:
   --auth-mode <mode>          token | oauth | service (env: MOTE_AUTH_MODE)
   --json                      Machine-readable output (document or site)
   --site <site-id>            Replace an existing site with this HTML file or directory
+  --draft                     With --site, save a private draft and leave the live site unchanged
   --subdomain <name>          Request a subdomain for a new site (exclusive with --site)
   --password                  Prompt privately twice for a new publication
   --password-stdin            Read one password line from redirected stdin
@@ -145,6 +148,36 @@ function extractPublishInput(positionals: string[]): string {
   throw new CliError('usage: mote <markdown-file | html-file | directory> (try --help)');
 }
 
+const cliOptions = {
+  project: { type: 'string' },
+  directory: { type: 'string' },
+  'if-site': { type: 'string' },
+  yes: { type: 'boolean' },
+  'if-revision': { type: 'string' },
+  api: { type: 'string' },
+  token: { type: 'string' },
+  'auth-mode': { type: 'string' },
+  'client-id': { type: 'string' },
+  'callback-port': { type: 'string' },
+  'credential-store': { type: 'string' },
+  'no-browser': { type: 'boolean', default: false },
+  offline: { type: 'boolean', default: false },
+  json: { type: 'boolean', default: false },
+  verbose: { type: 'boolean', default: false },
+  password: { type: 'boolean', multiple: true },
+  'password-stdin': { type: 'boolean', multiple: true },
+  'generate-password': { type: 'boolean', multiple: true },
+  'lock-until-set': { type: 'boolean', multiple: true },
+  'expires-at': { type: 'string', multiple: true },
+  'expires-in': { type: 'string', multiple: true },
+  site: { type: 'string', multiple: true },
+  draft: { type: 'boolean' },
+  before: { type: 'string' },
+  subdomain: { type: 'string', multiple: true },
+  'no-assets': { type: 'boolean', default: false },
+  help: { type: 'boolean', short: 'h', default: false },
+} as const;
+
 /**
  * Runs the CLI. Returns the exit code instead of calling process.exit so it
  * stays testable; the entry point maps it to process.exitCode.
@@ -157,37 +190,14 @@ export async function run(argv: string[], io: CliIO, deps: RunDeps = {}): Promis
       argv.some((v) => /^--(?:password|password-stdin|generate-password|lock-until-set)=/.test(v))
     )
       throw new CliError('Never pass a password on the command line');
+    const targetVersion = selectsDraftVersion(argv, cliOptions);
     const { values, positionals, tokens } = parseArgs({
       tokens: true,
       args: argv,
       allowPositionals: true,
       options: {
-        project: { type: 'string' },
-        directory: { type: 'string' },
-        'if-site': { type: 'string' },
-        yes: { type: 'boolean' },
-        'if-revision': { type: 'string' },
-        api: { type: 'string' },
-        token: { type: 'string' },
-        'auth-mode': { type: 'string' },
-        'client-id': { type: 'string' },
-        'callback-port': { type: 'string' },
-        'credential-store': { type: 'string' },
-        'no-browser': { type: 'boolean', default: false },
-        offline: { type: 'boolean', default: false },
-        json: { type: 'boolean', default: false },
-        verbose: { type: 'boolean', default: false },
-        password: { type: 'boolean', multiple: true },
-        'password-stdin': { type: 'boolean', multiple: true },
-        'generate-password': { type: 'boolean', multiple: true },
-        'lock-until-set': { type: 'boolean', multiple: true },
-        'expires-at': { type: 'string', multiple: true },
-        'expires-in': { type: 'string', multiple: true },
-        site: { type: 'string', multiple: true },
-        subdomain: { type: 'string', multiple: true },
-        'no-assets': { type: 'boolean', default: false },
-        help: { type: 'boolean', short: 'h', default: false },
-        version: { type: 'boolean', short: 'v', default: false },
+        ...cliOptions,
+        version: targetVersion ? { type: 'string' } : { type: 'boolean', short: 'v' },
       },
     });
 
@@ -195,7 +205,8 @@ export async function run(argv: string[], io: CliIO, deps: RunDeps = {}): Promis
     const isMcp = positionals[0] === 'mcp';
     const management = positionals[0] === 'site' || positionals[0] === 'access';
     if (values.help) {
-      if (positionals[0] === 'site') io.stdout(LOCAL_SITE_HELP + '\n\n' + MANAGEMENT_HELP);
+      if (positionals[0] === 'site')
+        io.stdout([LOCAL_SITE_HELP, DRAFT_HELP, MANAGEMENT_HELP].join('\n\n'));
       else if (management) io.stdout(MANAGEMENT_HELP);
       else if (isMcp)
         io.stdout(
@@ -204,12 +215,15 @@ export async function run(argv: string[], io: CliIO, deps: RunDeps = {}): Promis
       else io.stdout(USAGE);
       return 0;
     }
-    if (values.version) {
+    if (values.version === true) {
       io.stdout(CLI_VERSION);
       return 0;
     }
     const flags = tokens.filter((t) => t.kind === 'option').map((t) => t.name);
     if (isLocalSiteCommand(positionals)) return runLocalSite(positionals, values, flags, io, deps);
+    if (values.draft || targetVersion || (positionals[0] === 'site' && positionals[1] === 'drafts'))
+      return runDraft(positionals, values, flags, io, deps);
+    if (values.before !== undefined) throw new CliError('Use --before only with site drafts');
     if (management && positionals.length > 1)
       return runManagement(positionals, values, flags, io, deps);
     if (
@@ -525,7 +539,12 @@ export async function run(argv: string[], io: CliIO, deps: RunDeps = {}): Promis
     }
     return 0;
   } catch (error) {
-    const command = argv[0] === '--json' ? argv.slice(1) : argv;
+    // A strict parse can fail before dispatch. Locate the command even when
+    // global flags precede it, without treating option values as commands.
+    const command = parsing
+      ? parseArgs({ args: argv, options: cliOptions, allowPositionals: true, strict: false })
+          .positionals
+      : [];
     if (parsing && isLocalSiteCommand(command))
       return localSiteFailure(
         io,
@@ -534,7 +553,11 @@ export async function run(argv: string[], io: CliIO, deps: RunDeps = {}): Promis
         new SiteProjectError('INVALID_ARGUMENT'),
       );
     // Parsing can fail before dispatch. Never reflect raw management arguments.
-    if (parsing && (argv[0] === 'site' || argv[0] === 'access') && argv.length > 1) {
+    if (
+      parsing &&
+      (command[0] === 'site' || command[0] === 'access' || argv.includes('--draft')) &&
+      argv.length > 1
+    ) {
       const message =
         'Check the management command and options. Never pass passwords as arguments.';
       io.stderr(

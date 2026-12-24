@@ -15,9 +15,12 @@ import { ErrorCode, isSiteUpload, type SiteUpload } from '@mote/protocol';
 import {
   createSite,
   AliasConflict,
+  prepareDraft,
+  saveDraft,
   siteUpdateTarget,
   updateSite,
   type CatalogDatabase,
+  type DraftScope,
   type PublicationActor,
   type PreparedSiteFile,
 } from '@mote/storage';
@@ -73,7 +76,7 @@ async function parseForm(request: Request) {
   }
 }
 
-function parseManifest(form: FormData): SiteUpload {
+function parseManifest(form: FormData, draft = false): SiteUpload {
   const values = form.getAll('manifest');
   if (values.length !== 1 || typeof values[0] !== 'string') malformed();
   let manifest: unknown;
@@ -90,13 +93,11 @@ function parseManifest(form: FormData): SiteUpload {
     manifest.files.length > MAX_SITE_FILES
   )
     tooLarge();
-  if (
-    manifest &&
-    typeof manifest === 'object' &&
-    'subdomain' in manifest &&
-    !siteAlias(manifest.subdomain)
-  )
-    malformed();
+  if (manifest && typeof manifest === 'object') {
+    if (draft && Object.keys(manifest).some((key) => !['version', 'entry', 'files'].includes(key)))
+      malformed();
+    if ('subdomain' in manifest && !siteAlias(manifest.subdomain)) malformed();
+  }
   if (!isSiteUpload(manifest))
     throw new PublishError(ErrorCode.InvalidDocument, 'invalid site manifest');
   return manifest;
@@ -163,6 +164,27 @@ function htmlForm(html: string, access?: unknown) {
   return form;
 }
 
+async function siteForm(input: Request | { html: string; access?: unknown }) {
+  const form = 'html' in input ? htmlForm(input.html, input.access) : await parseForm(input);
+  // Enforce the limit on the original wire encoding before normalizing v2.
+  const raw = form.get('manifest');
+  if (typeof raw !== 'string') malformed();
+  if (raw.length > maxEnvelopeBytes || new TextEncoder().encode(raw).length > maxEnvelopeBytes)
+    tooLarge();
+  return form;
+}
+
+export async function saveDraftRequest(
+  input: Request | { html: string; beforeRead: number },
+  scope: DraftScope,
+  siteId: string,
+) {
+  const target = await prepareDraft(scope, siteId, 'html' in input ? input.beforeRead : undefined);
+  const form = await siteForm(input);
+  const files = await prepareSite(form, parseManifest(form, true));
+  return saveDraft(scope, target, files);
+}
+
 export async function publishSiteRequest(
   input: Request | { html: string; beforeRead: number; subdomain?: string; access?: unknown },
   { bucket, db, actor, domain, aliases, accessEnabled }: SitePublisher,
@@ -179,12 +201,7 @@ export async function publishSiteRequest(
   const fromMcp = 'html' in input;
   if (fromMcp && target && target.lastChange > input.beforeRead)
     throw new PublishError(ErrorCode.Conflict, 'site changed during upload');
-  const form = fromMcp ? htmlForm(input.html, input.access) : await parseForm(input);
-  // Enforce the limit on the original wire encoding before normalizing v2.
-  const raw = form.get('manifest');
-  if (typeof raw !== 'string') malformed();
-  if (raw.length > maxEnvelopeBytes || new TextEncoder().encode(raw).length > maxEnvelopeBytes)
-    tooLarge();
+  const form = await siteForm(input);
   const access = await takeAccess(form, !!accessEnabled, !!target);
   const manifest = parseManifest(form);
   const subdomain = fromMcp ? input.subdomain : manifest.subdomain;

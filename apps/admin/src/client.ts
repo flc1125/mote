@@ -3,6 +3,7 @@ export const client = String.raw`
 'use strict';
 const $ = (id) => document.getElementById(id);
 const writable = document.body.dataset.writable === 'true';
+const draftMode = document.body.dataset.drafts;
 const csrf = document.querySelector('meta[name=csrf]').content;
 const dialog = $('details');
 const tabs = document.querySelectorAll('[data-tab]');
@@ -72,11 +73,19 @@ async function api(path, input) {
     const result = await response.json();
     if (result.error === 'SUBDOMAIN_UNAVAILABLE') throw new Error('该名称已不可用，请换一个。');
   }
+  if (path === 'sites/drafts' && response.status === 409) {
+    const result = await response.json();
+    if (result.error === 'DRAFT_STALE')
+      throw new Error('正式版已切换，无法上线这份草稿。请核对最新内容后另存草稿。');
+    if (result.error === 'STATE_CONFLICT')
+      throw new Error('当前无法执行该操作，请重新核对站点和草稿。');
+  }
   if (!response.ok)
     throw new Error(
       {
         400: path.startsWith('sites/subdomain') ? '名称格式无效或已保留，请仅输入 3–63 位可用前缀。' : '输入无效，请检查后重试。',
         403: '会话已失效，请刷新页面并重新登录。',
+        404: '记录不可用，请关闭窗口并刷新列表。',
         409: '内容已发生变化，请关闭窗口，刷新列表后重试。',
       }[response.status] || '操作结果暂时无法确认，请先刷新列表。',
     );
@@ -262,7 +271,7 @@ function canDiscardDraft() {
   return window.confirm('管理名称或备注有未保存的修改。要放弃修改并继续吗？');
 }
 
-function versionRow(item, version) {
+function versionRow(item, version, draft) {
   const box = node('div', 'version');
   const header = node('div', 'between');
   const buttons = node('div', 'inline');
@@ -272,7 +281,7 @@ function versionRow(item, version) {
     b.onclick = handler;
     buttons.append(b);
   };
-  header.append(node('strong', '', label + (version.current ? ' · 当前' : '')), buttons);
+  header.append(node('strong', '', label + (draft ? ' · 基于 v' + version.baseVersion : version.current ? ' · 当前' : '')), buttons);
   box.append(
     header,
     node(
@@ -282,9 +291,14 @@ function versionRow(item, version) {
         ' 个文件 · ' +
         size(version.bytes) +
         ' · ' +
-        new Date(version.committedAt).toLocaleString(),
+        (draft ? '保存于 ' : '上线于 ') + new Date(draft ? version.savedAt : version.committedAt).toLocaleString(),
     ),
   );
+  if (draft && version.cleanupPending) {
+    box.append(node('p', 'muted', '已丢弃，预览已撤回。文件尚未清理完成。'));
+    button('继续清理', '', () => change(item, 'retry-draft', { deploymentId: version.deploymentId }, label + ' 草稿已清理'));
+    return box;
+  }
   if (version.state === 'deleting') {
     box.append(
       node(
@@ -308,11 +322,20 @@ function versionRow(item, version) {
     return box;
   }
   if (version.previewUrl) {
-    const link = node('a', '', '预览');
+    const link = node('a', '', draft ? '本人预览' : '预览');
     link.href = version.previewUrl;
     link.target = '_blank';
     link.rel = 'noopener noreferrer';
     buttons.append(link);
+  }
+  if (draft) {
+    if (version.stale)
+      box.append(node('p', 'danger', '已过时。保存后正式版曾经切换，请核对最新内容后另存草稿。'));
+    if (version.actions.includes('promote'))
+      button('上线', '', () => confirmChange('promote-draft', { ...version, access: draft.access, expired: draft.expired }));
+    if (version.actions.includes('discard'))
+      button('丢弃', 'danger', () => confirmChange('discard-draft', version));
+    return box;
   }
   if (writable && !version.current) {
     if (item.state === 'active') button('回滚', '', () => confirmChange('rollback', version));
@@ -321,6 +344,27 @@ function versionRow(item, version) {
   return box;
 }
 let detailToken = 0;
+async function loadDrafts(item, token, before) {
+  const more = $('moreDrafts');
+  const rows = $('draftRows');
+  more.hidden = true;
+  if (!before) rows.textContent = '正在读取草稿…';
+  try {
+    const data = await api('sites/drafts', { kind: 'site', id: item.id, action: 'list-drafts', before });
+    if (detailToken !== token) return;
+    if (data.siteId !== item.id || data.revision !== item.revision || data.liveVersion !== item.version)
+      throw new Error('站点已变更，请关闭窗口，刷新列表后重新核对。');
+    if (!before) rows.replaceChildren();
+    rows.append(...data.items.map((v) => versionRow(item, v, data)));
+    if (!rows.childElementCount) rows.append(node('p', 'muted', '暂无草稿'));
+    more.hidden = !data.nextBefore;
+    more.onclick = () => loadDrafts(item, token, data.nextBefore);
+  } catch (e) {
+    if (detailToken !== token) return;
+    rows.replaceChildren(node('p', 'danger', e.message));
+    load();
+  }
+}
 async function loadVersions(item, token, before = null) {
   const more = $('moreVersions');
   more.hidden = true;
@@ -424,7 +468,7 @@ function openDetails(item) {
   $('file').textContent =
     item.state === 'deleting'
       ? ''
-      : (site ? '当前 v' + item.version + ' · ' + item.fileCount + ' 个文件' : item.filename) +
+      : (site ? '当前正式版 v' + item.version + ' · ' + item.fileCount + ' 个文件' : item.filename) +
         ' · ' +
         size(item.bytes) +
         ' · 更新于 ' +
@@ -432,6 +476,7 @@ function openDetails(item) {
   $('name').placeholder = site ? '留空使用站点 ID' : '留空使用公开标题';
   $('remove').textContent = site ? '永久删除整站' : '永久删除';
   $('history').hidden = !site;
+  $('drafts').hidden = !site || draftMode === 'off';
   $('versions').textContent = '正在读取版本…';
   $('editor').hidden = item.state === 'deleting';
   $('confirmation').hidden = true;
@@ -449,7 +494,10 @@ function openDetails(item) {
   $('access').textContent = item.state === 'active' ? '停用链接' : '恢复链接';
   if (!dialog.open) dialog.showModal();
   if (item.state !== 'deleting') {
-    if (site) return loadVersions(item, token);
+    if (site) {
+      if (draftMode !== 'off') loadDrafts(item, token);
+      return loadVersions(item, token);
+    }
     api('documents/details', { id: item.id, revision: item.revision })
       .then((data) => {
         if (token === detailToken)
@@ -475,7 +523,24 @@ function confirmChange(kind, version) {
   const addresses = editing.customUrl ? '原始地址和自定义地址' : '固定链接';
   const current = 'v' + editing.version;
   const label = version ? 'v' + version.version : '';
+  const promotion = kind === 'promote-draft';
+  const expiry = version?.access?.expiresAt;
+  const warning = promotion && (version.access.mode === 'pending' || version.expired || (expiry && Date.parse(expiry) <= Date.now()));
+  $('draftWarning').hidden = !warning;
   const [heading, impact, submit] = {
+    'promote-draft': [
+      '确认上线草稿 ' + label,
+      '将用草稿 ' + label + ' 替换当前正式版 ' + current + ' 的全部文件。' +
+        addresses + '不变，沿用' + accessLabel({accessMode: version?.access?.mode}) +
+        '设置，' + (expiry ? '截止 ' + new Date(expiry).toLocaleString() : '未设置截止时间') + '。',
+      '确认上线',
+    ],
+    'discard-draft': [
+      '丢弃草稿 ' + label,
+      '草稿 ' + label + '（' + size(version?.bytes || 0) + '）的预览将立即撤回，文件将永久清除。当前正式版 ' +
+        current + ' 和其他草稿不受影响。',
+      '确认丢弃',
+    ],
     bind: [
       '确认自定义地址',
       '任何人都能通过 ' + checkedAlias + $('suffix').textContent + ' 访问站点。' +
@@ -509,7 +574,7 @@ function confirmChange(kind, version) {
           '永久删除整站',
           addresses + '及全部预览将立即失效。当前 ' +
             current +
-            '、所有历史版本、资源和管理信息将永久清除，无法撤销。',
+            '、所有草稿、历史版本、资源和管理信息将永久清除，无法撤销。',
           '永久删除整站',
         ]
       : [
@@ -536,7 +601,7 @@ function confirmChange(kind, version) {
   $('heading').textContent = heading;
   $('impact').textContent = impact;
   $('confirm').textContent = submit;
-  $('confirm').classList.toggle('danger', remove || kind === 'delete-version');
+  $('confirm').classList.toggle('danger', remove || kind === 'delete-version' || kind === 'discard-draft');
   $('confirm').disabled = remove;
   if (remove) $('confirmId').focus();
   else $('cancel').focus();
@@ -547,9 +612,14 @@ async function change(item, action, fields, message) {
   $('issue').textContent = '';
   dialog.setAttribute('aria-busy', 'true');
   dialog.inert = true;
+  const draftAction = ['retry-draft', 'promote-draft', 'discard-draft'].includes(action);
   try {
     const versionAction = ['rollback', 'delete-version', 'retry-version'].includes(action);
-    const result = action === 'policy'
+    const result = action === 'retry-draft'
+      ? await api('sites/retry-draft', { id: item.id, revision: item.revision, ...fields })
+      : draftAction
+      ? await api('sites/drafts', { kind: 'site', id: item.id, revision: item.revision, action, ...fields })
+      : action === 'policy'
       ? await api('publications/access', {kind:item.kind,id:item.id,revision:item.revision,...fields})
       : action === 'subdomain'
       ? await api('sites/subdomain', {id: item.id, revision: item.revision, ...fields})
@@ -564,7 +634,13 @@ async function change(item, action, fields, message) {
     if (result.generatedPassword) window.prompt('密码已保存，仅显示这一次。请单独复制并妥善保管。', result.generatedPassword);
     if (dialog.open) dialog.close();
     feedback(
-      result.pending
+      action === 'promote-draft' && result.expired
+        ? message + '，分享已到期，读者仍无法访问。'
+        : action === 'promote-draft' && result.access?.mode === 'pending'
+        ? message + '，设密后读者才能访问。'
+        : draftAction && (result.cleanupPending || result.pending)
+        ? '草稿预览已撤回，请在未上线草稿中继续清理。'
+        : result.pending
         ? versionAction
           ? '该版本预览已撤回，请在历史版本中继续清理。'
           : '链接已撤回，请在清理中查看进度。'
@@ -573,7 +649,9 @@ async function change(item, action, fields, message) {
     await load();
   } catch (e) {
     if (dialog.open) {
-      $('issue').textContent = e.message;
+      if (draftAction) $('confirm').disabled = true;
+      $('issue').textContent = draftAction && e instanceof TypeError
+        ? '操作结果暂时无法确认，请关闭窗口并刷新列表核对。' : e.message;
       load();
     } else {
       feedback(e.message);
@@ -647,6 +725,17 @@ $('confirm').onclick = () => {
     return change(editing, 'subdomain', {subdomain: null}, '已恢复原始地址');
   if (selectedVersion) {
     const { deploymentId, version } = selectedVersion;
+    if (confirmAction === 'promote-draft') {
+      const deadline = selectedVersion.access.expiresAt;
+      if ($('draftWarning').hidden && deadline && Date.parse(deadline) <= Date.now()) {
+        $('draftWarning').hidden = false;
+        $('issue').textContent = '确认期间分享已到期。请再次确认是否上线。';
+        return;
+      }
+      return change(editing, confirmAction, { deploymentId, version }, '草稿 v' + version + ' 已上线');
+    }
+    if (confirmAction === 'discard-draft')
+      return change(editing, confirmAction, { deploymentId, version, confirmDeploymentId: deploymentId }, '草稿 v' + version + ' 已丢弃并清理');
     if (confirmAction === 'rollback')
       return change(editing, 'rollback', { deploymentId }, '已回滚到 v' + version);
     return change(
@@ -666,5 +755,11 @@ $('confirm').onclick = () => {
   return change(editing, 'disable', {}, '链接已停用');
 };
 $('retry').onclick = () => change(editing, 'retry', { jobId: editing.jobId }, removed());
-load();
+function previewLink() {
+  if (draftMode === 'off' || !location.hash.startsWith('#draft=')) return false;
+  location.replace('/draft-preview' + location.hash);
+  return true;
+}
+window.addEventListener('hashchange', previewLink);
+if (!previewLink()) load();
 `;

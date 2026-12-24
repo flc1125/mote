@@ -27,6 +27,7 @@ import siteWorker, { type SiteBindings } from '../../site/src/index.js';
 import viewerWorker from '../../viewer/src/index.js';
 
 import { run } from '../src/run.js';
+import { ownerStore } from './owner-store.js';
 
 type CatalogDatabase = NonNullable<SiteBindings['CATALOG']>;
 const execFileAsync = promisify(execFile);
@@ -659,11 +660,7 @@ describe('static site publication', () => {
       MOTE_STORAGE_MODE: 'managed',
       MOTE_SITE_DOMAIN: 'mote.pub',
     });
-  it('applies owner changes across aliases, previews and assets without changing a Site deployment', async () => {
-    const folder = dirname(await makeDoc({ 'index.html': 'original', 'docs/app.js': 'one' }));
-    const url = await publish(folder);
-    const id = new URL(url).hostname.split('.')[0]!;
-    const target = { kind: 'site' as const, id };
+  function ownerClient() {
     const ownerApi = createApiWorker(async () => ({ kind: 'user', subject: 'owner-fixture' }));
     const bindings = {
       DOCUMENTS: bucket,
@@ -675,6 +672,7 @@ describe('static site publication', () => {
       VIEWER_BASE_URL: 'https://mote.pub',
       MOTE_AUTH_MODE: 'cloudflare-access',
       MOTE_MANAGEMENT_MODE: 'write',
+      MOTE_SITE_DRAFTS: 'write',
       MOTE_MANAGEMENT_SUBJECT: 'owner-fixture',
       MOTE_PUBLISHERS: JSON.stringify({
         spaceId: 'personal',
@@ -688,6 +686,96 @@ describe('static site publication', () => {
       fetchImpl: async (input, init) => ownerApi.fetch(new Request(input, init), bindings),
     };
     const get = (address: string) => siteWorker.fetch(new Request(address), bindings);
+    return { client, get };
+  }
+
+  it('saves two private snapshots, promotes only the selected upload and discards the stale draft', async () => {
+    const folder = dirname(await makeDoc({ 'index.html': 'original', 'old.js': 'one' }));
+    const url = await publish(folder);
+    const id = new URL(url).hostname.split('.')[0]!;
+    const { client, get } = ownerClient();
+    const store = ownerStore(workDir, client.apiUrl);
+    const uploads: string[] = [];
+    const owner = async (...args: string[]) => {
+      const out: string[] = [],
+        err: string[] = [];
+      const code = await run(
+        [...args, '--json'],
+        {
+          stdout: (s) => out.push(s),
+          stderr: (s) => err.push(s),
+        },
+        {
+          store,
+          interactive: false,
+          configPath: join(workDir, 'empty.json'),
+          env: { MOTE_API_URL: client.apiUrl, MOTE_AUTH_MODE: 'oauth' },
+          fetchImpl: async (url, init) => {
+            if (init?.body instanceof FormData) uploads.push(String(url));
+            return client.fetchImpl!(url, init);
+          },
+        },
+      );
+      expect(code, err.join()).toBe(0);
+      return JSON.parse(out[0]!);
+    };
+    const file = join(folder, 'index.html');
+    await writeFile(file, 'reviewed');
+    const first = await owner(file, '--site', id, '--draft');
+    await writeFile(file, 'newest');
+    const second = await owner(folder, '--site', id, '--draft');
+    await writeFile(file, 'local change');
+    expect(first).toMatchObject({ status: 'draft', version: 2, liveVersion: 1 });
+    expect(second).toMatchObject({ status: 'draft', version: 3, liveVersion: 1 });
+    expect(await (await get(url)).text()).toBe('original');
+    expect(await (await get(url + '/old.js')).text()).toBe('one');
+    const result = await owner(
+      'site',
+      'promote',
+      id,
+      '--version',
+      '2',
+      '--if-revision',
+      String(second.revision),
+      '--yes',
+    );
+    expect(result).toMatchObject({
+      status: 'live',
+      version: 2,
+      deploymentId: first.deploymentId,
+      url,
+    });
+    expect(await (await get(url)).text()).toBe('reviewed');
+    expect((await get(url + '/old.js')).status).toBe(404);
+    const page = await owner('site', 'drafts', id);
+    expect(page.items).toMatchObject([
+      { deploymentId: second.deploymentId, stale: true, actions: ['discard'] },
+    ]);
+    const discard = await owner(
+      'site',
+      'discard',
+      id,
+      '--version',
+      '3',
+      '--if-revision',
+      String(page.revision),
+      '--yes',
+    );
+    expect(discard).toMatchObject({
+      status: 'discarded',
+      version: 3,
+      deploymentId: second.deploymentId,
+    });
+    expect((await owner('site', 'drafts', id)).items).toEqual([]);
+    expect(await (await get(url)).text()).toBe('reviewed');
+    expect(uploads).toEqual(Array(2).fill(client.apiUrl + '/api/v1/sites/' + id + '/drafts'));
+  });
+  it('applies owner changes across aliases, previews and assets without changing a Site deployment', async () => {
+    const folder = dirname(await makeDoc({ 'index.html': 'original', 'docs/app.js': 'one' }));
+    const url = await publish(folder);
+    const id = new URL(url).hostname.split('.')[0]!;
+    const target = { kind: 'site' as const, id };
+    const { client, get } = ownerClient();
     const initial = await requestManagement(client, { ...target, action: 'settings' });
     const bind = await requestManagement(client, {
       ...target,

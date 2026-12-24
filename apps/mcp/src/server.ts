@@ -1,4 +1,5 @@
 import { registerLocalSiteTools } from './site-project.js';
+import { registerDraftTools } from './drafts.js';
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { z } from 'zod';
 
@@ -57,10 +58,13 @@ export function createMoteMcpServer(deps: McpDeps = realDeps): McpServer {
       'publish_markdown_file for local Markdown files (local images are ' +
       'uploaded automatically). Use publish_html for HTML text, publish_html_file for a single file, ' +
       'or publish_site for a complete static directory. Supply siteId only for an explicit whole-site update. ' +
+      'For an explicitly requested private upload, use save_html_draft or save_site_draft. Keep owner previews private. ' +
+      'Only promote or discard an explicitly approved draft from list_site_drafts. Never fall back to publishing. ' +
       'Use check_site_files before publishing local sites. A local association never authorizes an update. For management of a known ID, read get_publication_settings first and use the confirmed revision. Never republish to change settings. Return the URL to the user and keep it private.',
   });
 
   registerLocalSiteTools(server, deps);
+  registerDraftTools(server, deps);
   for (const tool of managementTools) {
     server.registerTool(tool.name, managementToolConfig(tool), async (args) => {
       const input = managementCall(tool, args);

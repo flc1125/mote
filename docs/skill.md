@@ -62,6 +62,12 @@ In a new conversation, ask “Update this project's existing Site.” The agent 
 
 A one-off copy leaves the association intact. Running `mote ./dist` without `--site` always creates a new Site. Removing a local association leaves the live Site untouched.
 
+## Review a private draft
+
+“Show me the changes” stays local. “Save this build as an online draft for the existing Site” authorizes a single private upload. The agent verifies the target, checks the build and returns the owner's Admin preview entry with both version numbers. It leaves the project link and live Site unchanged.
+
+“Make the draft I reviewed, version 5, live” authorizes promotion of that exact snapshot. The agent checks the current draft list, access settings and revision. Changed local files are irrelevant to this step. When several drafts might match, the agent asks which one to use. If the live version changed, the draft cannot be promoted. Without [draft tools](mcp.md#private-site-drafts) or the corresponding [CLI commands](cli.md#private-site-drafts), the agent stops before uploading.
+
 ## Sharing examples
 
 | Ask the agent                                                              | Expected behavior                                                                                                                                                      |

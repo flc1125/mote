@@ -6,6 +6,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Review a Site privately before switching the live URL
+
+- Save a complete build with `mote ./dist --site "$SITE_ID" --draft --json`. Readers keep the current version while you open the private preview in Admin.
+- List, promote or discard drafts from the CLI, MCP or Admin. Promotion uses the exact reviewed files without uploading again. The original URL, subdomain, password and deadline stay in effect.
+- Drafts require owner access and are disabled by default. A change to the live version prevents an older draft from overwriting it.
+
 ### Check a Site locally and remember its address
 
 - Run `mote site check ./dist` to catch missing assets, broken page links, path casing errors and development URLs before uploading.

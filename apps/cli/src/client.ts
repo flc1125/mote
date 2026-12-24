@@ -111,6 +111,16 @@ export interface SitePublishResult extends Receipt {
   version: number;
 }
 
+/** @internal */
+export function appendSiteFiles(form: FormData, bundle: SiteBundle) {
+  for (const file of bundle.files) {
+    form.append(
+      file.field,
+      new File([file.bytes as Uint8Array<ArrayBuffer>], file.field, { type: file.contentType }),
+    );
+  }
+}
+
 export async function publishSite(
   options: PublishClientOptions,
   bundle: SiteBundle,
@@ -126,12 +136,7 @@ export async function publishSite(
     throw new CliError('Invalid subdomain or conflicting update target');
   const form = new FormData();
   const started = attachManifest(form, { ...bundle.manifest, subdomain: label }, options);
-  for (const file of bundle.files) {
-    form.append(
-      file.field,
-      new File([file.bytes as Uint8Array<ArrayBuffer>], file.field, { type: file.contentType }),
-    );
-  }
+  appendSiteFiles(form, bundle);
   const path = siteId === undefined ? SITE_PUBLISH_PATH : siteDeploymentPath(siteId);
   const response = await upload(options, path, form, Boolean(label));
   try {

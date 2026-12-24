@@ -1,30 +1,10 @@
 import { expect, it } from 'vitest';
 import { MANAGEMENT_PATH, managementTools, type PublicationSettings } from '@mote/protocol';
 import { createApiWorker, type Env } from './index.js';
-import { managedEnv } from './test-catalog.js';
+import { ownerEnv as fixture } from './test-catalog.js';
 
 const root = 'https://mote.pub';
 const owner = createApiWorker(async () => ({ kind: 'user', subject: 'fixture-owner' }));
-const fixture = async () => ({
-  ...(await managedEnv()),
-  VIEWER_BASE_URL: root,
-  MOTE_SITE_DOMAIN: 'mote.pub',
-  MOTE_AUTH_MODE: 'cloudflare-access',
-  MOTE_STORAGE_MODE: 'managed',
-  MOTE_ACCESS_WRITES: 'enabled',
-  MOTE_SITE_ALIASES: 'write',
-  MOTE_MANAGEMENT_SUBJECT: 'fixture-owner',
-  MOTE_MANAGEMENT_MODE: 'write',
-  MOTE_PUBLISHERS: JSON.stringify({
-    spaceId: 'personal',
-    actors: {
-      'user:fixture-owner': 'alice',
-      'service:fixture-owner': 'machine',
-      token: 'static',
-      'user:other': 'bob',
-    },
-  }),
-});
 function post(body: unknown, path = MANAGEMENT_PATH) {
   return new Request(root + path, {
     method: 'POST',

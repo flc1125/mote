@@ -113,7 +113,7 @@ export async function publishMarkdownFile(
 
 type SiteInput = { html: string } | { path: string; kind: 'file' | 'directory' };
 
-function htmlBundle(html: string): SiteBundle {
+export function htmlBundle(html: string): SiteBundle {
   const bytes = new TextEncoder().encode(html);
   const size = validateSiteSize([bytes.length]);
   if (!size.ok) throw new CliError('BUNDLE_TOO_LARGE: ' + size.issues.join(', '));

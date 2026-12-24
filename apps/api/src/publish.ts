@@ -75,6 +75,8 @@ export async function takeAccess(form: FormData, enabled: boolean, update = fals
     throw invalid();
   }
   if (!value || typeof value !== 'object') throw invalid();
+  if (form.has('draft') || form.has('drafts') || 'draft' in value || 'drafts' in value)
+    throw new PublishError(ErrorCode.MalformedRequest, 'drafts require the Site draft endpoint');
   if (accessFields.some((k) => k !== 'access' && k in value)) throw invalid();
   if (value.version !== 2) {
     if ('access' in value || form.has('password')) throw invalid();

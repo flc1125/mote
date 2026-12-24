@@ -108,7 +108,7 @@ function receipt(
   return data;
 }
 
-function responseError(status: number, value: unknown): ManagementError {
+export function managementResponseError(status: number, value: unknown): ManagementError {
   const code = (value as { error?: { code?: unknown } } | null)?.error?.code;
   if (status === 401) return new ManagementError('UNAUTHORIZED');
   if (status === 403) return new ManagementError('FORBIDDEN');
@@ -155,7 +155,7 @@ export async function requestManagement(
       signal: AbortSignal.timeout(30000),
     });
     const raw: unknown = await response.json().catch(() => null);
-    if (!response.ok) throw responseError(response.status, raw);
+    if (!response.ok) throw managementResponseError(response.status, raw);
     requireReceipt(response.status === 200);
     return receipt(parsed.data, raw, url, started);
   } catch (error) {

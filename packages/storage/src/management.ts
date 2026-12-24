@@ -27,11 +27,18 @@ export async function mutatePublication(
   const { id, spaceId, actorId, revision } = target;
   const site = target.kind === 'site';
   if (site ? !isSiteId(id) : !isDocumentId(id)) throw new Error('Invalid publication');
-  const cleanup = action === 'delete' || action === 'delete-version';
+  const discard = action === 'discard-draft';
+  const cleanup = action === 'delete' || action === 'delete-version' || discard;
+  const deploymentState = discard ? 'pending' : 'committed';
   const scope = site
     ? `AND EXISTS (SELECT 1 FROM sites s
     WHERE s.site_id=p.public_id AND s.hostname=? AND p.layout='managed' AND s.current_deployment IS NOT NULL
-    ${deploymentId ? `AND EXISTS(SELECT 1 FROM deployments d WHERE d.site_id=s.site_id AND d.deployment_id=? AND d.state='committed' AND d.deployment_id<>s.current_deployment)` : ''})`
+    ${
+      deploymentId
+        ? `AND EXISTS(SELECT 1 FROM deployments d WHERE d.site_id=s.site_id AND d.deployment_id=? AND d.state='${deploymentState}' AND d.deployment_id<>s.current_deployment
+      ${discard ? 'AND EXISTS(SELECT 1 FROM site_drafts f WHERE f.site_id=d.site_id AND f.deployment_id=d.deployment_id)' : ''})`
+        : ''
+    })`
     : '';
   const operationId = crypto.randomUUID();
   const now = new Date().toISOString();
@@ -68,7 +75,7 @@ export async function mutatePublication(
     writes.push(
       db
         .prepare(
-          `UPDATE deployments SET state='deleting' WHERE site_id=? AND deployment_id=? AND state='committed'
+          `UPDATE deployments SET state='deleting' WHERE site_id=? AND deployment_id=? AND state='${deploymentState}'
     AND EXISTS(SELECT 1 FROM operations WHERE operation_id=?)`,
         )
         .bind(id, deploymentId, operationId),

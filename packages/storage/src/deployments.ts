@@ -18,7 +18,8 @@ export { deploymentRoot, readSnapshotManifest, type PreparedSiteFile } from './s
 
 // Fail the reservation inside the batch on a retired capability. Live names
 // are protected by the existing UNIQUE constraints.
-const freshPreview = '(SELECT ? WHERE NOT EXISTS(SELECT 1 FROM retired_previews WHERE digest=?))';
+export const freshPreview =
+  '(SELECT ? WHERE NOT EXISTS(SELECT 1 FROM retired_previews WHERE digest=?))';
 
 interface Reservation {
   siteId: string;
@@ -289,7 +290,7 @@ export async function resolveSiteDeployment(
   return { siteId: row.siteId, deploymentId: row.deploymentId, prefix, ...readerPolicy(row) };
 }
 
-interface SiteTarget {
+export interface SiteTarget {
   siteId: string;
   hostname: string;
   revision: number;
@@ -338,10 +339,10 @@ interface SiteChange {
   target: SiteTarget;
   operationId: string;
   deploymentId: string;
-  action: 'deploy' | 'rollback';
+  action: 'deploy' | 'rollback' | 'save-draft';
 }
 
-async function reserveChange(db: CatalogDatabase, change: SiteChange) {
+export async function reserveChange(db: CatalogDatabase, change: SiteChange) {
   const { target, operationId, deploymentId, action } = change;
   const { actor, siteId, hostname, revision, current } = target;
   const write = await db
@@ -354,7 +355,7 @@ async function reserveChange(db: CatalogDatabase, change: SiteChange) {
       AND p.state='active' AND p.revision=? AND s.current_deployment=?
       AND (?='rollback' OR (
         NOT EXISTS(SELECT 1 FROM deployments d WHERE d.site_id=s.site_id AND d.deployment_id=?)
-        AND NOT EXISTS(SELECT 1 FROM operations o WHERE o.publication_id=p.id AND o.action='deploy' AND o.next_version=?)))`,
+        AND NOT EXISTS(SELECT 1 FROM operations o WHERE o.publication_id=p.id AND o.action IN ('deploy','save-draft') AND o.next_version=?)))`,
     )
     .bind(
       operationId,
@@ -372,11 +373,23 @@ async function reserveChange(db: CatalogDatabase, change: SiteChange) {
       deploymentId,
       deploymentId,
     )
-    .run();
+    .run()
+    .catch(async (error) => {
+      // D1 may have reserved the upload even if the reply was lost. Only
+      // close this reservation, never a pre-existing operation with that ID.
+      await db
+        .prepare(
+          `UPDATE operations SET result='failed',finished_at=? WHERE operation_id=?
+        AND next_version=? AND result='pending' AND action=? AND expected_revision=?`,
+        )
+        .bind(new Date().toISOString(), operationId, deploymentId, action, revision)
+        .run();
+      throw error;
+    });
   return write.meta.changes === 1;
 }
 
-async function failChange(db: CatalogDatabase, operationId: string) {
+export async function failChange(db: CatalogDatabase, operationId: string) {
   await db
     .prepare(
       `UPDATE operations SET result='failed',finished_at=?
@@ -394,13 +407,17 @@ interface NewSnapshot {
 
 // Claim the revision and move the pointer in one D1 transaction. The operation
 // ID gates every subsequent write, including when the claim affects zero rows.
-async function switchDeployment(
+async function deploymentWrites(
   db: CatalogDatabase,
   change: SiteChange,
   snapshot: NewSnapshot | null,
 ) {
   const { target, operationId, deploymentId } = change;
   const { siteId, hostname, current, actor, revision, nextVersion } = target;
+  // Continue serving established Sites during a rolling migration.
+  const drafts = await db
+    .prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='site_drafts'")
+    .first();
   const now = new Date().toISOString();
   const writes = [
     db
@@ -438,7 +455,7 @@ async function switchDeployment(
   writes.push(
     db
       .prepare(
-        `UPDATE sites SET current_deployment=? WHERE site_id=? AND current_deployment=?
+        `UPDATE sites SET current_deployment=?${drafts ? ',live_generation=live_generation+1' : ''} WHERE site_id=? AND current_deployment=?
        AND EXISTS (SELECT 1 FROM operations WHERE operation_id=? AND result='committed')`,
       )
       .bind(deploymentId, siteId, current, operationId),
@@ -461,7 +478,21 @@ async function switchDeployment(
       )
       .bind(operationId),
   );
+  return writes;
+}
+
+async function switchDeployment(
+  db: CatalogDatabase,
+  change: SiteChange,
+  snapshot: NewSnapshot | null,
+) {
+  const {
+    target: { siteId, actor, revision },
+    operationId,
+    deploymentId,
+  } = change;
   try {
+    const writes = await deploymentWrites(db, change, snapshot);
     const result = await db.batch(writes);
     if (result[0]?.meta.changes === 0) {
       await failChange(db, operationId);

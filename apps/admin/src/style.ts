@@ -491,10 +491,10 @@ dialog .between {
   max-width: 55%;
   overflow-wrap: anywhere;
 }
-#history {
+#history, #drafts {
   margin-top: 20px;
 }
-#history h3 {
+#history h3, #drafts h3 {
   font-size: 15px;
 }
 .version {
@@ -514,7 +514,7 @@ dialog .between {
 .version .muted {
   margin-top: 4px;
 }
-#moreVersions {
+#moreVersions, #moreDrafts {
   margin-top: 12px;
 }
 @media (max-width: 880px) {

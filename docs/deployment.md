@@ -127,6 +127,16 @@ Management is off by default. Treat test and production as separate approvals. N
 
 To pause writes, switch both settings back to `"read"`. To disable management, omit both settings. Preserve all reader checks and stored policies. The owner can complete pending password setup in Admin.
 
+## Private Site drafts
+
+Drafts are off by default. The following steps require independent review for each environment. Use isolated storage and approved, non-sensitive sample files.
+
+1. Back up the catalog and rehearse restoration. Apply `packages/storage/migrations/0007_site_drafts.sql` after 0006. Confirm existing pointers, aliases, reader settings and version previews are unchanged. No R2 rewrite is needed. Update all API, Admin and Site Workers with the feature off. Direct deploys and rollbacks must advance `live_generation` and deletion must wait for draft uploads.
+2. Check managed storage, enabled Sites, the exact Admin route, wildcard HTTPS, owner-only Admin Access and API Access coverage of `/api/v1/sites/*` and `/api/v1/management`. Check that API and Admin credentials stay off preview hosts. HTTP alone cannot validate this flow.
+3. In the environment's `storage` settings in `scripts/workers/targets.json`, set `drafts` to `read`. Mirror it in the corresponding API Wrangler vars as `MOTE_SITE_DRAFTS`. Require `management` to be `read` or `write`. The API enforces both switches. Admin checks its own owner and managed mode independently. Prepare and deploy Site first, then Admin and API. Each fresh Site preparation generates `MOTE_SITE_DRAFTS_EPOCH` in UTC milliseconds. Earlier preview sessions and tickets stop working. Always prepare a fresh configuration when re-enabling or rolling back. Never reuse an older prepared artifact.
+4. Use a disposable draft pre-seeded for the test owner in isolated test storage (both the D1 catalog and R2 objects). Keep draft mode at `read` and leave production disabled. In a real HTTPS browser, verify owner lookup, preview handoff, anonymous denial for HTML, HEAD and assets, and withdrawal after disabling the test Site. Only after separate approval for the test environment, enable `write` for Admin and API via the shared draft mode. API changes also need write access in owner management. Verify two drafts against an unchanged live address, promotion without a second upload, stale rejection, discard and cleanup.
+5. To suspend new changes, return draft mode to `read` on the writers. Admin can finish an already authorized cleanup. To revoke previews, also disable drafts on Site. Keep compatible writers and cleanup code until no drafts or jobs remain. Never downgrade to code that misses live changes or in-flight draft writes.
+
 ## Markdown release checklist
 
 Use this checklist for changes to Markdown syntax or reading interactions. Keep

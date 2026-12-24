@@ -1,9 +1,11 @@
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdir, mkdtemp, readdir, readFile, rm, truncate, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Readable } from 'node:stream';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { CredentialStore } from '../src/auth/store.js';
+import { MAX_SITE_FILE_BYTES } from '@mote/core';
+import type { CredentialStore } from '../src/auth/store.js';
+import { ownerStore } from './owner-store.js';
 import { run, type RunDeps } from '../src/run.js';
 
 const id = 'a'.repeat(20);
@@ -31,26 +33,10 @@ let dir: string;
 let store: CredentialStore;
 beforeEach(async () => {
   dir = await mkdtemp(join(tmpdir(), 'mote-settings-test-'));
-  store = new CredentialStore({ directory: join(dir, 'auth') });
-  vi.spyOn(store, 'load').mockResolvedValue({
-    version: 1,
-    apiUrl: api,
-    resource: api + '/api/mcp',
-    issuer: 'https://test.cloudflareaccess.com',
-    clientId: 'dummy',
-    accessToken: 'fixture-only',
-    expiresAt: Date.now() + 3600000,
-    identity: { kind: 'user' },
-    server: {
-      issuer: 'https://test.cloudflareaccess.com',
-      authorization_endpoint: api + '/authorize',
-      token_endpoint: api + '/token',
-      code_challenge_methods_supported: ['S256'],
-      token_endpoint_auth_methods_supported: ['none'],
-    },
-  });
+  store = ownerStore(dir, api);
 });
 afterEach(async () => {
+  vi.useRealTimers();
   await rm(dir, { recursive: true, force: true });
 });
 const batch = ['--if-revision', '8', '--yes', '--json'];
@@ -267,4 +253,372 @@ it('rejects incorrect receipts and never retries after unknown results or confli
   );
   expect(conflict.err.join()).toContain('REVISION_CONFLICT');
   expect(conflict.requests).toHaveLength(1);
+});
+
+const deploymentId = 'b'.repeat(20);
+const previewUrl = 'https://admin.mote.example.com/#draft=' + 'c'.repeat(20);
+const target = { siteId: id, deploymentId, version: 5 };
+const saved = {
+  ...target,
+  status: 'draft',
+  baseVersion: 4,
+  liveVersion: 4,
+  revision: 8,
+  previewUrl,
+};
+const reader = {
+  url: current.url,
+  customUrl: named.customUrl,
+  access: { mode: 'pending', expiresAt: '2026-01-01T00:00:00.000Z' },
+  expired: true,
+};
+const item = {
+  deploymentId,
+  version: 5,
+  baseVersion: 4,
+  fileCount: 1,
+  bytes: 23,
+  savedAt: '2026-01-02T12:00:00.000Z',
+  stale: false,
+  previewUrl,
+  actions: ['promote', 'discard'],
+  cleanupPending: false,
+};
+const page = {
+  ...reader,
+  status: 'drafts',
+  siteId: id,
+  liveVersion: 4,
+  revision: 8,
+  state: 'active',
+  items: [item],
+  nextBefore: null,
+};
+const newerPage = {
+  ...page,
+  items: [{ ...item, version: 6, deploymentId: 'd'.repeat(20) }],
+  nextBefore: 6,
+};
+const live = { ...target, ...reader, revision: 9, status: 'live' };
+const promoted = ['site', 'promote', id, '--version', '5'];
+const discarded = ['site', 'discard', id, '--version', '5'];
+const list = { kind: 'site', id, action: 'list-drafts' };
+
+it('saves an owner-only snapshot once and never updates the site or local association', async () => {
+  const file = join(dir, 'index.html');
+  await writeFile(file, '<h1>test</h1>');
+  const fetchImpl = vi.fn<typeof fetch>(async () => Response.json(saved, { status: 201 }));
+  const result = await execute([file, '--site', id, '--draft', '--json'], [], { fetchImpl });
+  expect(result.code).toBe(0);
+  expect(JSON.parse(result.out[0]!)).toEqual(saved);
+  expect(fetchImpl).toHaveBeenCalledExactlyOnceWith(
+    api + '/api/v1/sites/' + id + '/drafts',
+    expect.objectContaining({
+      method: 'POST',
+      redirect: 'error',
+      headers: { Authorization: 'Bearer fixture-only' },
+    }),
+  );
+  const body = fetchImpl.mock.calls[0]![1]!.body as FormData;
+  expect(JSON.parse(String(body.get('manifest')))).toEqual({
+    version: 1,
+    entry: 'index.html',
+    files: [{ path: 'index.html', field: 'file_0' }],
+  });
+  expect(await (body.get('file_0') as File).text()).toBe('<h1>test</h1>');
+  expect(await readdir(dir)).not.toContain('.mote');
+  const association = join(dir, '.mote', 'site.json');
+  await mkdir(join(dir, '.mote'));
+  const original = JSON.stringify({ schemaVersion: 1, api, siteId: id, directory: '.' });
+  await writeFile(association, original);
+  expect(
+    (await execute(['publish', dir, '--site', id, '--draft'], [], { fetchImpl })).out.join(),
+  ).toContain(previewUrl);
+  expect(await readFile(association, 'utf8')).toBe(original);
+  const directoryBody = fetchImpl.mock.lastCall![1]!.body as FormData;
+  expect(directoryBody.get('manifest')).toBe(body.get('manifest'));
+});
+
+it('rejects ambiguous draft saves, unsupported inputs and publishing-only identities before upload', async () => {
+  const file = join(dir, 'index.html');
+  await writeFile(file, '<h1>test</h1>');
+  const fetchImpl = vi.fn<typeof fetch>();
+  const args = [file, '--site', id, '--draft'];
+  const missing = await execute([file, '--draft', '--json'], [], { fetchImpl });
+  expect(JSON.parse(missing.err[0]!).error.message).toContain('--site');
+  for (const command of [
+    [file, '--draft'],
+    ['README.md', '--site', id, '--draft'],
+    ['auth', 'logout', '--draft'],
+    [...args, '--site', id],
+    [...args, '--draft'],
+    [...args, '--subdomain', 'weekly'],
+    [...args, '--password'],
+    [...args, '--password-stdin'],
+    [...args, '--generate-password'],
+    [...args, '--lock-until-set'],
+    [...args, '--expires-in', '1d'],
+    [...args, '--expires-at', 'bad'],
+    [...args, '--no-assets'],
+    [...args, '--before', '5'],
+    [...args, '--token', 'fake'],
+    [...args, '--json', '--json'],
+    [...args, '--unknown'],
+  ]) {
+    expect((await execute(command, [], { fetchImpl })).code, command.join(' ')).toBe(1);
+  }
+  for (const command of [args, ['site', 'drafts', id], [...promoted, ...batch]]) {
+    const result = await execute(command, [], {
+      env: { MOTE_AUTH_MODE: 'token', MOTE_TOKEN: 'fake' },
+      fetchImpl,
+    });
+    expect(result.code).toBe(1);
+    expect(result.err.join()).toContain('FORBIDDEN');
+  }
+  await truncate(file, MAX_SITE_FILE_BYTES + 1);
+  const oversized = await execute([...args, '--json'], [], { fetchImpl });
+  expect(JSON.parse(oversized.err[0]!).error.code).toBe('SIZE_LIMIT');
+  expect(fetchImpl).not.toHaveBeenCalled();
+});
+
+it('rejects old APIs and mismatched draft receipts without falling back or reflecting data', async () => {
+  const file = join(dir, 'index.html');
+  await writeFile(file, '<h1>test</h1>');
+  for (const [response, expected] of [
+    [new Response('private', { status: 404 }), 'MANAGEMENT_UNAVAILABLE'],
+    [
+      Response.json({ error: { code: 'REVISION_CONFLICT', message: 'private' } }, { status: 409 }),
+      'REVISION_CONFLICT',
+    ],
+    [new Error('private'), 'RESULT_UNKNOWN'],
+    [Response.json(saved), 'RESULT_UNKNOWN'],
+    ...[
+      { url: current.url },
+      { customUrl: named.customUrl },
+      { siteId: 'e'.repeat(20) },
+      { liveVersion: 3 },
+      { version: 4 },
+      { previewUrl: previewUrl + '?private' },
+      { previewUrl: previewUrl.replace('admin.', 'admin.other.') },
+      { previewUrl: 'private' },
+    ].map(
+      (fields) =>
+        [Response.json({ ...saved, ...fields }, { status: 201 }), 'RESULT_UNKNOWN'] as const,
+    ),
+  ] as const) {
+    const fetchImpl = vi.fn<typeof fetch>(async () => {
+      if (response instanceof Error) throw response;
+      return response;
+    });
+    const result = await execute([file, '--site', id, '--draft', '--json'], [], { fetchImpl });
+    expect(result.code).toBe(1);
+    expect(JSON.parse(result.err[0]!).error.code).toBe(expected);
+    expect(result.err.join()).not.toContain('private');
+    expect(result.out).toEqual([]);
+    expect(fetchImpl).toHaveBeenCalledTimes(1);
+  }
+});
+
+it('lists one page or resolves only the exact approved version across a stable revision', async () => {
+  const listed = await execute(['site', 'drafts', id, '--before', '6', '--json'], [page]);
+  expect(JSON.parse(listed.out[0]!)).toEqual(page);
+  expect(listed.requests).toEqual([{ ...list, before: 6 }]);
+  const text = await execute(['--api', api, 'site', 'drafts', id], [newerPage]);
+  expect(text.out.join()).toContain('--before 6');
+  expect(text.out.join()).toContain(item.savedAt);
+  expect(text.out.join()).toContain(previewUrl);
+  const prefixed = await execute(
+    ['--api', api, '--json', 'site', 'promote', id, '--version=5', '--if-revision=8', '--yes'],
+    [page, live],
+  );
+  expect(prefixed.code).toBe(0);
+  const result = await execute([...promoted, ...batch], [newerPage, page, live]);
+  expect(result.code).toBe(0);
+  expect(JSON.parse(result.out[0]!)).toEqual(live);
+  expect(result.requests).toEqual([
+    list,
+    { ...list, before: 6 },
+    { kind: 'site', id, action: 'promote-draft', revision: 8, deploymentId, version: 5 },
+  ]);
+  const discard = { ...target, status: 'discarded', revision: 9, cleanupPending: true };
+  const disabled = {
+    ...page,
+    state: 'disabled',
+    items: [{ ...item, stale: true, actions: ['discard'], previewUrl: undefined }],
+  };
+  const removed = await execute([...discarded, ...batch], [disabled, discard]);
+  expect(JSON.parse(removed.out[0]!)).toEqual(discard);
+  expect(removed.requests[1]).toEqual({
+    action: 'discard-draft',
+    id,
+    kind: 'site',
+    revision: 8,
+    deploymentId,
+    version: 5,
+    confirmDeploymentId: deploymentId,
+  });
+});
+
+it('prompts with the exact target and reader restrictions and respects cancellation', async () => {
+  for (const args of [promoted, discarded]) {
+    const confirmManagement = vi
+      .fn<(message: string) => Promise<boolean>>()
+      .mockResolvedValue(false);
+    const result = await execute(args, [page], { interactive: true, confirmManagement });
+    expect(result.err.join()).toContain('CANCELLED');
+    expect(result.requests).toEqual([list]);
+    const message = confirmManagement.mock.calls[0]![0];
+    for (const field of [
+      id,
+      deploymentId,
+      current.url,
+      named.customUrl,
+      'v4',
+      'v5',
+      'expired',
+      'pending',
+      'revision 8',
+    ]) {
+      expect(message).toContain(field);
+    }
+  }
+  const promotedResult = await execute(promoted, [page, live], {
+    interactive: true,
+    confirmManagement: async () => true,
+  });
+  expect(promotedResult.requests[1]).toMatchObject({
+    action: 'promote-draft',
+    revision: 8,
+    deploymentId,
+    version: 5,
+  });
+});
+
+it('warns on the first prompt if reader access expired since the draft list was generated', async () => {
+  const access = { mode: 'link', expiresAt: new Date(Date.now() - 1).toISOString() };
+  const confirmManagement = vi.fn<(message: string) => Promise<boolean>>().mockResolvedValue(false);
+  const result = await execute(promoted, [{ ...page, expired: false, access }], {
+    interactive: true,
+    confirmManagement,
+  });
+  expect(confirmManagement.mock.calls[0]![0]).toContain('expired. Readers cannot access the Site.');
+  expect(result.requests).toEqual([list]);
+});
+
+it.each([false, true])(
+  'requires renewed consent if access expires during promotion (accept: %s)',
+  async (accept) => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    const expiry = Date.now() + 1000;
+    const access = { mode: 'link', expiresAt: new Date(expiry).toISOString() };
+    const confirmManagement = vi
+      .fn<(message: string) => Promise<boolean>>()
+      .mockImplementationOnce(async () => {
+        vi.setSystemTime(expiry);
+        return true;
+      })
+      .mockResolvedValue(accept);
+    const result = await execute(
+      promoted,
+      [
+        { ...page, expired: false, access },
+        { ...live, access },
+      ],
+      {
+        interactive: true,
+        confirmManagement,
+      },
+    );
+    expect(confirmManagement).toHaveBeenCalledTimes(2);
+    expect(confirmManagement.mock.calls[0]![0]).not.toContain('expired');
+    expect(confirmManagement.mock.calls[1]![0]).toContain(
+      'expired. Readers cannot access the Site.',
+    );
+    if (accept) {
+      expect(result.code).toBe(0);
+      expect(result.requests).toEqual([
+        list,
+        { kind: 'site', id, action: 'promote-draft', revision: 8, deploymentId, version: 5 },
+      ]);
+    } else {
+      expect(result.err.join()).toContain('CANCELLED');
+      expect(result.requests).toEqual([list]);
+    }
+  },
+);
+
+it('rejects ambiguous draft commands or incomplete automation confirmation before any request', async () => {
+  for (const args of [
+    promoted,
+    discarded,
+    [...promoted, '--yes', '--if-revision', '8'],
+    [...promoted, '--json', '--yes'],
+    [...promoted, '--json', '--if-revision', '8'],
+    ['site', 'promote', id, ...batch],
+    ['site', 'promote', id, '--version'],
+    ['site', 'discard', '--version', '5', ...batch],
+    ['site', 'drafts', id, '--before', '0'],
+    ['site', 'drafts', id, '--before', '4', '--before', '3'],
+    ['site', 'drafts', id, '--yes'],
+    [...promoted, ...batch, '--before', '3'],
+    [...promoted, ...batch, '--version', '6'],
+    [...promoted, ...batch, '--yes'],
+    [...discarded, ...batch, '--if-revision', '9'],
+    [...discarded, ...batch, '--draft'],
+    [...discarded, ...batch, '--site', id],
+    [...discarded, ...batch, '--unknown'],
+    ['site', 'promtoe', id],
+    ['site', 'promote', 'bad', '--version', '5', ...batch],
+    ...['', '0', '-2', '1.5', 'NaN', '1e3', '012', '9007199254740992'].map((n) => [
+      'site',
+      'promote',
+      id,
+      '--version',
+      n,
+      ...batch,
+    ]),
+  ]) {
+    const result = await execute(args);
+    expect(result.code, args.join(' ')).toBe(1);
+    expect(result.requests).toEqual([]);
+  }
+});
+
+it('blocks revision drift, stale drafts, malformed pages and misdirected promotion receipts', async () => {
+  for (const [replies, code] of [
+    [[{ ...page, revision: 9 }], 'REVISION_CONFLICT'],
+    [[newerPage, { ...page, revision: 9 }], 'REVISION_CONFLICT'],
+    [[newerPage, newerPage], 'RESULT_UNKNOWN'],
+    [[{ ...page, siteId: 'd'.repeat(20) }], 'RESULT_UNKNOWN'],
+    [[{ ...page, items: [{ ...item, stale: true, actions: ['discard'] }] }], 'DRAFT_STALE'],
+    [[{ ...page, items: [] }], 'TARGET_UNAVAILABLE'],
+    [[{ ...page, items: [{ ...item, actions: [] }] }], 'FORBIDDEN'],
+    [[page, Response.json({ error: { code: 'DRAFT_STALE' } }, { status: 409 })], 'DRAFT_STALE'],
+    [[page, new Error('private')], 'RESULT_UNKNOWN'],
+    ...[
+      { deploymentId: 'e'.repeat(20) },
+      { version: 7 },
+      { url: 'https://private.example' },
+      { revision: 8 },
+    ].map((fields) => [[page, { ...live, ...fields }], 'RESULT_UNKNOWN'] as const),
+  ] as const) {
+    const result = await execute([...promoted, ...batch], [...replies]);
+    expect(JSON.parse(result.err[0]!).error.code).toBe(code);
+    expect(result.requests).toHaveLength(replies.length);
+    expect(result.out).toEqual([]);
+    expect(result.err.join()).not.toContain('private');
+  }
+});
+
+it('keeps JSON parsing errors when global options precede the draft command', async () => {
+  for (const command of [
+    ['promote', id, '--version'],
+    ['drafts', id, '--before'],
+    ['discard', id, '--unknown'],
+  ]) {
+    const result = await execute(['--api', api, '--json', 'site', ...command]);
+    expect(result.code).toBe(1);
+    expect(result.requests).toEqual([]);
+    expect(JSON.parse(result.err[0]!)).toMatchObject({ error: { code: 'INVALID_ARGUMENT' } });
+  }
 });

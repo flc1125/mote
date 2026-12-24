@@ -64,6 +64,34 @@ Updates preserve the fixed URL and replace **every file**. Publishing just HTML 
 
 Limits per snapshot are 10 MiB per file, 20 MiB total and 200 files including the entry. Count UTF-8 bytes after JSON decoding. Remote calls never read local paths. See the [wire protocol](protocol.md#mcp-发布) for transport and tool errors.
 
+## Private Site drafts
+
+Use these tools only for an existing Site with owner authorization. Check `tools/list` on the chosen server. Remote availability follows the current owner and instance settings. Local tool registration alone does not grant access. Ordinary publish tools always publish immediately.
+
+| Tool                           | Arguments                                       | Effect                                                       |
+| ------------------------------ | ----------------------------------------------- | ------------------------------------------------------------ |
+| `save_html_draft`              | `siteId`, `html`                                | Save a self-contained page after explicit approval to upload |
+| `save_site_draft` (local only) | `siteId`, absolute `path`                       | Save one HTML file or a complete build directory             |
+| `list_site_drafts`             | `siteId`, optional `before`                     | Read `items`, `liveVersion`, `revision` and `nextBefore`     |
+| `promote_site_draft`           | `siteId`, `deploymentId`, `version`, `revision` | Replace the entire live snapshot with the reviewed draft     |
+| `discard_site_draft`           | Same fields plus matching `confirmDeploymentId` | Withdraw the draft and start file cleanup                    |
+
+A save returns `structuredContent.status = "draft"` and an owner-only `previewUrl`. Share it only with the owner. Wait for explicit approval before promotion or discard. Check the selected item's `actions`, live version, addresses and access restrictions. For example, these `tools/call` parameters promote a reviewed draft at revision 13. Replace both sample IDs and both numbers with verified values.
+
+```json
+{
+  "name": "promote_site_draft",
+  "arguments": {
+    "siteId": "aaaaaaaaaaaaaaaaaaaa",
+    "deploymentId": "bbbbbbbbbbbbbbbbbbbb",
+    "version": 5,
+    "revision": 13
+  }
+}
+```
+
+Verify the deployment ID and `status: "live"` before giving readers the returned URL. A discard receipt can indicate `cleanupPending: true`. Resume cleanup in Admin. See [CLI workflow](cli.md#private-site-drafts) for stale drafts and lost receipts.
+
 ## Protected creation
 
 Check `tools/list` for the corresponding `_with_access` tool. Remote MCP can offer `publish_markdown_with_access` and `publish_html_with_access`. Local MCP also provides `publish_markdown_file_with_access`, `publish_html_file_with_access` and `publish_site_with_access`. The target instance must support protected publishing. Use the regular tool's creation arguments plus a required `access` object. For example, to upload a site that stays locked until the owner sets a password, call `publish_site_with_access` with these arguments.
