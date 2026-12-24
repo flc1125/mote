@@ -1,5 +1,11 @@
 import { aliasHostname, siteAlias, isSiteId } from '@mote/core';
-import { checkSiteAlias, setSiteAlias } from '@mote/storage';
+import { InvalidAccess } from '@mote/protocol';
+import {
+  setPublicationAccess,
+  type PolicyChange,
+  checkSiteAlias,
+  setSiteAlias,
+} from '@mote/storage';
 import type { KeyResolver } from '@mote/access';
 import { createOwnerVerifier, type AdminBindings } from './auth.js';
 import {
@@ -72,13 +78,16 @@ export function createAdminWorker(keys?: KeyResolver) {
         const { pathname } = new URL(request.url);
         if (pathname === '/' && request.method === 'GET') {
           const nonce = crypto.randomUUID();
-          return new Response(page(nonce, await owner.csrf(), owner.writable, owner.aliases), {
-            headers: {
-              ...privateHeaders,
-              'Content-Type': 'text/html; charset=utf-8',
-              'Content-Security-Policy': `default-src 'none'; script-src 'nonce-${nonce}'; style-src 'nonce-${nonce}'; img-src data:; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'`,
+          return new Response(
+            page(nonce, await owner.csrf(), owner.writable, owner.aliases, owner.accessWritable),
+            {
+              headers: {
+                ...privateHeaders,
+                'Content-Type': 'text/html; charset=utf-8',
+                'Content-Security-Policy': `default-src 'none'; script-src 'nonce-${nonce}'; style-src 'nonce-${nonce}'; img-src data:; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'`,
+              },
             },
-          });
+          );
         }
         if (request.method !== 'POST') return json(404);
         if (!(await owner.allowsPost())) return json(403);
@@ -122,6 +131,42 @@ export function createAdminWorker(keys?: KeyResolver) {
           }
           return json(409);
         }
+        if (pathname === '/api/publications/access') {
+          if (!owner.accessWritable) return json(403);
+          const input = await readInput(request);
+          const { action, kind } = input;
+          if (
+            (kind !== 'document' && kind !== 'site') ||
+            typeof action !== 'string' ||
+            ![
+              'password',
+              'generate',
+              'remove-password',
+              'revoke',
+              'expiry',
+              'clear-expiry',
+            ].includes(action)
+          )
+            throw new InvalidRequest();
+          const allowed = [
+            'id',
+            'revision',
+            'kind',
+            'action',
+            ...(action === 'expiry'
+              ? ['expiresIn', 'expiresAt']
+              : action === 'password'
+                ? ['password']
+                : []),
+          ];
+          if (Object.keys(input).some((k) => !allowed.includes(k))) throw new InvalidRequest();
+          const result = await setPublicationAccess(
+            env.CATALOG,
+            publicationTarget(owner, input, kind === 'site'),
+            input as PolicyChange,
+          );
+          return result ? json(200, result) : json(409);
+        }
         if (pathname === '/api/sites/details') {
           const result = await siteVersions(env, owner, await readInput(request));
           return result ? json(200, result) : json(409);
@@ -157,7 +202,7 @@ export function createAdminWorker(keys?: KeyResolver) {
         if (!result) return json(409);
         return json('pending' in result && result.pending ? 202 : 200, result);
       } catch (error) {
-        return json(error instanceof InvalidRequest ? 400 : 503);
+        return json(error instanceof InvalidRequest || error instanceof InvalidAccess ? 400 : 503);
       }
     },
   } satisfies ExportedHandler<AdminBindings>;

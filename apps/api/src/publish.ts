@@ -11,6 +11,8 @@ import {
 } from '@mote/core';
 import {
   ErrorCode,
+  InvalidAccess,
+  type AccessReceipt,
   validatePublishManifest,
   type DocumentManifest,
   type PublishManifest,
@@ -18,6 +20,7 @@ import {
 
 import {
   activateDocument,
+  prepareAccess,
   documentRoot,
   isCommitted,
   reserveDocument,
@@ -27,7 +30,13 @@ import {
 } from '@mote/storage';
 
 export type PublishTarget =
-  { mode: 'r2' } | { mode: 'managed' | 'migrating'; db: CatalogDatabase; actor: PublicationActor };
+  | { mode: 'r2' }
+  | {
+      mode: 'managed' | 'migrating';
+      db: CatalogDatabase;
+      actor: PublicationActor;
+      accessEnabled?: boolean;
+    };
 
 /** A publish failure that maps to a client-facing error response (§18). */
 export class PublishError extends Error {
@@ -37,6 +46,54 @@ export class PublishError extends Error {
   ) {
     super(message);
     this.name = 'PublishError';
+  }
+}
+
+export const accessFields = [
+  'access',
+  'password',
+  'passwordMode',
+  'expiresIn',
+  'expiresAt',
+  'generatedPassword',
+];
+// Validate the versioned envelope before passing the content-only manifest
+// through the existing v1 validators. Secrets never enter a stored bundle.
+export async function takeAccess(form: FormData, enabled: boolean, update = false) {
+  const invalid = () => new PublishError(ErrorCode.MalformedRequest, 'invalid access settings');
+  if (
+    accessFields.some((k) => k !== 'password' && form.has(k)) ||
+    form.getAll('manifest').length > 1
+  )
+    throw invalid();
+  const raw = form.get('manifest');
+  if (raw === null) throw invalid();
+  let value;
+  try {
+    value = JSON.parse(typeof raw === 'string' ? raw : await raw.text());
+  } catch {
+    throw invalid();
+  }
+  if (!value || typeof value !== 'object') throw invalid();
+  if (accessFields.some((k) => k !== 'access' && k in value)) throw invalid();
+  if (value.version !== 2) {
+    if ('access' in value || form.has('password')) throw invalid();
+    return;
+  }
+  if (!('access' in value))
+    throw new PublishError(ErrorCode.InvalidDocument, 'missing access settings');
+  if (update || form.getAll('password').length > 1) throw invalid();
+  if (!enabled) throw new PublishError(ErrorCode.Forbidden, 'protected publishing disabled');
+  const { access, ...manifest } = value;
+  const password = form.get('password') ?? undefined;
+  try {
+    const prepared = await prepareAccess(access, password);
+    form.delete('password');
+    form.set('manifest', JSON.stringify({ ...manifest, version: 1 }));
+    return prepared;
+  } catch (error) {
+    if (error instanceof InvalidAccess) throw invalid();
+    throw error;
   }
 }
 
@@ -230,7 +287,8 @@ export async function publishDocument(
   target: PublishTarget,
   source: 'rest' | 'mcp-http',
 ) {
-  const bundle = await prepareBundle(form, bucket);
+  const access = await takeAccess(form, target.mode === 'managed' && !!target.accessEnabled);
+  const bundle: PreparedBundle & AccessReceipt = await prepareBundle(form, bucket);
   const assetBytes = bundle.assets.reduce((sum, asset) => sum + asset.bytes.length, 0);
   const stats = {
     event: 'publish',
@@ -259,13 +317,16 @@ export async function publishDocument(
       if (!(await reserveDocument(db, operationId, actor, source, { ...metadata, id: bundle.id })))
         continue;
       await commitBundle(bucket, bundle, 'managed', metadata.createdAt);
-      await activateDocument(db, operationId, actor.spaceId);
+      Object.assign(bundle, await activateDocument(db, operationId, actor.spaceId, access));
       console.log(JSON.stringify({ ...stats, operationId }));
       return bundle;
     }
   } catch {
     // A timeout is ambiguous. Confirm the exact operation before reporting success.
-    if (await isCommitted(db, operationId, actor.spaceId, bundle.id).catch(() => false))
+    if (
+      !access &&
+      (await isCommitted(db, operationId, actor.spaceId, bundle.id).catch(() => false))
+    )
       return bundle;
   }
   console.error(JSON.stringify({ event: 'publish_unconfirmed', operationId }));

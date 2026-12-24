@@ -91,6 +91,7 @@ beforeAll(async () => {
                 CATALOG: db,
                 MOTE_SITE_DOMAIN: 'mote.pub',
                 MOTE_SITE_ALIASES: 'write',
+                MOTE_ACCESS_WRITES: 'enabled',
                 MOTE_STORAGE_MODE: 'managed',
                 MOTE_PUBLISHERS: JSON.stringify({
                   spaceId: 'personal',
@@ -323,4 +324,37 @@ it('shares a CLI alias with local MCP, and creates aliases with all three Site t
     expect(denied.isError).toBe(true);
     expect(siteRequests).toBe(count);
   }
+});
+
+it('creates protected sites on the versioned API and preserves restrictions on ordinary updates', async () => {
+  const path = join(workDir, 'protected.html');
+  await writeFile(path, '<p>private</p>');
+  const pending = await client.callTool({
+    name: 'publish_html_file_with_access',
+    arguments: { path, access: { passwordMode: 'pending' } },
+  });
+  expect(pending.structuredContent).toMatchObject({ access: { mode: 'pending', expiresAt: null } });
+  const item = pending.structuredContent as SitePublishResult;
+  expect((await readSite(item.url)).status).toBe(404);
+  expect((await cli(path, item.siteId)).version).toBe(2);
+  expect((await readSite(item.url)).status).toBe(404);
+  const generated = await client.callTool({
+    name: 'publish_html_with_access',
+    arguments: {
+      html: '<p>private</p>',
+      subdomain: 'locked',
+      access: { passwordMode: 'generate', expiresIn: '7d' },
+    },
+  });
+  expect(generated.structuredContent).toMatchObject({
+    access: { mode: 'password', expiresAt: expect.any(String) },
+    generatedPassword: expect.any(String),
+    customUrl: 'https://locked.mote.pub',
+  });
+  expect((await readSite('https://locked.mote.pub')).status).toBe(404);
+  const denied = await client.callTool({
+    name: 'publish_html_with_access',
+    arguments: { html: 'private', siteId: item.siteId, access: { passwordMode: 'pending' } },
+  });
+  expect(denied.isError).toBe(true);
 });

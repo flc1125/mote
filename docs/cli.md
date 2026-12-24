@@ -193,6 +193,23 @@ Scripting:
 URL=$(mote report.md --json | jq -r .url)
 ```
 
+## Passwords and expiration
+
+Check `mote --help` and confirm the instance has [enabled protected publishing](deployment.md#publication-access). New Markdown pages and Sites accept the same options. Links have no password or expiration by default.
+
+```sh
+mote report.md --password --expires-in 7d
+mote ./dist --subdomain weekly --lock-until-set --json
+mote report.html --expires-at 2030-01-15T18:00:00+08:00
+```
+
+- Choose one password option. `--password` prompts twice without echo. For automation, pipe a single line to `--password-stdin` from a private source. Never put the password in arguments or a URL. Use 1–256 UTF-8 bytes with at least one non-space character and no line breaks.
+- `--generate-password` displays a random password once on an interactive terminal. It rejects redirected output and `--json`. `--lock-until-set` blocks all reads until you choose a password in Admin or explicitly allow link access.
+- Choose a positive integer with `m`, `h` or `d` for `--expires-in`, or a timestamp including a time zone for `--expires-at`. Either works with or without a password. The returned `access.expiresAt` is UTC or null. A browser remembers verification for up to 24 hours, capped by the sharing deadline.
+- Use Admin to protect existing links, rotate passwords, revoke sessions and renew expired shares. Expiration keeps files and URLs. A Site's main address, alias, previews and files share the policy. Updates with `--site` preserve it and reject access flags.
+
+If the server rejects protection or the response is uncertain, check Admin before trying again. Never retry without the requested restrictions.
+
 ## Static sites
 
 Use a managed instance with Site publishing enabled. Omit `--site` to create a site with a random hostname and version 1. To keep that URL, use the `siteId` from the first result with `--site` on subsequent uploads.
@@ -208,7 +225,7 @@ Any authorized publisher in the same space can update the site. The ID alone gra
 
 A single `.html` or `.htm` file becomes `index.html`. The CLI uploads just that file. For local styles, scripts or other assets, publish a built directory with `index.html` at its root. Paths are preserved. A request for `/guide/` reads `guide/index.html`. Missing paths return 404.
 
-- Review the directory before publishing. Anyone with the URL can read the files and run the page's JavaScript. The CLI skips hidden files, dependency directories, source maps and common credential filenames. These checks cannot detect secrets embedded in your files.
+- Review the directory before publishing. By default anyone with the URL can read the files and run the page's JavaScript. The CLI skips hidden files, dependency directories, source maps and common credential filenames. These checks cannot detect secrets embedded in your files.
 - The CLI accepts HTML, CSS, JS/MJS, JSON, PNG, JPEG, WebP, GIF, AVIF and WOFF/WOFF2. It rejects symlinks, SVG and other unsupported files. Each file can be up to 10 MiB. The entire directory can contain up to 20 MiB and 200 files, counting the entry and each path separately.
 - Progress includes the file count, total size and excluded paths. Use `--json` for `siteId`, `url`, `deploymentId`, `version` and optional `customUrl`. The `--no-assets` option applies only to Markdown.
 
@@ -218,7 +235,7 @@ Build with `pnpm --filter @mote/cli build` and substitute `node apps/cli/dist/cl
 
 Check `mote --help` for `--subdomain` and confirm the instance has [enabled subdomains](deployment.md#site-subdomains). To publish a new weekly report with a memorable address, run `mote ./dist --subdomain weekly --json`. A single HTML file works too. Share `customUrl` when present. Keep the original `url` and the returned `siteId` for automation. After rebuilding the report, run `mote ./dist --site "$SITE_ID"` with the saved ID. Both addresses now serve the new version.
 
-- Supply a single label of 3–63 ASCII letters, digits or hyphens. Letters fold to lowercase. Start and end with a letter or digit. System names, `v-`, `xn--` and names matching a random Site ID are reserved. Short names are easy to guess. Anyone with either URL can read the files.
+- Supply a single label of 3–63 ASCII letters, digits or hyphens. Letters fold to lowercase. Start and end with a letter or digit. System names, `v-`, `xn--` and names matching a random Site ID are reserved. Short names are easy to guess. Both URLs follow the same access settings.
 - Only request a name on creation. A conflict never updates another Site or silently creates an unnamed Site. If the result is uncertain, check Admin before trying again.
 - In Admin, the owner can search by label or URL and bind, rename or remove the one optional subdomain. An old name returns 404 and remains reserved for that Site. Deletion retires all names. Each host has its own browser storage. Relative links work on either host.
 

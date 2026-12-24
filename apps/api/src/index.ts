@@ -14,6 +14,7 @@ import { storageFor, type StorageBindings } from '@mote/storage';
 import { authenticate, resolvePublisher, type AuthConfig } from './auth.js';
 import { handleMcp } from './mcp.js';
 import {
+  accessFields,
   publishDocument,
   isDefinitelyTooLarge,
   type PublishTarget,
@@ -23,6 +24,7 @@ import {
 // Shared with Node-hosted CLI/MCP integration adapters. Keep generated Worker
 // globals out of their type graph (notably NodeJS.ProcessEnv augmentation).
 export interface Env extends AuthConfig, StorageBindings, AliasBindings {
+  MOTE_ACCESS_WRITES?: string;
   MOTE_PUBLISHERS?: string;
   MOTE_SITE_DOMAIN?: string;
   DOCUMENTS: Parameters<typeof publishDocument>[1];
@@ -63,6 +65,9 @@ async function handlePublish(request: Request, env: Env, target: PublishTarget):
   const bundle = await publishDocument(form, env.DOCUMENTS, target, 'rest');
   const body: PublishResponse = {
     id: bundle.id,
+    ...(bundle.access
+      ? { access: bundle.access, generatedPassword: bundle.generatedPassword }
+      : {}),
     url: `${env.VIEWER_BASE_URL}/${bundle.id}`,
   };
   return new Response(JSON.stringify(body), { status: 201, headers: JSON_HEADERS });
@@ -106,22 +111,34 @@ async function handleRequest(
   if (storage.mode !== 'r2') {
     const actor = resolvePublisher(publisher, env.MOTE_PUBLISHERS);
     if (!actor) return errorJson(ErrorCode.Unauthorized, 'missing or invalid credentials');
-    target = { mode: storage.mode, db: storage.db, actor: { ...actor, actorKind: publisher.kind } };
+    target = {
+      mode: storage.mode,
+      accessEnabled: storage.mode === 'managed' && env.MOTE_ACCESS_WRITES === 'enabled',
+      db: storage.db,
+      actor: { ...actor, actorKind: publisher.kind },
+    };
   }
 
   // An ignored target in the query would silently create an unintended Site.
   if (
     request.method === 'POST' &&
     (siteRequest || pathname === PUBLISH_PATH || pathname === '/api/mcp') &&
-    (searchParams.has('subdomain') || searchParams.has('siteId') || searchParams.has('siteID'))
+    (accessFields.some((field) => searchParams.has(field)) ||
+      searchParams.has('subdomain') ||
+      searchParams.has('siteId') ||
+      searchParams.has('siteID'))
   )
-    return errorJson(ErrorCode.MalformedRequest, 'Site options are not allowed in the query');
+    return errorJson(
+      ErrorCode.MalformedRequest,
+      'Publication options are not allowed in the query',
+    );
 
   const domain = env.MOTE_SITE_DOMAIN;
   const sites =
     target.mode === 'managed' && isSiteDomain(domain) && env.VIEWER_BASE_URL === 'https://' + domain
       ? {
           db: target.db,
+          accessEnabled: target.accessEnabled,
           actor: target.actor,
           domain,
           bucket: env.DOCUMENTS,

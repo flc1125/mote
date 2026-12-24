@@ -51,7 +51,7 @@ Ask the agent to publish a document, share a self-contained HTML page, or publis
 - HTML text uses `publish_html`. For a local file use `publish_html_file`. For a build with resources use `publish_site` on the directory containing `index.html`. Both path tools require local stdio or the corresponding CLI command. Scripts execute on the site. Inspect the full build for sensitive files.
 - A request to update a specific site requires its verified `siteId`. For example, ask “Publish the new `dist` directory at the same URL as the site we just created.” The CLI uses `mote ./dist --site "$SITE_ID" --json`. MCP tools take `siteId` inside `params.arguments` alongside `path` or `html`. Each update replaces the complete snapshot. Confirm an ambiguous target first and omit the ID only to create a new site.
 
-The agent returns the URL verbatim and, for a site, its ID and version. Anyone with the link can read the content. Never publish credentials or copy private links into logs.
+The agent returns the URL verbatim and, for a site, its ID and version. Link access is the default. For protected content, check the [access receipt](mcp.md#protected-creation) before sharing. Never publish credentials or copy private links into logs.
 
 Reading, editing, or previewing a local document alone does not trigger publishing.
 Links to other local documents do not publish those documents automatically.

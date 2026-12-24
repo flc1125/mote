@@ -2,7 +2,14 @@ import { isAssetId, isDocumentId } from '@mote/core';
 import { isDocumentManifest, type DocumentManifest } from '@mote/protocol';
 import { documentSecurityHeaders, tocDocumentSecurityHeaders, render } from '@mote/renderer';
 
-import { createCatalog, documentRoot, storageFor, type StorageBindings } from '@mote/storage';
+import {
+  checkReader,
+  unlock,
+  createCatalog,
+  documentRoot,
+  storageFor,
+  type StorageBindings,
+} from '@mote/storage';
 import { FAVICON_BASE64, ICON_SVG } from './brand.generated.js';
 import { HOME_HTML } from './home.js';
 import { HOME_SCRIPT } from './home-script.js';
@@ -180,6 +187,13 @@ async function handleRequest(request: Request, env: Env): Promise<Response> {
   const method = request.method.toUpperCase();
   const { pathname } = new URL(request.url);
 
+  if (pathname === '/unlock' && env.CATALOG && env.MOTE_STORAGE_MODE !== 'r2') {
+    try {
+      return await unlock(env.CATALOG, request);
+    } catch {
+      return new Response('503 Service Unavailable', { status: 503, headers: NOT_FOUND_HEADERS });
+    }
+  }
   if (method !== 'GET' && method !== 'HEAD') return notFound();
 
   if (pathname === '/') {
@@ -223,6 +237,7 @@ async function handleRequest(request: Request, env: Env): Promise<Response> {
   if (target === null) return notFound();
 
   let storage;
+  let passwordProtected = false;
   let root = documentRoot('legacy', target.id);
   try {
     storage = storageFor(env);
@@ -234,7 +249,18 @@ async function handleRequest(request: Request, env: Env): Promise<Response> {
       ) {
         return uncached(notFound());
       }
-      if (entry.status === 'active') root = documentRoot(entry.layout, target.id);
+      if (entry.status === 'active') {
+        const denied = await checkReader(
+          storage.db,
+          request,
+          entry.policy,
+          new URL(request.url).hostname,
+          target.kind === 'document',
+        );
+        if (denied) return denied.status === 404 ? notFound() : denied;
+        passwordProtected = entry.policy?.access_mode === 'password';
+        root = documentRoot(entry.layout, target.id);
+      }
     }
   } catch {
     return uncached(
@@ -248,6 +274,7 @@ async function handleRequest(request: Request, env: Env): Promise<Response> {
     : target.kind === 'document'
       ? await handleDocument(env, root, manifest, method)
       : await handleAsset(env, root, manifest, target.assetId, method);
+  if (passwordProtected) response.headers.set('Cross-Origin-Resource-Policy', 'same-origin');
   return storage.mode === 'r2' ? response : uncached(response);
 }
 

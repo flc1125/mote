@@ -1,5 +1,12 @@
 import { aliasPolicy, type AliasBindings, isSiteDomain } from '@mote/core';
-import { readSnapshotManifest, resolveSiteDeployment, type StorageBindings } from '@mote/storage';
+import {
+  checkReader,
+  exchange,
+  EXCHANGE,
+  readSnapshotManifest,
+  resolveSiteDeployment,
+  type StorageBindings,
+} from '@mote/storage';
 import { siteRoute } from './route.js';
 
 export interface SiteBindings extends StorageBindings, AliasBindings {
@@ -29,6 +36,8 @@ async function serve(request: Request, env: SiteBindings) {
     !env.DOCUMENTS
   )
     return unavailable();
+  if (request.method === 'POST' && new URL(request.url).pathname === EXCHANGE)
+    return exchange(env.CATALOG, request, domain);
   const aliases = aliasPolicy(env);
   const route = siteRoute(request, domain, aliases);
   if (!route) return missing();
@@ -41,6 +50,14 @@ async function serve(request: Request, env: SiteBindings) {
   );
   if (!deployment) return missing();
 
+  const denied = await checkReader(
+    env.CATALOG,
+    request,
+    deployment.policy,
+    domain,
+    /\.html?$/i.test(route.path),
+  );
+  if (denied) return denied.status === 404 ? missing() : denied;
   const manifest = await readSnapshotManifest(env.DOCUMENTS, deployment);
   if (!manifest) return missing();
   const file = manifest.files.find((item) => item.path === route.path);
@@ -65,6 +82,9 @@ async function serve(request: Request, env: SiteBindings) {
   return new Response(body, {
     headers: {
       ...headers,
+      ...(deployment.policy?.access_mode === 'password'
+        ? { 'Cross-Origin-Resource-Policy': 'same-origin' }
+        : {}),
       'Content-Type':
         type.startsWith('text/') || type === 'application/json' ? type + '; charset=utf-8' : type,
       'Content-Length': String(file.size),

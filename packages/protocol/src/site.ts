@@ -1,3 +1,4 @@
+import type { AccessReceipt } from './access.js';
 import {
   isSha256Hex,
   isSiteId,
@@ -35,7 +36,7 @@ export interface SiteManifest {
   deploymentId: string;
   files: { path: string; size: number; contentType: SiteContentType; sha256: string }[];
 }
-export interface SitePublishResult {
+export interface SitePublishResult extends AccessReceipt {
   siteId: string;
   url: string;
   customUrl?: string;

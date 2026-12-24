@@ -1,3 +1,4 @@
+import type { AccessReceipt } from './access.js';
 /** Publish endpoint contract (baseline §15–§17). */
 
 /**
@@ -25,7 +26,7 @@ export function parseAssetFieldIndex(field: string): number | null {
 }
 
 /** 201 Created response body (baseline §17). */
-export interface PublishResponse {
+export interface PublishResponse extends AccessReceipt {
   id: string;
   url: string;
 }

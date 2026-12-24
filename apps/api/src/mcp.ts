@@ -1,6 +1,11 @@
 import { latestSiteChange } from '@mote/storage';
 import {
   ErrorCode,
+  shareText,
+  protectedDescriptors,
+  protectedMarkdown,
+  protectedHtml,
+  type AccessOptions,
   mcpMessageLimit,
   misplacedSiteArgument,
   PUBLISH_HTML_TOOL_DESCRIPTOR,
@@ -77,8 +82,23 @@ async function handleToolCall(
   if (!isRecord(params)) return rpcError(id, INVALID_PARAMS, 'invalid tool call');
   const misplaced = misplacedSiteArgument(params);
   if (misplaced) return rpcError(id, INVALID_PARAMS, misplaced);
-  if (params.name === PUBLISH_HTML_TOOL_NAME && sites) {
-    const parsed = publishHtmlInputSchema.safeParse(params.arguments);
+  let access: AccessOptions | undefined;
+  let nameOfTool = params.name;
+  let args = params.arguments;
+  if (nameOfTool === 'publish_html_with_access' || nameOfTool === 'publish_markdown_with_access') {
+    if (target.mode !== 'managed' || !target.accessEnabled)
+      return rpcError(id, INVALID_PARAMS, 'protected publishing disabled');
+    const parsed = (
+      nameOfTool === 'publish_html_with_access' ? protectedHtml : protectedMarkdown
+    ).safeParse(args);
+    if (!parsed.success) return rpcError(id, INVALID_PARAMS, 'invalid access arguments');
+    const { access: requested, ...rest } = parsed.data;
+    access = requested;
+    args = rest;
+    nameOfTool = nameOfTool.replace('_with_access', '');
+  }
+  if (nameOfTool === PUBLISH_HTML_TOOL_NAME && sites) {
+    const parsed = publishHtmlInputSchema.safeParse(args);
     if (
       !parsed.success ||
       (parsed.data.subdomain !== undefined &&
@@ -89,18 +109,18 @@ async function handleToolCall(
     if (sites.beforeRead === null)
       throw new PublishError(ErrorCode.InternalError, 'site state unavailable');
     const result = await publishSiteRequest(
-      { html, subdomain, beforeRead: sites.beforeRead },
+      { html, subdomain, access, beforeRead: sites.beforeRead },
       sites,
       siteId,
     );
     return rpcResult(id, {
-      content: [{ type: 'text', text: result.customUrl ?? result.url }],
+      content: [{ type: 'text', text: shareText(result) }],
       structuredContent: result,
     });
   }
-  if (params.name !== PUBLISH_MARKDOWN_TOOL_NAME)
+  if (nameOfTool !== PUBLISH_MARKDOWN_TOOL_NAME)
     return rpcError(id, INVALID_PARAMS, 'unknown tool');
-  const parsed = publishMarkdownInputSchema.safeParse(params.arguments);
+  const parsed = publishMarkdownInputSchema.safeParse(args);
   if (!parsed.success) {
     const issues = parsed.error.issues.map((issue) => `${issue.path.join('.')}: ${issue.message}`);
     return rpcError(id, INVALID_PARAMS, issues.join('; '));
@@ -114,12 +134,21 @@ async function handleToolCall(
   // verbatim — no parallel publish logic (baseline §43/§45).
   const form = new FormData();
   form.append('document', new File([markdownBytes], name, { type: 'text/markdown' }));
-  form.append('manifest', JSON.stringify({ version: 1, entry: name, assets: [] }));
+  form.append(
+    'manifest',
+    JSON.stringify({ version: access ? 2 : 1, access, entry: name, assets: [] }),
+  );
 
   const bundle = await publishDocument(form, env.DOCUMENTS, target, 'mcp-http');
-  const result = { id: bundle.id, url: `${env.VIEWER_BASE_URL}/${bundle.id}` };
+  const result = {
+    id: bundle.id,
+    ...(bundle.access
+      ? { access: bundle.access, generatedPassword: bundle.generatedPassword }
+      : {}),
+    url: `${env.VIEWER_BASE_URL}/${bundle.id}`,
+  };
   return rpcResult(id, {
-    content: [{ type: 'text', text: result.url }],
+    content: [{ type: 'text', text: shareText(result) }],
     structuredContent: result,
   });
 }
@@ -202,12 +231,15 @@ export async function handleMcp(
 
     case 'tools/list':
       return rpcResult(message.id, {
-        tools: sites
-          ? [
-              PUBLISH_MARKDOWN_TOOL_DESCRIPTOR,
-              sites.aliases.writable ? PUBLISH_HTML_WITH_SUBDOMAIN : PUBLISH_HTML_TOOL_DESCRIPTOR,
-            ]
-          : [PUBLISH_MARKDOWN_TOOL_DESCRIPTOR],
+        tools: [
+          PUBLISH_MARKDOWN_TOOL_DESCRIPTOR,
+          ...(sites
+            ? [sites.aliases.writable ? PUBLISH_HTML_WITH_SUBDOMAIN : PUBLISH_HTML_TOOL_DESCRIPTOR]
+            : []),
+          ...(target.mode === 'managed' && target.accessEnabled
+            ? protectedDescriptors(!!sites, !!sites?.aliases.writable)
+            : []),
+        ],
       });
 
     case 'tools/call':

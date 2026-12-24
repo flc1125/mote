@@ -34,7 +34,7 @@
 
 - 🔒 **Markdown 不可变**。每次发布生成全新 URL，已存储的正文和上传图片不可更新。
 - 🌐 **静态站点**。启用 Site 的实例支持发布 HTML、CSS、JavaScript 和静态资源，并在随机分配的固定子域名下持续更新。
-- 🔑 **能力 URL（Capability URL）**：知道链接即可阅读，94 bit 随机文档 ID 抵抗猜测，页面发送禁止索引指令
+- 🔑 **分享权限**　默认凭链接阅读，已启用的实例可以为每篇 Markdown 或每个 Site 单独设置[密码和有效期](docs/zh-CN/cli.md#访问密码与分享有效期)
 - 🖼️ **本地图片**：自动上传、按内容去重，公开 URL 不泄露原始文件名
 - ⚡ **服务端渲染**。Markdown 可仅使用 Workers 和 R2，托管模式另用 D1 维护发布目录。
 - 🤖 **Agent 友好**：CLI `--json` 输出，另有远程与本地 MCP server
@@ -84,7 +84,7 @@ https://mote.pub/7Vk3mQ9x2NFaP4Ls
 }
 ```
 
-发布本地文件或目录时，将 MCP 客户端的命令设为 `"command": "mote"`，参数设为 `"args": ["mcp"]`。五个本地工具和远程文本工具的用法见 [MCP 指南（英文）](docs/mcp.md)。
+发布本地文件或目录时，将 MCP 客户端的命令设为 `"command": "mote"`，参数设为 `"args": ["mcp"]`。本地工具和远程文本工具的用法见 [MCP 指南（英文）](docs/mcp.md)。
 
 ### Skill
 

@@ -98,6 +98,9 @@ beforeEach(async () => {
   await db.batch([
     db.prepare('UPDATE sites SET current_deployment=NULL'),
     ...[
+      'reader_sessions',
+      'reader_challenges',
+      'publication_passwords',
       'site_aliases',
       'retired_previews',
       'cleanup_jobs',
@@ -909,4 +912,45 @@ it('allows only the owner to check, bind, find, rename and remove an alias', asy
   ).toBe(403);
   const other = await versionedSite('other');
   expect((await write({ ...input, id: other.siteId })).status).toBe(409);
+});
+
+it('uses owner checks, exact revisions and explicit writes for password rotation, expiry and renewal', async () => {
+  const env = { ...bindings, MOTE_ACCESS_WRITES: 'enabled' };
+  const path = '/api/publications/access';
+  const body = {
+    kind: 'document',
+    id,
+    revision: 1,
+    action: 'password',
+    password: 'only fake data',
+  };
+  const apply = (input: unknown) => worker.fetch(req(path, input), env);
+  expect((await send(body, path)).status).toBe(403);
+  const denied = req(path, body, { Origin: 'https://weekly.mote.pub' });
+  expect((await worker.fetch(denied, env)).status).toBe(403);
+  expect(denied.bodyUsed).toBe(false);
+  expect((await apply({ ...body, expiresAt: '2020' })).status).toBe(400);
+  const result = await apply(body);
+  expect(result.status).toBe(200);
+  expect(await result.text()).not.toContain(body.password);
+  expect((await apply(body)).status).toBe(409);
+  const protectedRows = await search({ state: 'password' });
+  expect(protectedRows.items).toMatchObject([
+    { id, accessMode: 'password', expiresAt: null, revision: 2 },
+  ]);
+  expect(JSON.stringify(protectedRows)).not.toMatch(/only fake data|pbkdf2|password_hash/);
+  const target = { id, kind: 'document' };
+  expect((await apply({ ...target, revision: 2, action: 'expiry', expiresIn: '1d' })).status).toBe(
+    200,
+  );
+  await db.prepare('UPDATE publications SET expires_at=0 WHERE public_id=?').bind(id).run();
+  expect((await search({ state: 'expired' })).items).toHaveLength(1);
+  expect((await search({ state: 'active' })).items).toHaveLength(0);
+  expect((await apply({ ...target, revision: 3, action: 'clear-expiry' })).status).toBe(200);
+  expect((await search({ state: 'password' })).items).toMatchObject([
+    { expired: false, revision: 4 },
+  ]);
+  expect((await apply({ ...target, revision: 4, action: 'remove-password' })).status).toBe(200);
+  expect((await search({ state: 'link' })).items).toHaveLength(1);
+  expect(await db.prepare('SELECT 1 FROM publication_passwords').first()).toBeNull();
 });

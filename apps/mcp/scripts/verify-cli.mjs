@@ -22,9 +22,14 @@ export async function verifyMcpCommand(command, cwd, version) {
     assert.deepEqual(tools.map((tool) => tool.name).sort(), [
       'publish_html',
       'publish_html_file',
+      'publish_html_file_with_access',
+      'publish_html_with_access',
       'publish_markdown',
       'publish_markdown_file',
+      'publish_markdown_file_with_access',
+      'publish_markdown_with_access',
       'publish_site',
+      'publish_site_with_access',
     ]);
     for (const tool of tools.filter((tool) => !tool.name.startsWith('publish_markdown'))) {
       assert.equal(tool.inputSchema.properties?.subdomain?.type, 'string');

@@ -105,6 +105,17 @@ node scripts/workers/prepare.mjs site production && pnpm --filter @mote/site exe
 3. 验证旧地址、预览、本人登录后，将三个 Worker 的模式切到 `write`。用获准样本核对申请、更名、回滚及两个地址的撤回，验证未知名称和旧名返回 404。
 4. 暂停新绑定时退回 `read`。紧急关闭别名读取时，移除清单及对应 API 的别名模式和保留名变量。保留数据库迁移和新版清理逻辑，原始主机继续可用。
 
+## 访问权限上线
+
+权限写入默认关闭，读取检查始终生效。各环境分别评审。
+
+1. 备份 D1，在隔离环境演练还原。按顺序在 0005 后应用 `packages/storage/migrations/0006_publication_access.sql`。核对记录数、状态、别名和线上版本。历史记录默认凭链接、长期有效，无需重写 R2。
+2. 先升级 Viewer、Site、Admin 和 API。保持执行前缓存关闭，使用 HTTPS。核对根域 `/unlock`、站点 `POST /_mote/reader` 的路由，在目标 Workers 套餐验证密码校验的 CPU 用量和并发预算。
+3. 读取和清理路径全部升级、托管模式和本人后台就绪后，单独评审开启写入。在 `scripts/workers/targets.json` 对应环境设置 `storage.accessWrites` 为 `true`，API 的对应 Wrangler 变量同步增加 `MOTE_ACCESS_WRITES = "enabled"`。生成的 Admin 配置沿用该开关。
+4. 使用获准的非敏感样本验证文档图片、深层链接、别名、预览主机、凭据隔离、同址更新、回滚、停用、到期和续期。验证旧客户端和已预热链接，确认日志和监控不含密码及会话值。
+
+回退时移除两处写入配置，重新部署兼容的写入端。保留数据库迁移与现有读取端，保留停用和删除。已有受保护内容后禁止切回纯 R2 或不识别新策略的 Worker。恢复备份后先对账备份以来的权限变更和撤销记录，再恢复访问。
+
 ## Markdown 发布检查清单
 
 Markdown 语法或阅读交互变更使用以下清单。版本差异与升级说明集中在

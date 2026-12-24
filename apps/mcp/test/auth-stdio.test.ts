@@ -144,9 +144,14 @@ async function connect(extra: Record<string, string> = {}) {
   expect((await client.listTools()).tools.map((t) => t.name).sort()).toEqual([
     'publish_html',
     'publish_html_file',
+    'publish_html_file_with_access',
+    'publish_html_with_access',
     'publish_markdown',
     'publish_markdown_file',
+    'publish_markdown_file_with_access',
+    'publish_markdown_with_access',
     'publish_site',
+    'publish_site_with_access',
   ]);
   return { client, env };
 }

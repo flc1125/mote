@@ -105,6 +105,17 @@ Production enables custom subdomains on `mote.pub`. The `access-test` environmen
 3. After verifying original links, previews and the owner login, set the mode to `write` on all three Workers. Use an approved sample to check creation, rename, rollback and withdrawal at both addresses. Verify that unknown and removed names return 404.
 4. To pause new bindings, return to `read`. For an emergency shutdown of alias reads, remove the mode and reserved-name settings from the target and corresponding API vars. Original hosts still serve Sites. Retain the migration and cleanup logic to protect previously used names.
 
+## Publication access
+
+Writes default to off. The reader checks remain active even when writes are off. Review each environment independently.
+
+1. Back up D1 and rehearse restoration in isolation. Apply `packages/storage/migrations/0006_publication_access.sql` after 0005. Check publication counts, lifecycle states, aliases and current deployments. Existing rows default to link access without expiration. No R2 rewrite is needed.
+2. Deploy compatible Viewer, Site, Admin and API builds before allowing policy changes. Keep pre-Worker caches off, require HTTPS, and check that the root `/unlock` and Site `POST /_mote/reader` reach the correct Workers. Test password verification CPU and concurrency against the actual Workers plan.
+3. After separate review set `storage.accessWrites` to `true` for the selected environment in `scripts/workers/targets.json` and mirror `MOTE_ACCESS_WRITES = "enabled"` in its API Wrangler vars. The generated Admin config uses the same switch. Require managed storage and a managed Admin. Keep this disabled until all readers and cleanup paths support the new schema.
+4. With approved non-sensitive samples verify document images, deep links, aliases, preview hosts, credential isolation, update, rollback, disable, expiry and renewal. Test old clients and warmed URLs. Check that no credentials reach request logs or monitoring.
+
+To stop new policy writes, remove both settings and redeploy the compatible writers. Retain the migration and current readers. After any protected publication exists, never revert to R2-only reads or an older Worker that ignores policies. Keep withdrawal and deletion available. A database restore must reconcile restrictions and revocations made since the backup before traffic resumes.
+
 ## Markdown release checklist
 
 Use this checklist for changes to Markdown syntax or reading interactions. Keep

@@ -8,6 +8,7 @@ import {
   prepareAuth,
   defaultCredentialStore,
 } from '@mote/cli';
+import { shareText, type AccessReceipt } from '@mote/protocol';
 import { MAX_MARKDOWN_BYTES, SITE_ENTRY, validSiteContent, validateSiteSize } from '@mote/core';
 import type { SiteBundle, Bundle, CliConfig, AuthHeaders, PublishClientOptions } from '@mote/cli';
 
@@ -37,6 +38,8 @@ export const realDeps: McpDeps = {
 // Type aliases (not interfaces) so results get implicit index signatures and
 // stay assignable to the MCP SDK's structuredContent: { [x: string]: unknown }.
 export type PublishMarkdownResult = {
+  access?: AccessReceipt['access'];
+  generatedPassword?: string;
   id: string;
   url: string;
 };
@@ -62,6 +65,7 @@ export async function publishMarkdown(
   markdown: string,
   name: string,
   deps: McpDeps,
+  access?: PublishClientOptions['access'],
 ): Promise<PublishMarkdownResult> {
   const markdownBytes = new TextEncoder().encode(markdown);
   if (markdownBytes.length > MAX_MARKDOWN_BYTES) {
@@ -71,6 +75,7 @@ export async function publishMarkdown(
   }
 
   const options = await publishOptions(deps);
+  if (access) options.access = access;
   const bundle: Bundle = {
     entryName: name,
     markdownBytes,
@@ -89,8 +94,10 @@ export async function publishMarkdownFile(
   path: string,
   noAssets: boolean,
   deps: McpDeps,
+  access?: PublishClientOptions['access'],
 ): Promise<PublishFileResult> {
   const options = await publishOptions(deps);
+  if (access) options.access = access;
   const bundle = await deps.buildBundle(path, { noAssets });
   const result = await deps.publishBundle(options, bundle);
   return {
@@ -118,7 +125,7 @@ function htmlBundle(html: string): SiteBundle {
 }
 
 export async function publishSiteInput(
-  input: SiteInput & { subdomain?: string },
+  input: SiteInput & { subdomain?: string; access?: PublishClientOptions['access'] },
   siteId: string | undefined,
   deps: McpDeps,
   report?: (message: string) => Promise<void>,
@@ -126,6 +133,7 @@ export async function publishSiteInput(
   if (input.subdomain !== undefined && siteId !== undefined)
     throw new Error('subdomain and siteId are mutually exclusive');
   const options = await publishOptions(deps);
+  if (input.access) options.access = input.access;
   const bundle =
     'html' in input ? htmlBundle(input.html) : await deps.buildSiteBundle(input.path, input.kind);
   const exclusions = 'Excluded paths: ' + JSON.stringify(bundle.excluded);
@@ -134,7 +142,7 @@ export async function publishSiteInput(
     input.subdomain === undefined
       ? await deps.publishSite(options, bundle, siteId)
       : await deps.publishSite(options, bundle, undefined, input.subdomain);
-  const content = [{ type: 'text' as const, text: result.customUrl ?? result.url }];
+  const content = [{ type: 'text' as const, text: shareText(result) }];
   if (bundle.excluded.length) content.push({ type: 'text', text: exclusions });
   return {
     content,

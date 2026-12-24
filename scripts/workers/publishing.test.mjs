@@ -215,3 +215,19 @@ it('keeps alias policy consistent across the three Site components, excluded fro
     plan({}, { sites: true, aliases: 'write', reservedSubdomains: ['mail.example'] }),
   ).toThrow();
 });
+
+it('enables access writes only on the two managed writers after explicit review', () => {
+  const changes = { accessWrites: true };
+  const { admin, site } = plan({}, changes);
+  expect(admin.vars.MOTE_ACCESS_WRITES).toBe('enabled');
+  expect(site.vars).not.toHaveProperty('MOTE_ACCESS_WRITES');
+  expect(plan().admin.vars).not.toHaveProperty('MOTE_ACCESS_WRITES');
+  expect(() => plan({ adminMode: 'off', siteEnabled: false }, changes)).toThrow();
+  expect(() => plan({}, { accessWrites: 'true' })).toThrow();
+  const t = targetFor('access-test');
+  const override = { ...t, storage: { ...storage, ...changes } };
+  expect(expectedConfig('api', 'access-test', override).vars.MOTE_ACCESS_WRITES).toBe('enabled');
+  expect(expectedConfig('viewer', 'access-test', override).vars).not.toHaveProperty(
+    'MOTE_ACCESS_WRITES',
+  );
+});

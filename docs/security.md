@@ -4,9 +4,9 @@
 
 ## 1. Capability URL 权限模型
 
-读者无需登录即可访问有效的文档链接。
+默认分享方式为凭链接访问。受密码保护的链接需额外验证，已到期的链接停止提供内容。
 
-> **Anyone who knows the URL can access the document.**
+> **By default, anyone who knows the URL can read an active document.**
 
 ```text
 https://mote.example.com/7Vk3mQ9x2NFaP4Ls
@@ -19,6 +19,12 @@ https://mote.example.com/7Vk3mQ9x2NFaP4Ls
 - Malformed ID 与不存在的 ID 返回**完全相同的 404**（状态码、响应体、Content-Type），不泄露任何可枚举信息；
 - 公开 Viewer、发布 API 和 MCP 均不提供列表或搜索。只有独立的个人后台可以检索已登记的文档、站点和版本。
 
+### 读者访问权限
+
+Viewer 和 Site Worker 在读取私有 R2 前检查状态、期限和授权。密码以独立盐和带参数的 PBKDF2-SHA512 哈希存入 D1。校验按内容、来源和总量限流。密码只提交到实例根域的受信页面。读者 Cookie 限当前主机，带 `Secure`、`HttpOnly` 和 `SameSite=Lax`，不授予发布或管理权限。跨主机交接要求精确 Origin 和绑定浏览器的短时一次性凭据，表单仅发送来源域名。
+
+同一浏览器对一份内容的授权最多 24 小时，受分享截止时间限制。修改密码、停用或撤销全部会话立即使旧授权失效。过期会话和临时交接记录在后续解锁请求中分批清理。权限只约束后续请求，已交付的数据、第三方资源和页面内脚本行为不受控制。共享密码可被转发，不能单独撤销某位读者。
+
 ### 个人后台
 
 `apps/admin` 要求 `MOTE_ACCESS_HOSTNAME` 精确等于 `admin.` 加上 `MOTE_SITE_DOMAIN`，只接受由后台独立 Access 应用签发的本人断言。生产主机为 `admin.mote.pub`，测试主机为 `admin.test.mote.pub`。每个环境的 API 与后台分别只接受各自配置的精确 HTTPS 主机。后台的 Origin 和 CSRF 令牌均绑定该主机。配置须指定可信 issuer、独立 AUD、本人 `MOTE_ADMIN_SUBJECT`、与发布端一致的 `MOTE_SPACE_ID` 及独立随机密钥 `MOTE_CSRF_SECRET`（至少 32 字节）。后台拒绝服务凭据和发布端的断言。配置 Access 时单独核验 Cookie 仅发送给目标主机。
@@ -29,7 +35,7 @@ https://mote.example.com/7Vk3mQ9x2NFaP4Ls
 
 ### 静态站点隔离
 
-Site 允许发布者提供原始 HTML 和 JavaScript。站点和预览各自使用独立的随机主机名，持有对应链接即可读取。Site Worker 只提供清单中的文件，拒绝 Service Worker 脚本请求，允许普通 Web Worker。Markdown 的净化和脚本策略继续由 Viewer 执行。
+Site 允许发布者提供原始 HTML 和 JavaScript。站点和预览各自使用独立的随机主机名。原始地址、可用别名、各版本预览及其静态资源共用当前站点的访问权限。Site Worker 只提供清单中的文件，拒绝 Service Worker 脚本请求，允许普通 Web Worker。Markdown 的净化和脚本策略继续由 Viewer 执行。
 
 站点、后台和发布端属于不同的源，但可能共享父域。启用 Site 前应实测 Access 和应用 Cookie 仅发送给目标主机，禁止用父域 Cookie 授权或信任任意兄弟子域的 Origin。若无法验证凭据隔离，应保持 Site 关闭。发布目录只放可公开的构建产物，文件名排除规则无法识别脚本和配置中的密钥。
 
@@ -69,7 +75,7 @@ Site 允许发布者提供原始 HTML 和 JavaScript。站点和预览各自使�
 | `<meta name="robots">`   | `noindex,nofollow,noarchive`   |
 | `/robots.txt`            | `User-agent: * Disallow: /`    |
 
-`robots.txt` 和 `noindex` 都依赖爬虫遵守，不能保证所有搜索引擎或爬虫不收录，也不是访问控制。高熵 ID 用于抵抗猜测；知道链接的人仍可读取和转发内容。
+`robots.txt` 和 `noindex` 都依赖爬虫遵守，不能保证所有搜索引擎或爬虫不收录，也不是访问控制。高熵 ID 用于抵抗猜测。默认分享方式下，知道链接的人仍可读取和转发内容。
 
 不可变指已存储的 Markdown 和已上传资产不可通过发布接口更新；Viewer 升级可以改变呈现效果，远程图片的内容与可用性由来源站点决定。文档持续可用还依赖实例与存储正常运行。
 

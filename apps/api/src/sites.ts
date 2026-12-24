@@ -21,7 +21,7 @@ import {
   type PublicationActor,
   type PreparedSiteFile,
 } from '@mote/storage';
-import { PublishError } from './publish.js';
+import { PublishError, takeAccess } from './publish.js';
 
 // The envelope has its own cap. The file limits are enforced separately on
 // the decoded parts, even for chunked bodies and misleading Content-Length.
@@ -76,12 +76,6 @@ async function parseForm(request: Request) {
 function parseManifest(form: FormData): SiteUpload {
   const values = form.getAll('manifest');
   if (values.length !== 1 || typeof values[0] !== 'string') malformed();
-  // Even ASCII path characters can occupy six bytes as JSON Unicode escapes.
-  if (
-    values[0].length > maxEnvelopeBytes ||
-    new TextEncoder().encode(values[0]).byteLength > maxEnvelopeBytes
-  )
-    tooLarge();
   let manifest: unknown;
   try {
     manifest = JSON.parse(values[0]);
@@ -149,16 +143,18 @@ export interface SitePublisher {
   domain: string;
   bucket: R2Bucket;
   aliases: AliasPolicy;
+  accessEnabled?: boolean;
 }
 
-function htmlForm(html: string) {
+function htmlForm(html: string, access?: unknown) {
   if (html.length > MAX_SITE_FILE_BYTES) tooLarge();
   const file = new File([html], SITE_ENTRY, { type: 'text/html' });
   const form = new FormData();
   form.append(
     'manifest',
     JSON.stringify({
-      version: 1,
+      version: access ? 2 : 1,
+      access,
       entry: SITE_ENTRY,
       files: [{ path: SITE_ENTRY, field: 'file_0' }],
     }),
@@ -168,8 +164,8 @@ function htmlForm(html: string) {
 }
 
 export async function publishSiteRequest(
-  input: Request | { html: string; beforeRead: number; subdomain?: string },
-  { bucket, db, actor, domain, aliases }: SitePublisher,
+  input: Request | { html: string; beforeRead: number; subdomain?: string; access?: unknown },
+  { bucket, db, actor, domain, aliases, accessEnabled }: SitePublisher,
   siteId?: string,
 ) {
   // Pin the revision before parsing multipart data or preparing an MCP snapshot.
@@ -183,7 +179,13 @@ export async function publishSiteRequest(
   const fromMcp = 'html' in input;
   if (fromMcp && target && target.lastChange > input.beforeRead)
     throw new PublishError(ErrorCode.Conflict, 'site changed during upload');
-  const form = fromMcp ? htmlForm(input.html) : await parseForm(input);
+  const form = fromMcp ? htmlForm(input.html, input.access) : await parseForm(input);
+  // Enforce the limit on the original wire encoding before normalizing v2.
+  const raw = form.get('manifest');
+  if (typeof raw !== 'string') malformed();
+  if (raw.length > maxEnvelopeBytes || new TextEncoder().encode(raw).length > maxEnvelopeBytes)
+    tooLarge();
+  const access = await takeAccess(form, !!accessEnabled, !!target);
   const manifest = parseManifest(form);
   const subdomain = fromMcp ? input.subdomain : manifest.subdomain;
   if (subdomain !== undefined) {
@@ -204,6 +206,7 @@ export async function publishSiteRequest(
         files,
         fromMcp ? 'mcp-http' : 'rest',
         subdomain,
+        access,
       );
     const published = await updateSite(db, bucket, target, operationId, files);
     if (!published) throw new PublishError(ErrorCode.Conflict, 'site changed during upload');

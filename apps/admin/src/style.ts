@@ -464,12 +464,14 @@ dialog .between {
 #feedback:empty {
   display: none;
 }
+#protection .inline { flex-wrap:wrap; gap:8px }
+#protection,
 #domains {
   margin-top: 16px;
   padding: 12px 0;
   border-block: 1px solid var(--line);
 }
-#domains summary {
+#protection summary, #domains summary {
   cursor: pointer;
   font-weight: 600;
 }

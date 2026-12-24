@@ -217,6 +217,24 @@ documents/{document-id}/
 - 目标不存在、已停用、属于其他空间或环境时统一返回 404 `NOT_FOUND`。未通过授权前不读取上传内容。显式更新失败不会创建其他站点。
 - 上传前读取站点修订号。更新或回滚先行生效时，落后的操作返回 409 `CONFLICT`。客户端收到冲突或超时应先核对版本，避免重复发布。
 
+## 受保护发布
+
+普通发布和站点更新使用版本 1。为新文档或新站点设置访问限制时，沿用对应 multipart 路径，把上传清单改为 `version: 2` 并增加 `access` 对象。R2 存储清单继续使用版本 1。例如下面的文档要求先设密，7 天后过期。
+
+```json
+{
+  "version": 2,
+  "entry": "report.md",
+  "assets": [],
+  "access": { "passwordMode": "pending", "expiresIn": "7d" }
+}
+```
+
+- `passwordMode` 必填。`provided` 要求独立的 `password` 文本字段。`generate` 在成功回执中单独返回一次 `generatedPassword`。`pending` 阻断读取，等本人在后台设密。`none` 仅用于限时分享。
+- `expiresIn` 接受正整数加 `m`、`h` 或 `d`。`expiresAt` 使用带时区的 RFC 3339 时间。最多提供一个。禁止把权限或密码放进 URL、版本 1 清单或站点更新请求。
+- 成功响应增加 `access`，包含 `mode` 和 `expiresAt`。模式为 `link`、`pending` 或 `password`，截止时间为 UTC 字符串或 null。缺少确认或策略不符时按结果未知处理。旧服务拒绝版本 2。禁止移除保护参数重试。
+- 未解锁的页面导航转入根域 `/unlock`。资源、HEAD、范围请求及条件请求未获授权时返回 404。已到期或待设密的内容统一返回 404，认证及受保护响应使用 `no-store`。
+
 ## MCP 发布
 
 `POST /api/mcp` 先鉴权，再读取 JSON-RPC。通过 `tools/list` 查询可用工具。远程始终支持 `publish_markdown`。API 在 `managed` 模式下启用 Site 且域名与 Viewer 地址一致时，另提供 `publish_html`。参数为非空 `html` 文本和可选的 `siteId`，禁止传入本地路径字段。开放别名写入时还可在 `params.arguments` 中传新建专用的 `subdomain`，与 `siteId` 互斥。省略 ID 表示新建，指定 ID 表示整站替换为单个 `index.html`。

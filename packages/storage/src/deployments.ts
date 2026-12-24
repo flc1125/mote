@@ -1,3 +1,4 @@
+import { activation, readerPolicy, type PreparedAccess, type ReaderPolicy } from './access.js';
 import { aliasHostname, generateSiteId, isSiteId, type AliasPolicy } from '@mote/core';
 import { AliasConflict } from './aliases.js';
 import type { SitePublishResult } from '@mote/protocol';
@@ -28,6 +29,7 @@ interface Reservation {
   actor: PublicationActor;
   source: 'rest' | 'mcp-http';
   alias?: string;
+  access?: PreparedAccess;
 }
 
 async function reserve(db: CatalogDatabase, job: Reservation, fileCount: number, total: number) {
@@ -131,12 +133,15 @@ async function commit(db: CatalogDatabase, job: Reservation) {
         .bind(operationId, job.alias),
     );
   }
+  const access = activation(db, operationId, job.access);
+  statements.push(...access.writes);
   const writes = await db.batch(statements);
   if (
     writes.length !== statements.length ||
     writes.slice(0, job.alias ? 5 : 4).some((row) => row.meta.changes !== 1)
   )
     throw new Error('Site commit failed');
+  return access.receipt;
 }
 
 async function committed(db: CatalogDatabase, job: Reservation) {
@@ -193,6 +198,7 @@ export async function createSite(
   files: PreparedSiteFile[],
   source: Reservation['source'] = 'rest',
   subdomain?: string,
+  access?: PreparedAccess,
 ): Promise<SitePublishResult> {
   const alias = subdomain === undefined ? undefined : aliasHostname(subdomain, domain);
   if (alias === null) throw new AliasConflict();
@@ -215,6 +221,7 @@ export async function createSite(
     actor,
     source,
     alias,
+    access,
   };
   await reserve(
     db,
@@ -223,21 +230,23 @@ export async function createSite(
     files.reduce((sum, file) => sum + file.size, 0),
   );
   const written: string[] = [];
+  let receipt;
   try {
-    await writeSnapshot(bucket, job, files, alias ? written : undefined);
-    await commit(db, job);
+    await writeSnapshot(bucket, job, files, alias || access ? written : undefined);
+    receipt = await commit(db, job);
   } catch (error) {
-    if (alias && (await discardUnpublished(db, bucket, job, written))) {
+    if ((alias || access) && (await discardUnpublished(db, bucket, job, written))) {
       if (await taken()) throw new AliasConflict();
       throw error;
     }
     // The acknowledgement can be lost after a successful transaction.
-    if (!(await committed(db, job))) throw error;
+    if (!(await committed(db, job)) || access) throw error;
   }
   return {
     siteId,
     deploymentId,
     version: 1,
+    ...receipt,
     url: 'https://' + hostname,
     ...(alias ? { customUrl: 'https://' + alias } : {}),
   };
@@ -257,7 +266,7 @@ export async function resolveSiteDeployment(
   if (!alias && !isSiteId(id)) return null;
   const row = await db
     .prepare(
-      `SELECT s.site_id siteId,s.hostname,d.deployment_id deploymentId,d.manifest_key manifestKey
+      `SELECT p.*,s.site_id siteId,s.hostname,d.deployment_id deploymentId,d.manifest_key manifestKey
    FROM sites s JOIN publications p ON p.kind=s.kind AND p.public_id=s.site_id
    JOIN deployments d ON d.site_id=s.site_id
    ${alias ? "JOIN site_aliases a ON a.site_id=s.site_id AND a.state='bound'" : ''}
@@ -265,7 +274,9 @@ export async function resolveSiteDeployment(
    AND ${preview ? 'd.preview_id=?' : (alias ? 'a.hostname=?' : 's.site_id=?') + ' AND d.deployment_id=s.current_deployment'}`,
     )
     .bind(alias ?? id)
-    .first<{ siteId: string; hostname: string; deploymentId: string; manifestKey: string }>();
+    .first<
+      ReaderPolicy & { siteId: string; hostname: string; deploymentId: string; manifestKey: string }
+    >();
   if (
     !row ||
     row.hostname !== row.siteId + '.' + domain ||
@@ -275,7 +286,7 @@ export async function resolveSiteDeployment(
     return null;
   const prefix = deploymentRoot(row.siteId, row.deploymentId);
   if (row.manifestKey !== prefix + 'manifest.json') return null;
-  return { siteId: row.siteId, deploymentId: row.deploymentId, prefix };
+  return { siteId: row.siteId, deploymentId: row.deploymentId, prefix, ...readerPolicy(row) };
 }
 
 interface SiteTarget {

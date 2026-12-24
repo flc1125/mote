@@ -17,7 +17,7 @@ Production `mote.pub` uses Access. Client/platform verification is listed above;
 
 When the tool advertises `subdomain` and the instance allows it, request a name on creation only. For example, call `publish_html` with `{"html":"<h1>Report</h1>","subdomain":"weekly"}`. Local `publish_html_file` and `publish_site` also accept this argument with `path`. Never combine it with `siteId`. To update, supply only the verified `siteId` with the content or path. A subdomain does not identify an update target. If a name is unavailable, stop and ask for a different name.
 
-Check `tools/list` on the target instance. The remote API advertises `publish_html` only with managed storage and a matching Site domain. The local server registers all five tools. Its Site calls also require an enabled API.
+Check `tools/list` on the target instance. The remote API advertises `publish_html` only with managed storage and a matching Site domain. The local server registers five publishing tools and their protected creation variants. Its Site calls also require an enabled API.
 
 | Tool                        | Input                       | Resulting snapshot                           |
 | --------------------------- | --------------------------- | -------------------------------------------- |
@@ -48,6 +48,16 @@ For local paths, clients requesting progress receive file count, total bytes and
 Updates preserve the fixed URL and replace **every file**. Publishing just HTML to an existing site drops all other paths from the live version. Different authorized publishers in the same space can continue a deployment. Publishing grants no list, rollback or deletion rights. Check the current version after a conflict or unknown outcome. Never retry by dropping the ID.
 
 Limits per snapshot are 10 MiB per file, 20 MiB total and 200 files including the entry. Count UTF-8 bytes after JSON decoding. Remote calls never read local paths. See the [wire protocol](protocol.md#mcp-发布) for transport and tool errors.
+
+## Protected creation
+
+Check `tools/list` for the corresponding `_with_access` tool. Remote MCP can offer `publish_markdown_with_access` and `publish_html_with_access`. Local MCP also provides `publish_markdown_file_with_access`, `publish_html_file_with_access` and `publish_site_with_access`. The target instance must support protected publishing. Use the regular tool's creation arguments plus a required `access` object. For example, to upload a site that stays locked until the owner sets a password, call `publish_site_with_access` with these arguments.
+
+```json
+{ "path": "/project/dist", "access": { "passwordMode": "pending", "expiresIn": "7d" } }
+```
+
+Use `none` with an expiration only, `pending` to set the password privately in Admin, or `generate` only with explicit permission to return a one-time password in `structuredContent.generatedPassword`. Tool history may retain the result. Never pass a password to MCP. Choose at most one of `expiresIn` and `expiresAt`. Report the confirmed mode and deadline with the URL. If support is missing or results are unclear, stop and check Admin. Never fall back to public creation. Update a Site through its regular tool and `siteId` to keep the current policy.
 
 ## Remote MCP
 

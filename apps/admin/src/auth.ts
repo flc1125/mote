@@ -2,6 +2,7 @@ import { createAccessVerifier, type AccessConfig, type KeyResolver } from '@mote
 import { aliasPolicy, type AliasBindings, isSiteDomain } from '@mote/core';
 
 export interface AdminBindings extends AccessConfig, AliasBindings {
+  MOTE_ACCESS_WRITES?: string;
   MOTE_SITE_DOMAIN?: string;
   MOTE_ADMIN_SUBJECT?: string;
   MOTE_SPACE_ID?: string;
@@ -48,6 +49,7 @@ export function createOwnerVerifier(keys?: KeyResolver) {
       aliases: aliasPolicy(env),
       actorId: 'owner',
       writable: env.MOTE_STORAGE_MODE === 'managed',
+      accessWritable: env.MOTE_STORAGE_MODE === 'managed' && env.MOTE_ACCESS_WRITES === 'enabled',
       async csrf() {
         const signature = await crypto.subtle.sign('HMAC', key, message);
         return btoa(String.fromCharCode(...new Uint8Array(signature)));

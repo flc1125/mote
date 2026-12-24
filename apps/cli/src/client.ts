@@ -1,6 +1,8 @@
 import type { SiteBundle } from './site-bundle.js';
 import { isSiteId, siteAlias } from '@mote/core';
 import {
+  validateAccess,
+  verifyReceipt,
   PUBLISH_PATH,
   SITE_PUBLISH_PATH,
   siteDeploymentPath,
@@ -11,13 +13,45 @@ import type { Bundle } from './bundle.js';
 import { CliError } from './errors.js';
 import { apiOrigin } from './auth/urls.js';
 
-export interface PublishResponse {
+export interface PublicationAccess {
+  passwordMode: 'provided' | 'none' | 'pending' | 'generate';
+  expiresAt?: string;
+  expiresIn?: string;
+}
+interface Receipt {
+  access?: { mode: 'link' | 'pending' | 'password'; expiresAt: string | null };
+  generatedPassword?: string;
+}
+function attachManifest(form: FormData, manifest: object, options: PublishClientOptions) {
+  const { access, password } = options;
+  if ('access' in manifest || 'password' in manifest || (!access && password !== undefined))
+    throw new CliError('Invalid access settings');
+  if (access) {
+    validateAccess(access, password);
+    if (password !== undefined) form.append('password', password);
+  }
+  form.append('manifest', JSON.stringify(access ? { ...manifest, version: 2, access } : manifest));
+  return Date.now();
+}
+function receipt(result: Receipt, options: PublishClientOptions, started: number): Receipt {
+  if (!verifyReceipt(result, options.access, started)) throw new Error();
+  if (!result.access) return {};
+  const { mode, expiresAt } = result.access;
+  return {
+    access: { mode, expiresAt },
+    ...(result.generatedPassword ? { generatedPassword: result.generatedPassword } : {}),
+  };
+}
+
+export interface PublishResponse extends Receipt {
   id: string;
   url: string;
 }
 
 export interface PublishClientOptions {
   apiUrl: string;
+  access?: PublicationAccess;
+  password?: string;
   token?: string;
   headers?: Record<string, string>;
   authMode?: 'token' | 'oauth' | 'service';
@@ -41,7 +75,7 @@ export async function publishBundle(
       type: 'text/markdown',
     }),
   );
-  form.append('manifest', JSON.stringify(bundle.manifest));
+  const started = attachManifest(form, bundle.manifest, options);
   for (const asset of bundle.assets) {
     form.append(
       asset.field,
@@ -63,13 +97,13 @@ export async function publishBundle(
       url.hash
     )
       throw new Error();
-    return { id: result.id, url: result.url };
+    return { id: result.id, url: result.url, ...receipt(result, options, started) };
   } catch {
     throw new CliError('invalid publish response; outcome unknown, upload was not retried');
   }
 }
 
-export interface SitePublishResult {
+export interface SitePublishResult extends Receipt {
   customUrl?: string;
   siteId: string;
   url: string;
@@ -83,13 +117,15 @@ export async function publishSite(
   siteId?: string,
   subdomain?: string,
 ): Promise<SitePublishResult> {
+  if (siteId !== undefined && options.access)
+    throw new CliError('Change existing access settings in Admin');
   // An explicit target must never fall back to creating another site.
   if (siteId !== undefined && !isSiteId(siteId)) throw new CliError('Invalid site ID');
   const label = subdomain === undefined ? undefined : siteAlias(subdomain);
   if (label === null || (label && siteId !== undefined) || 'subdomain' in bundle.manifest)
     throw new CliError('Invalid subdomain or conflicting update target');
   const form = new FormData();
-  form.append('manifest', JSON.stringify({ ...bundle.manifest, subdomain: label }));
+  const started = attachManifest(form, { ...bundle.manifest, subdomain: label }, options);
   for (const file of bundle.files) {
     form.append(
       file.field,
@@ -116,6 +152,7 @@ export async function publishSite(
     )
       throw new Error();
     return {
+      ...receipt(result, options, started),
       siteId: result.siteId,
       url,
       deploymentId,
