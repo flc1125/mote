@@ -98,7 +98,7 @@ node scripts/workers/prepare.mjs site production && pnpm --filter @mote/site exe
 
 ### 自定义子域名
 
-仓库默认关闭别名。已经启用通配 DNS、HTTPS 与 Site 路由的实例无需为每个名称配置路由。上线前复核通配覆盖、精确服务路由、保留名和登录 Cookie 范围。
+生产环境 `mote.pub` 已开启自定义子域名。`access-test` 环境仍关闭 Site 发布。自托管实例需显式启用别名。已经启用通配 DNS、HTTPS 与 Site 路由的实例无需为每个名称配置路由。上线前复核通配覆盖、精确服务路由、保留名和登录 Cookie 范围。
 
 1. 备份 D1，迁移到 `0005_site_aliases.sql`。无需回填站点或重写 R2。先升级所有读取、写入和清理逻辑。
 2. 环境清单 `scripts/workers/targets.json` 中的 `storage` 需启用 `sites: true`。先设 `aliases: "read"`，可用 `reservedSubdomains` 小写名称数组追加系统保留名。在对应环境 API 的 Wrangler 变量中同步 `MOTE_SITE_ALIASES`，非空保留名列表用逗号连接写入 `MOTE_RESERVED_SUBDOMAINS`。Site 和 Admin 的生成配置会使用同一份清单。先部署 Site，再部署 Admin 和 API。
