@@ -18,6 +18,8 @@ import type { SiteBundle, Bundle, CliConfig, AuthHeaders, PublishClientOptions }
  * buildBundle / publishBundle / resolveConfig the CLI uses.
  */
 export interface McpDeps {
+  /** Use the same isolated profile as resolveConfig in embedded clients. */
+  projectConfigPath?: string;
   buildBundle: typeof buildBundle;
   buildSiteBundle: typeof buildSiteBundle;
   publishSite: typeof publishSite;

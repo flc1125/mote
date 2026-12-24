@@ -50,7 +50,17 @@ See the [CLI reference](cli.md), [authentication guide](authentication.md) and [
 
 Ask “Check `dist` locally and show me the preview before publishing.” The agent inspects the output, previews it locally when possible and waits for your decision. An edit, a build or a preview request alone never authorizes an upload.
 
+The agent checks `mote site --help` or the local MCP tool list. When available, it runs `mote site check` or `check_site_files` against the exact upload, even for a single HTML file. A failed or interrupted check stops the upload. With older clients the agent can inspect a build manually and tell you what it verified.
+
 For example, if `index.html` references `site.css`, `app.js` and `/help/`, a folder with just the HTML and CSS can still be packaged. The [Site guide](../skills/mote/references/sites.md) tells the agent to flag the missing script and `help/index.html` before uploading. This review covers the files the agent inspected. Runtime requests and interactions need separate checks.
+
+## Reuse a Site across conversations
+
+Ask “Publish this project's `dist` as a new Site and remember it for future updates.” With [local project tools](mcp.md#local-site-tools), the agent checks for conflicts, verifies the new Site's receipt and saves its ID, API origin and relative directory. If saving fails, keep the receipt. Only the local association needs repair.
+
+In a new conversation, ask “Update this project's existing Site.” The agent reads the local association, confirms the ID and instance against current owner settings, checks the build and publishes one replacement version with the verified ID. If the project moved, the local confirmation is missing or settings cannot be read, supply a trusted receipt or verify the target independently. Older clients and remote-only sessions also need an independently confirmed ID.
+
+A one-off copy leaves the association intact. Running `mote ./dist` without `--site` always creates a new Site. Removing a local association leaves the live Site untouched.
 
 ## Sharing examples
 

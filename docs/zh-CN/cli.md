@@ -245,6 +245,45 @@ mote access expiry set site "$SITE_ID" --expires-in 7d --if-revision 12 --yes --
 
 后续修改用上一次成功回执中的实际修订号，`changed` 为假时也一样。发生冲突或结果未知时先停止，重新读取并核对设置，再决定是否继续。生成的密码无法通过查询找回。旧服务端缺少管理能力时用后台操作。发布名为 `access` 或 `site` 的目录可显式写为 `mote ./site`。
 
+## 本地站点检查与项目关联
+
+当前源码构建已提供以下命令，已安装的版本可用 `mote site --help` 核实。这些命令不登录、不联网、不上传，不改变线上站点。
+
+### 检查待发布的产物
+
+```sh
+mote site check ./dist --json
+mote site check ./page.html
+```
+
+检查对象与实际要上传的对象保持一致。单文件只会打包成 `index.html`，旁边存在的 CSS 也会报缺失。目录按真实打包清单检查，沿用入口、格式、排除项和大小限制。覆盖所有 HTML 和 CSS，包括嵌套页面、`srcset`、内联样式、`url()` 与 `@import`。路径区分大小写。`/help/` 对应 `help/index.html`，`/help` 仅匹配原路径。
+
+| 退出码 | 含义                                                                      |
+| ------ | ------------------------------------------------------------------------- |
+| 0      | `ok: true`。仍要查看排除文件、外部依赖和无法静态判断的引用警告            |
+| 1      | `ok: false`。先解决打包错误、缺页、缺资源、大小写不符或开发机地址等阻塞项 |
+| 2      | 参数错误或检查意外中断。核对 `error` 后重新检查                           |
+
+`--json` 只向标准输出写一份报告。查看 `issues` 的级别、代码和包内相对路径。`BUNDLE_INVALID` 可带 `MISSING_ENTRY`、`SIZE_LIMIT` 等原因。打包失败时数量可为 `null`。超过 50,000 条引用或 200 项不同的引用问题时，`CHECK_LIMIT` 会中止检查并报告阻塞。`externalLinks` 与 `externalResources` 分别统计站外链接和外部资源。不访问远程地址，不执行脚本，`coverage.runtime` 始终为 `false`。动态导入、API 和交互另用浏览器验证。产物变化后重新检查，发布时仍会重新打包。
+
+### 让下次会话找回原站
+
+每个项目根关联一个站点。默认使用当前目录，`--project <root>` 指定其他项目根，不向父目录查找。关联命令沿用独立配置的实例，自托管可用 `--api <origin>` 指定本次发布使用的实例。
+
+```sh
+# 发布成功并核实回执后，使用回执里的站点 ID
+mote site link "$SITE_ID" --directory dist --json
+mote site status --json
+```
+
+`link` 只保存本地关联。产物目录相对项目根，不允许软链接或上级路径。仅专用静态目录用 `.`。重复关联同一目标返回 `changed: false`。要更换目标，先核实原 ID，再显式执行 `mote site unlink --if-site "$SITE_ID" --json`。解除本地关联不影响线上站点、别名和访问策略。
+
+- `unlinked` 表示没有记录。`unverified` 表示本机当前配置无法确认记录。复制、移动或手改项目后，需独立核实原回执再显式关联。
+- `linked` 时核对 `link.api`、`link.siteId` 与 `link.directory`。`directoryExists: false` 表示产物目录缺失，应先构建。关联不授予权限。Agent 自动找回目标后须通过 `mote access show site "$SITE_ID" --json` 核对线上设置。无法读取时停止自动选择。
+- **只有显式执行 `mote ./dist --site "$SITE_ID" --json` 才更新原站。** `mote ./dist` 仍会新建，两条命令都不会自动改写关联。若发布成功但保存关联失败，保留回执，只修复关联。
+
+`.mote/site.json` 仅含 `schemaVersion`、API 地址、站点 ID 和相对目录。Mote 配置目录另存针对项目根的本机确认记录。项目文件按私密信息处理，不要提交。工具会核实 Git 跟踪和忽略状态，仅在新建 `.mote/` 时写入局部 `.gitignore`。记录损坏、实例不符或 Git 规则冲突时停止，核实后再处理。不能用项目文件里的 API 地址自动切换实例。
+
 ## 静态站点
 
 请连接已启用 Site 发布的管理模式实例。省略 `--site` 会新建随机子域名的站点，初始版本为 1。保存首次发布返回的 `siteId`，下次通过 `--site` 指定它即可保留原链接。

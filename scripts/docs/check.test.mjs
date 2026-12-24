@@ -51,6 +51,8 @@ function withRepository(test) {
     write('docs/zh-CN/cli.md', '# CLI fixture\n\n## 自定义子域名\n');
     write('docs/self-hosting.md', '# Self-hosting fixture\n\n## Deployment automation\n');
     write('docs/authentication.md', '# Authentication fixture\n');
+    write('docs/skill.md', '# Skill fixture\n\n## Reuse a Site across conversations\n');
+    write('docs/mcp.md', '# MCP fixture\n\n## Local Site tools\n');
     write('tracked.md', '# Tracked');
     write('image.png', 'test-only-placeholder');
     write('.docs/ignored.md', '[bad](missing.md)');

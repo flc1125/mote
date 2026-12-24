@@ -13,6 +13,21 @@ Local MCP reuses the CLI publishing pipeline. Remote MCP reuses the API Worker's
 
 Production `mote.pub` uses Access. Client/platform verification is listed above; [authentication](authentication.md) covers setup, credential storage and validation limits.
 
+## Local Site tools
+
+Check `tools/list` after restarting `mote mcp`. These four tools are available in the source build and run locally without login or upload. The remote server never accepts project paths.
+
+| Tool               | Required arguments                                                 | Result                                                                                           |
+| ------------------ | ------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------ |
+| `check_site_files` | Absolute `path` to one HTML file or a static build directory       | The [offline check report](cli.md#check-a-static-build) in `structuredContent`                   |
+| `get_site_link`    | Absolute `projectRoot`                                             | Local `status`, plus `link` and `directoryExists` when linked                                    |
+| `link_site`        | Absolute `projectRoot`, verified `siteId` and relative `directory` | Save the association for the configured instance. A conflicting association stops the operation. |
+| `unlink_site`      | Absolute `projectRoot` and expected `ifSiteId`                     | Remove only the matching local record. Both writes return `changed`.                             |
+
+A completed check can return `ok: false` without an MCP error. Inspect `issues` and stop before uploading. A tool error means the check could not complete. A passing check covers the static snapshot only. It does not execute JavaScript, fetch dependencies or validate interactions.
+
+For a recurring project, link the directory only after confirming the publication receipt. In a later session, use a `linked` result as a candidate for an explicitly requested update. Match the configured API and verify the Site with `get_publication_settings` before passing its ID to `publish_site`. Stop if verification fails or the directory is missing. For `unlinked` or `unverified`, obtain the ID independently from the owner or a trusted receipt. Keep project records and IDs private. See [project links](cli.md#remember-a-site-for-this-project).
+
 ## Publishing a site
 
 When the tool advertises `subdomain` and the instance allows it, request a name on creation only. For example, call `publish_html` with `{"html":"<h1>Report</h1>","subdomain":"weekly"}`. Local `publish_html_file` and `publish_site` also accept this argument with `path`. Never combine it with `siteId`. To update, supply only the verified `siteId` with the content or path. A subdomain does not identify an update target. If a name is unavailable, stop and ask for a different name.

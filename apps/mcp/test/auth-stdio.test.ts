@@ -1,5 +1,5 @@
 import { execFile } from 'node:child_process';
-import { mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { promisify } from 'node:util';
@@ -148,9 +148,12 @@ async function connect(extra: Record<string, string> = {}) {
   });
   await client.connect(transport);
   expect((await client.listTools()).tools.map((t) => t.name).sort()).toEqual([
+    'check_site_files',
     'check_site_subdomain',
     'clear_publication_expiry',
     'get_publication_settings',
+    'get_site_link',
+    'link_site',
     'publish_html',
     'publish_html_file',
     'publish_html_file_with_access',
@@ -167,9 +170,77 @@ async function connect(extra: Record<string, string> = {}) {
     'set_publication_expiry',
     'set_publication_password',
     'set_site_subdomain',
+    'unlink_site',
   ]);
   return { client, env };
 }
+it('shares a local link and offline checks between CLI and fresh stdio processes without auth', async () => {
+  const projectRoot = join(dir, 'project');
+  const path = join(projectRoot, 'dist');
+  await mkdir(path, { recursive: true });
+  await writeFile(join(path, 'index.html'), '<script src="missing.js?hidden=1"></script>');
+  const siteId = 'a'.repeat(20);
+  const { client, env } = await connect({ MOTE_AUTH_MODE: 'oauth' });
+  const cli = async (...args: string[]) =>
+    JSON.parse(
+      (
+        await promisify(execFile)(process.execPath, [cliFile, 'site', ...args, '--json'], {
+          cwd: projectRoot,
+          env,
+        })
+      ).stdout,
+    );
+  const checked = await client.callTool({ name: 'check_site_files', arguments: { path } });
+  expect(checked.isError).not.toBe(true);
+  expect(checked.structuredContent).toMatchObject({
+    ok: false,
+    issues: [{ code: 'MISSING_RESOURCE', target: 'missing.js' }],
+  });
+  expect(JSON.stringify(checked)).not.toContain('hidden');
+  await writeFile(join(path, 'missing.js'), '');
+  expect(
+    (await client.callTool({ name: 'check_site_files', arguments: { path } })).structuredContent,
+  ).toEqual(await cli('check', './dist'));
+  for (const args of [{ path: 'relative' }, { path, siteId }, { path, api: api }]) {
+    expect((await client.callTool({ name: 'check_site_files', arguments: args })).isError).toBe(
+      true,
+    );
+  }
+  expect(
+    (await client.callTool({ name: 'get_site_link', arguments: { projectRoot: '.' } })).isError,
+  ).toBe(true);
+  expect(await cli('link', siteId, '--directory', 'dist')).toMatchObject({
+    status: 'linked',
+    changed: true,
+  });
+  const fresh = (await connect({ MOTE_AUTH_MODE: 'oauth' })).client;
+  const status = await fresh.callTool({ name: 'get_site_link', arguments: { projectRoot } });
+  expect(status.structuredContent).toEqual(await cli('status'));
+  expect(status.structuredContent).toMatchObject({
+    status: 'linked',
+    link: { siteId, api, directory: 'dist' },
+  });
+  const conflict = await fresh.callTool({
+    name: 'link_site',
+    arguments: { projectRoot, siteId: 'b'.repeat(20), directory: 'dist' },
+  });
+  expect(conflict.isError).toBe(true);
+  expect(JSON.stringify(conflict)).toContain('LINK_CONFLICT');
+  const removed = await fresh.callTool({
+    name: 'unlink_site',
+    arguments: { projectRoot, ifSiteId: siteId },
+  });
+  expect(removed.structuredContent).toEqual({ status: 'unlinked', changed: true });
+  expect(await cli('status')).toEqual({ status: 'unlinked' });
+  const linked = await fresh.callTool({
+    name: 'link_site',
+    arguments: { projectRoot, siteId, directory: 'dist' },
+  });
+  expect(linked.structuredContent).toMatchObject({ status: 'linked', changed: true });
+  expect(await cli('unlink', '--if-site', siteId)).toEqual({ status: 'unlinked', changed: true });
+  expect(await events()).toEqual([]);
+});
+
 it('uses the installed stdio transport to manage a known document without uploading', async () => {
   await store.locked(api, () => store.save(credential(), 'file'));
   const { client } = await connect();

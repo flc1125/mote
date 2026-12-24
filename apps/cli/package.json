@@ -57,6 +57,7 @@
     "prepublishOnly": "pnpm run build"
   },
   "devDependencies": {
+    "@csstools/css-tokenizer": "3.0.4",
     "@mote/core": "workspace:*",
     "@mote/protocol": "workspace:*",
     "@mote/theme": "workspace:*",

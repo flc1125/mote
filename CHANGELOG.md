@@ -6,6 +6,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Check a Site locally and remember its address
+
+- Run `mote site check ./dist` to catch missing assets, broken page links, path casing errors and development URLs before uploading.
+- Use `mote site link`, `status` and `unlink` to remember one Site per project. The [Mote Skill](docs/skill.md#reuse-a-site-across-conversations) can verify the target in a later conversation. Publishing without an explicit Site ID still creates a new Site.
+- The same four operations are available through [local MCP](docs/mcp.md#local-site-tools). They require no network access or login.
+
 ### Manage published links from the CLI and MCP
 
 - Check, bind, rename or remove a Site subdomain without uploading a new version. The original address keeps working.
