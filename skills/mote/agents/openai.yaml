@@ -1,7 +1,7 @@
 interface:
   display_name: 'Mote'
-  short_description: 'Publish Markdown, HTML and static sites with Mote'
+  short_description: 'Publish Markdown or HTML and update static sites with Mote'
   icon_small: './assets/icon.png'
   icon_large: './assets/icon.svg'
   brand_color: '#EF5552'
-  default_prompt: 'Use $mote to publish this document or static site and return its shareable URL.'
+  default_prompt: 'Use $mote to publish this document or site and return the URL, plus the site ID and version for a static site.'
