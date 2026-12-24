@@ -22,6 +22,7 @@ export async function mutatePublication(
   assignment: string,
   values: unknown[],
   deploymentId?: string,
+  additional?: (operation: string) => ReturnType<CatalogDatabase['prepare']>[],
 ) {
   const { id, spaceId, actorId, revision } = target;
   const site = target.kind === 'site';
@@ -83,6 +84,8 @@ export async function mutatePublication(
         )
         .bind(operationId),
     );
+  const required = writes.length;
+  if (additional) writes.push(...additional(operationId));
   // Zero matching rows do not abort D1. Force a constraint violation on a
   // partial mutation so neither revocation nor a stray job can be committed.
   writes.push(
@@ -96,7 +99,10 @@ export async function mutatePublication(
   );
   const results = await db.batch(writes);
   if (results[0]?.meta.changes === 0) return null;
-  if (results.length !== writes.length || results.slice(0, -1).some((r) => r.meta.changes !== 1))
+  if (
+    results.length !== writes.length ||
+    results.slice(0, required).some((r) => r.meta.changes !== 1)
+  )
     throw new Error('Incomplete catalog change');
   const job = cleanup
     ? await db

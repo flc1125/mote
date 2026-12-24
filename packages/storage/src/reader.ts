@@ -1,0 +1,317 @@
+import { isSiteDomain } from '@mote/core';
+import { DAY, digest, randomToken, verifyPassword, type ReaderPolicy } from './access.js';
+import type { CatalogDatabase } from './catalog.js';
+
+const cookieName = '__Host-mote-reader';
+const headers = {
+  'Cache-Control': 'no-store',
+  'Referrer-Policy': 'no-referrer',
+  'X-Content-Type-Options': 'nosniff',
+  'X-Robots-Tag': 'noindex, nofollow, noarchive',
+  'X-Frame-Options': 'DENY',
+  'Cross-Origin-Resource-Policy': 'same-origin',
+};
+function deny(status = 404) {
+  return new Response(status === 429 ? 'Too Many Requests' : '404 Not Found', { status, headers });
+}
+function browser(request: Request) {
+  const values = (request.headers.get('Cookie') ?? '')
+    .split(';')
+    .map((x) => x.trim())
+    .filter((x) => x.startsWith(cookieName + '='));
+  const value = values[0]?.slice(cookieName.length + 1);
+  return values.length === 1 && value && /^[0-9a-f]{64}$/.test(value) ? value : undefined;
+}
+function remember(response: Response, token: string) {
+  response.headers.set(
+    'Set-Cookie',
+    cookieName + '=' + token + '; Path=/; Max-Age=86400; HttpOnly; Secure; SameSite=Lax',
+  );
+  return response;
+}
+function redirect(location: string) {
+  return new Response(null, { status: 303, headers: { ...headers, Location: location } });
+}
+interface Grant {
+  verified_at: number;
+  deadline: number;
+}
+async function grant(db: CatalogDatabase, p: ReaderPolicy, token: string, host: string) {
+  return db
+    .prepare(
+      `SELECT s.verified_at,s.deadline FROM reader_sessions s
+       JOIN publication_passwords k ON s.publication_id=k.publication_id
+       JOIN publications p ON p.id=s.publication_id AND p.access_revision=s.revision
+       WHERE s.publication_id=? AND s.digest=? AND s.host=? AND s.revision=? AND s.deadline>?
+         AND p.state='active' AND p.access_mode='password' AND (p.expires_at IS NULL OR p.expires_at>?)`,
+    )
+    .bind(p.id, await digest(token), host, p.access_revision, Date.now(), Date.now())
+    .first<Grant>();
+}
+async function limit(db: CatalogDatabase, scope: string, budget: number) {
+  const now = Date.now();
+  const row = await db
+    .prepare(
+      `INSERT INTO reader_limits(scope,attempts,reset_at) VALUES(?,1,?)
+    ON CONFLICT(scope) DO UPDATE SET attempts=CASE WHEN reset_at<=? THEN 1 ELSE attempts+1 END,
+    reset_at=CASE WHEN reset_at<=? THEN excluded.reset_at ELSE reset_at END RETURNING attempts`,
+    )
+    .bind(await digest(scope), now + 60000, now, now)
+    .first<{ attempts: number }>();
+  return !!row && row.attempts <= budget;
+}
+async function prune(db: CatalogDatabase) {
+  await db.batch(
+    [
+      ['reader_sessions', 'deadline'],
+      ['reader_challenges', 'expires'],
+      ['reader_limits', 'reset_at'],
+    ].map(([table, col]) =>
+      db
+        .prepare(
+          `DELETE FROM ${table} WHERE rowid IN (SELECT rowid FROM ${table} WHERE ${col}<=? LIMIT 64)`,
+        )
+        .bind(Date.now()),
+    ),
+  );
+}
+
+export async function checkReader(
+  db: CatalogDatabase,
+  request: Request,
+  policy: ReaderPolicy | undefined,
+  domain: string,
+  page: boolean,
+) {
+  if (!policy) return null;
+  const url = new URL(request.url);
+  if (
+    policy.access_mode === 'pending' ||
+    (policy.expires_at !== null && policy.expires_at <= Date.now())
+  )
+    return deny();
+  if (policy.access_mode === 'link') return null;
+  if (url.protocol !== 'https:' || url.port || !isSiteDomain(domain)) return deny();
+  const token = browser(request);
+  if (token && (await grant(db, policy, token, url.hostname))) return null;
+  const dest = request.headers.get('Sec-Fetch-Dest');
+  if (
+    !page ||
+    request.method !== 'GET' ||
+    (dest ? dest !== 'document' : !request.headers.get('Accept')?.includes('text/html')) ||
+    [
+      'Range',
+      'If-Match',
+      'If-None-Match',
+      'If-Range',
+      'If-Modified-Since',
+      'If-Unmodified-Since',
+    ].some((h) => request.headers.has(h)) ||
+    url.href.length > 4096
+  )
+    return deny();
+  if (!(await limit(db, 'open/' + (request.headers.get('CF-Connecting-IP') ?? 'local'), 60)))
+    return deny(429);
+  const handle = randomToken();
+  const session = token ?? randomToken();
+  await prune(db);
+  const created = await db
+    .prepare(
+      `INSERT INTO reader_challenges(handle,publication_id,revision,browser,destination,expires)
+    SELECT ?,id,access_revision,?,?,? FROM publications WHERE id=? AND state='active' AND access_mode='password' AND access_revision=?`,
+    )
+    .bind(
+      handle,
+      await digest(session),
+      url.href,
+      Date.now() + 300000,
+      policy.id,
+      policy.access_revision,
+    )
+    .run();
+  if (!created.meta.changes) return deny();
+  return remember(redirect('https://' + domain + '/unlock?r=' + handle), session);
+}
+
+async function form(request: Request, origin: string) {
+  if (
+    request.method !== 'POST' ||
+    request.headers.get('Origin') !== origin ||
+    request.headers.get('Content-Type')?.split(';')[0] !== 'application/x-www-form-urlencoded' ||
+    !request.body
+  )
+    return null;
+  const r = request.body.getReader();
+  const bytes = new Uint8Array(2048);
+  let n = 0;
+  for (;;) {
+    const { value, done } = await r.read();
+    if (done) break;
+    if (n + value.length > bytes.length) {
+      await r.cancel();
+      return null;
+    }
+    bytes.set(value, n);
+    n += value.length;
+  }
+  return new URLSearchParams(new TextDecoder().decode(bytes.subarray(0, n)));
+}
+
+// A no-referrer form sends Origin: null in Chrome. Send only the origin on
+// these two POSTs so we can require an exact match without disclosing paths.
+const formHeaders = { ...headers, 'Referrer-Policy': 'strict-origin' };
+
+function passwordPage(csrf: string, error = false) {
+  const nonce = randomToken(16);
+  return new Response(
+    `<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>访问密码 · Mote</title><style nonce="${nonce}">body{margin:12vh auto;padding:24px;max-width:330px;font:16px/1.6 system-ui;color:#222}p{color:#626975;font-size:14px}input,button{display:block;box-sizing:border-box;width:100%;padding:12px;border:1px solid #bbc1c9;border-radius:7px;font:inherit;margin:10px 0 18px}button{background:#20242b;color:white;cursor:pointer}</style>
+  <main><strong>Mote</strong><h2>请输入访问密码</h2><form method="post"><input type="hidden" name="csrf" value="${csrf}"><input aria-label="访问密码" type="password" name="password" autofocus autocomplete="off" required>${error ? '<p role="alert">密码不正确，请重试。</p>' : ''}<button>继续访问</button></form><p>验证后，此浏览器会记住 24 小时。分享提前到期时，访问权限同时失效。</p></main></html>`,
+    {
+      status: error ? 403 : 200,
+      headers: {
+        ...formHeaders,
+        'Content-Type': 'text/html; charset=utf-8',
+        'Content-Security-Policy': `default-src 'none'; style-src 'nonce-${nonce}'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'`,
+      },
+    },
+  );
+}
+
+interface Challenge extends ReaderPolicy {
+  destination: string;
+  browser: string;
+  password_hash: string;
+  handle: string;
+}
+const challenge = `SELECT c.handle,c.destination,c.browser,p.id,p.access_revision,p.access_mode,p.expires_at,k.password_hash
+  FROM reader_challenges c JOIN publications p ON p.id=c.publication_id JOIN publication_passwords k ON k.publication_id=p.id
+  WHERE p.state='active' AND p.access_mode='password' AND p.access_revision=c.revision
+    AND c.expires>? AND (p.expires_at IS NULL OR p.expires_at>?) AND
+    (p.kind='document' OR EXISTS(SELECT 1 FROM sites s JOIN deployments d ON d.site_id=s.site_id AND d.state='committed'
+      LEFT JOIN site_aliases a ON a.site_id=s.site_id AND a.state='bound'
+      WHERE s.site_id=p.public_id AND (c.destination LIKE 'https://v-'||d.preview_id||'.'||substr(s.hostname,instr(s.hostname,'.')+1)||'/%'
+       OR (s.current_deployment=d.deployment_id AND (c.destination LIKE 'https://'||s.hostname||'/%' OR c.destination LIKE 'https://'||a.hostname||'/%')))))`;
+
+// Only the transaction claiming this exact ticket may establish a session.
+// A second tab or an interrupted handoff cannot extend the verified deadline.
+function issue(
+  db: CatalogDatabase,
+  ticket: string,
+  host: string,
+  browserHash: string,
+  site: boolean,
+) {
+  const now = Date.now();
+  return db
+    .prepare(
+      `INSERT OR REPLACE INTO reader_sessions(publication_id,digest,host,revision,verified_at,deadline)
+    SELECT p.id,?,?,p.access_revision,c.verified_at,min(c.deadline,coalesce(p.expires_at,c.deadline))
+    FROM publications p JOIN reader_challenges c ON c.publication_id=p.id
+    WHERE c.ticket=? AND p.state='active' AND p.access_mode='password' AND p.access_revision=c.revision
+      AND c.expires>? AND (p.expires_at IS NULL OR p.expires_at>?) AND c.deadline>?
+      ${site ? "AND p.kind='site' AND c.browser=?" : ''}`,
+    )
+    .bind(browserHash, host, ticket, now, now, now, ...(site ? [browserHash] : []));
+}
+
+export const EXCHANGE = '/_mote/reader';
+export async function unlock(db: CatalogDatabase, request: Request) {
+  const url = new URL(request.url);
+  const handle = url.searchParams.get('r');
+  if (
+    url.protocol !== 'https:' ||
+    url.port ||
+    !isSiteDomain(url.hostname) ||
+    !handle ||
+    !/^[0-9a-f]{64}$/.test(handle) ||
+    !['GET', 'POST'].includes(request.method)
+  )
+    return deny();
+  const c = await db
+    .prepare(challenge + ' AND c.handle=? AND c.ticket IS NULL')
+    .bind(Date.now(), Date.now(), handle)
+    .first<Challenge>();
+  if (!c) return deny();
+  const target = new URL(c.destination);
+  const site = target.origin !== url.origin;
+  if (
+    target.protocol !== 'https:' ||
+    target.port ||
+    (site && !target.hostname.endsWith('.' + url.hostname))
+  )
+    return deny();
+  const token = browser(request) ?? randomToken();
+  const key = await digest(token);
+  if (!site && c.browser !== key) return deny();
+  const csrf = await digest(token + handle);
+  let auth = await grant(db, c, token, url.hostname);
+  if (request.method === 'POST') {
+    const fields = await form(request, url.origin);
+    if (!fields || fields.get('csrf') !== csrf) return deny();
+    const ip = request.headers.get('CF-Connecting-IP') ?? 'local';
+    if (
+      !(await limit(db, c.id + '/' + ip, 6)) ||
+      !(await limit(db, 'source/' + ip, 20)) ||
+      !(await limit(db, 'item/' + c.id, 60)) ||
+      !(await limit(db, 'all', 240))
+    )
+      return deny(429);
+    if (!(await verifyPassword(fields.get('password'), c.password_hash)))
+      return passwordPage(csrf, true);
+    const now = Date.now();
+    auth = { verified_at: now, deadline: Math.min(now + DAY, c.expires_at ?? Infinity) };
+  }
+  if (!auth) return remember(passwordPage(csrf), token);
+  const ticket = randomToken();
+  const ticketHash = await digest(ticket);
+  const [claimed, issued] = await db.batch([
+    db
+      .prepare(
+        `UPDATE reader_challenges SET ticket=?,verified_at=?,deadline=?,expires=min(expires,?) WHERE handle=? AND ticket IS NULL`,
+      )
+      .bind(ticketHash, auth.verified_at, auth.deadline, Date.now() + 30000, handle),
+    issue(db, ticketHash, url.hostname, key, false),
+    ...(!site ? [db.prepare('DELETE FROM reader_challenges WHERE ticket=?').bind(ticketHash)] : []),
+  ]);
+  if (!claimed?.meta.changes || !issued?.meta.changes) return deny();
+  if (!site) return remember(redirect(target.href), token);
+  const nonce = randomToken(16);
+  return remember(
+    new Response(
+      `<!doctype html><html lang="zh-CN"><meta charset="utf-8"><title>Mote</title>
+    <form method="post" action="${target.origin + EXCHANGE}"><input type="hidden" name="ticket" value="${ticket}"><noscript><button>继续访问</button></noscript></form>
+    <script nonce="${nonce}">document.forms[0].submit()</script></html>`,
+      {
+        headers: {
+          ...formHeaders,
+          'Content-Type': 'text/html; charset=utf-8',
+          'Content-Security-Policy': `default-src 'none'; script-src 'nonce-${nonce}'; form-action ${target.origin}; base-uri 'none'; frame-ancestors 'none'`,
+        },
+      },
+    ),
+    token,
+  );
+}
+export async function exchange(db: CatalogDatabase, request: Request, domain: string) {
+  const here = new URL(request.url);
+  const token = browser(request);
+  if (!token || here.protocol !== 'https:' || here.port || !here.hostname.endsWith('.' + domain))
+    return deny();
+  const ticket = (await form(request, 'https://' + domain))?.get('ticket');
+  if (!ticket || !/^[0-9a-f]{64}$/.test(ticket)) return deny();
+  const hash = await digest(ticket);
+  const key = await digest(token);
+  const c = await db
+    .prepare(challenge + ' AND c.ticket=? AND c.browser=? AND c.deadline>?')
+    .bind(Date.now(), Date.now(), hash, key, Date.now())
+    .first<Challenge>();
+  if (!c || new URL(c.destination).origin !== here.origin) return deny();
+  const [issued, consumed] = await db.batch([
+    issue(db, hash, here.hostname, key, true),
+    db.prepare('DELETE FROM reader_challenges WHERE ticket=?').bind(hash),
+  ]);
+  return issued?.meta.changes && consumed?.meta.changes
+    ? remember(redirect(c.destination), token)
+    : deny();
+}

@@ -1,4 +1,5 @@
 import { MAX_MARKDOWN_BYTES, MAX_SITE_FILE_BYTES, SITE_ID_PATTERN, siteAlias } from '@mote/core';
+import type { AccessReceipt } from './access.js';
 import { z } from 'zod';
 
 /**
@@ -19,6 +20,8 @@ export function mcpMessageLimit(sites: boolean): number {
 }
 
 export function misplacedSiteArgument(params: Record<string, unknown>) {
+  if (['access', 'password', 'expiresAt', 'expiresIn', 'passwordMode'].some((k) => k in params))
+    return 'Use arguments.access on a protected creation tool';
   if ('subdomain' in params) return 'subdomain belongs in arguments';
   if ('siteId' in params || 'siteID' in params) return 'siteId belongs in arguments';
 }
@@ -114,6 +117,71 @@ export const PUBLISH_HTML_TOOL_DESCRIPTOR = {
   outputSchema: z.toJSONSchema(publishSiteOutputSchema),
 } as const;
 
+export function shareText(result: AccessReceipt & { url: string; customUrl?: string }) {
+  const url = result.customUrl ?? result.url;
+  if (!result.access) return url;
+  const { mode, expiresAt } = result.access;
+  return (
+    url +
+    '\nAccess: ' +
+    (mode === 'pending' ? 'locked until set in Admin' : mode) +
+    '\nExpires: ' +
+    (expiresAt ?? 'never')
+  );
+}
+
+export const mcpAccess = z.strictObject({
+  passwordMode: z
+    .enum(['pending', 'generate', 'none'])
+    .describe(
+      'Use pending to set the password privately in Admin. Generate only with explicit consent to return the password in chat. Use none only with expiry.',
+    ),
+  expiresIn: z
+    .string()
+    .regex(/^[1-9]\d{0,11}[mhd]$/)
+    .optional(),
+  expiresAt: z
+    .string()
+    .optional()
+    .describe('RFC 3339 timestamp including timezone, exclusive with expiresIn'),
+});
+export const receiptShape = {
+  access: z.strictObject({
+    mode: z.enum(['link', 'password', 'pending']),
+    expiresAt: z.string().nullable(),
+  }),
+  generatedPassword: z.string().optional(),
+};
+export const protectedMarkdown = publishMarkdownInputSchema.extend({ access: mcpAccess });
+export const protectedHtml = publishHtmlInputSchema
+  .omit({ siteId: true })
+  .extend({ access: mcpAccess });
+export const protectedDescription =
+  'Create only, with required access settings. Never retry as a public upload. Generated passwords are returned to this conversation.';
+export function protectedDescriptors(html: boolean, aliases: boolean) {
+  return [
+    {
+      name: 'publish_markdown_with_access',
+      description: protectedDescription,
+      inputSchema: z.toJSONSchema(protectedMarkdown),
+      outputSchema: z.toJSONSchema(
+        z.strictObject({ ...publishMarkdownOutputShape, ...receiptShape }),
+      ),
+    },
+    ...(html
+      ? [
+          {
+            name: 'publish_html_with_access',
+            description: protectedDescription,
+            inputSchema: z.toJSONSchema(
+              aliases ? protectedHtml : protectedHtml.omit({ subdomain: true }),
+            ),
+            outputSchema: z.toJSONSchema(publishSiteOutputSchema.extend(receiptShape)),
+          },
+        ]
+      : []),
+  ];
+}
 export const PUBLISH_HTML_WITH_SUBDOMAIN = {
   ...PUBLISH_HTML_TOOL_DESCRIPTOR,
   inputSchema: z.toJSONSchema(publishHtmlInputSchema),

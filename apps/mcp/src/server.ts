@@ -2,6 +2,13 @@ import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { z } from 'zod';
 
 import {
+  shareText,
+  mcpAccess,
+  protectedMarkdown,
+  protectedHtml,
+  receiptShape,
+  protectedDescription,
+  validateAccess,
   MCP_SERVER_INFO,
   PUBLISH_HTML_TOOL_NAME,
   PUBLISH_HTML_TOOL_DESCRIPTION,
@@ -56,7 +63,7 @@ export function createMoteMcpServer(deps: McpDeps = realDeps): McpServer {
       try {
         const result = await publishMarkdown(markdown, name ?? 'document.md', deps);
         return {
-          content: [{ type: 'text', text: result.url }],
+          content: [{ type: 'text', text: shareText(result) }],
           structuredContent: result,
         };
       } catch (error) {
@@ -95,7 +102,7 @@ export function createMoteMcpServer(deps: McpDeps = realDeps): McpServer {
       try {
         const result = await publishMarkdownFile(path, noAssets === true, deps);
         return {
-          content: [{ type: 'text', text: result.url }],
+          content: [{ type: 'text', text: shareText(result) }],
           structuredContent: result,
         };
       } catch (error) {
@@ -163,6 +170,94 @@ export function createMoteMcpServer(deps: McpDeps = realDeps): McpServer {
               }
             },
           );
+        } catch (error) {
+          return errorResult(error);
+        }
+      },
+    );
+  }
+  // Protected publications have distinct tool names. Even an older server
+  // that strips unknown arguments must never create a public fallback.
+  server.registerTool(
+    'publish_markdown_with_access',
+    {
+      description: 'Publish Markdown text. ' + protectedDescription,
+      inputSchema: protectedMarkdown,
+      outputSchema: { ...publishMarkdownOutputShape, ...receiptShape },
+    },
+    async ({ markdown, name, access }) => {
+      try {
+        validateAccess(access);
+        const result = await publishMarkdown(markdown, name ?? 'document.md', deps, access);
+        return { content: [{ type: 'text', text: shareText(result) }], structuredContent: result };
+      } catch (error) {
+        return errorResult(error);
+      }
+    },
+  );
+  server.registerTool(
+    'publish_markdown_file_with_access',
+    {
+      description: 'Publish a local Markdown file. ' + protectedDescription,
+      inputSchema: z.strictObject({
+        path: z.string().min(1),
+        noAssets: z.boolean().optional(),
+        access: mcpAccess,
+      }),
+      outputSchema: {
+        ...publishMarkdownOutputShape,
+        ...receiptShape,
+        markdownBytes: z.number(),
+        assetCount: z.number(),
+        totalBytes: z.number(),
+      },
+    },
+    async ({ path, noAssets, access }) => {
+      try {
+        validateAccess(access);
+        const result = await publishMarkdownFile(path, !!noAssets, deps, access);
+        return { content: [{ type: 'text', text: shareText(result) }], structuredContent: result };
+      } catch (error) {
+        return errorResult(error);
+      }
+    },
+  );
+  const siteOutput = publishSiteOutputSchema.extend(receiptShape);
+  server.registerTool(
+    'publish_html_with_access',
+    {
+      description: 'Publish HTML text. ' + protectedDescription,
+      inputSchema: protectedHtml,
+      outputSchema: siteOutput,
+    },
+    async (input) => {
+      try {
+        validateAccess(input.access);
+        return await publishSiteInput(input, undefined, deps);
+      } catch (error) {
+        return errorResult(error);
+      }
+    },
+  );
+  for (const [name, kind] of [
+    ['publish_html_file_with_access', 'file'],
+    ['publish_site_with_access', 'directory'],
+  ] as const) {
+    server.registerTool(
+      name,
+      {
+        description: 'Publish a static ' + kind + '. ' + protectedDescription,
+        inputSchema: z.strictObject({
+          path: z.string().min(1),
+          subdomain: subdomainArgument,
+          access: mcpAccess,
+        }),
+        outputSchema: siteOutput,
+      },
+      async (input) => {
+        try {
+          validateAccess(input.access);
+          return await publishSiteInput({ ...input, kind }, undefined, deps);
         } catch (error) {
           return errorResult(error);
         }

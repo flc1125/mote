@@ -7,13 +7,21 @@ description: Publish Markdown, standalone HTML or a static build with Mote, or u
 
 只在用户要求上线、生成分享链接或更新已有站点时发布。仅要求改稿、构建、配置工具或本地预览时，不要上传。使用用户指定或已配置的 Mote 实例和官方 CLI 或 MCP，保留自托管设置，不自行实现上传逻辑。
 
-发布前确认内容适合公开分享。**持有链接即可访问**，Site 中的 JavaScript 会按原样运行。不要发布凭据、企业机密或未经检查的项目目录。检查构建产物中是否含配置、调试文件、私有数据或多余文件。
+发布前确认内容适合公开分享。**默认持有链接即可访问**，Site 中的 JavaScript 会按原样运行。不要发布凭据、企业机密或未经检查的项目目录。检查构建产物中是否含配置、调试文件、私有数据或多余文件。
 
 ## 选择发布入口
 
 - 已连接 MCP 时查看可用工具。远程 MCP 只接收文本，启用 Site 的实例才提供 `publish_html`。本地文件和目录用能读取该路径的本地 MCP 或 CLI。
 - `mote-cli` 从 0.9.0 起支持 Site 和本地 MCP。版本不明时，用 `mote --version` 和 `mote --help` 检查。旧版缺少 `--site` 时仍可发布 Markdown。遇到 HTML 或目录，改用同实例的 Site 工具或提示升级，避免当成 Markdown 上传。
 - 配置本地 MCP 时，客户端启动命令为 `mote`，参数为 `["mcp"]`。`mote mcp` 会等待 stdio 请求，直接发布文件时用下表中的 CLI 命令。CLI 和本地 MCP 共用登录与配置，远程 MCP 由客户端单独授权。详见 [MCP 指南](https://github.com/flc1125/mote/blob/main/docs/mcp.md)。
+
+## 密码与分享有效期
+
+- 用户要求设密或限制期限时，先确认 CLI 帮助支持相应选项，或 MCP 提供对应的 `_with_access` 工具。缺失、失败或回执不明确就停止，不能去掉限制改发公开链接。
+- 新建文档和站点都可以只限时、只设密或同时设置。时区或具体截止时间不明确时先确认。不要把读者验证后记住的 24 小时当作分享有效期。
+- 默认避免让密码进入对话。可用 `mote report.md --lock-until-set --expires-in 7d --json`，或用 `publish_markdown_with_access` 在原创建参数中加入 `"access": {"passwordMode":"pending","expiresIn":"7d"}`。未要求期限时省略期限字段。告诉用户内容暂不可读，需本人在后台设密。
+- 仅限时使用 `none` 配合 `expiresIn` 或 `expiresAt`。仅在用户明确允许对话保留密码时使用 `generate` 并单独交付一次生成值。不要在 MCP 传入自选密码，不把密码写进参数、日志或链接。
+- 核对 `access.mode` 和 `access.expiresAt` 后说明实际访问条件。更新站点保留当前权限。已有链接的设密、取消密码、续期和撤销会话由本人在后台操作。
 
 ## 按内容选择工具
 

@@ -1,3 +1,4 @@
+import { activation, type PreparedAccess } from './access.js';
 import { documentTombstone, type CatalogDatabase, type Layout } from './catalog.js';
 
 export function documentRoot(layout: Layout, id: string): string {
@@ -62,7 +63,13 @@ export async function reserveDocument(
   return true;
 }
 
-export async function activateDocument(db: CatalogDatabase, operationId: string, spaceId: string) {
+export async function activateDocument(
+  db: CatalogDatabase,
+  operationId: string,
+  spaceId: string,
+  access?: PreparedAccess,
+) {
+  const { writes, receipt } = activation(db, operationId, access);
   // Make visibility the final step. An ignored audit update cannot expose a bundle.
   const [audit, publication] = await db.batch([
     db
@@ -79,9 +86,11 @@ export async function activateDocument(db: CatalogDatabase, operationId: string,
       AND id IN (SELECT publication_id FROM operations WHERE operation_id = ? AND result = 'committed')`,
       )
       .bind(operationId, spaceId, operationId),
+    ...writes,
   ]);
   if (publication?.meta.changes !== 1 || audit?.meta.changes !== 1)
     throw new Error('Commit failed');
+  return receipt;
 }
 
 /** An acknowledgement can be lost after the D1 transaction commits. Never repeat writes. */

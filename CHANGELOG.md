@@ -8,10 +8,14 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Added
 
+- Protect individual Markdown documents and Sites with a password, an expiration time or both. Set access when publishing from the CLI or MCP, or change existing links in Admin. Site updates, aliases and previews retain the same restrictions.
+
 - Give a Site a memorable address such as `weekly.mote.pub`. On instances with custom subdomains enabled, create one with `mote ./dist --subdomain weekly` or the `subdomain` argument in a Site MCP tool. The owner can also name an existing Site in Admin without uploading it again.
 - Both addresses serve the current version directly and follow updates, rollbacks and access changes. Keep using `siteId` for updates. The original `url` stays stable and `customUrl` is the preferred share link when present.
 
 ### Upgrade notes
+
+- Access writes default to off. Apply migration 0006 and upgrade every reader and cleanup path before enabling protected publishing. See [Publication access](docs/deployment.md#publication-access).
 
 - Custom subdomains are opt-in. Apply catalog migration 0005 and upgrade the Site, API and Admin Workers before enabling writes. See the [rollout guide](docs/deployment.md#site-subdomains).
 

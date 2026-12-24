@@ -33,6 +33,10 @@ export async function searchPublications(
   { spaceId, siteDomain, aliases }: Pick<Owner, 'siteDomain' | 'spaceId' | 'aliases'>,
   filters: Input,
 ) {
+  const migrated = !!(await db
+    .prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='reader_sessions'")
+    .first());
+  const now = Date.now();
   const viewer = 'https://' + siteDomain;
   const { kind = 'all', q = '', state = 'all', archived = false, favorite = false } = filters;
   if (
@@ -40,7 +44,9 @@ export async function searchPublications(
     typeof q !== 'string' ||
     q.length > 2048 ||
     typeof state !== 'string' ||
-    !['all', 'active', 'disabled', 'deleting'].includes(state) ||
+    !['all', 'active', 'disabled', 'deleting', 'expired', 'link', 'password', 'pending'].includes(
+      state,
+    ) ||
     typeof archived !== 'boolean' ||
     typeof favorite !== 'boolean'
   )
@@ -61,7 +67,21 @@ export async function searchPublications(
     args.push(Number(archived));
   }
   if (favorite) terms.push('p.favorite=1');
-  if (state !== 'all') {
+  if (['link', 'password', 'pending'].includes(state)) {
+    if (migrated) {
+      terms.push('p.access_mode=?');
+      args.push(state);
+    } else if (state !== 'link') terms.push('0');
+  } else if (state === 'expired') {
+    if (migrated) {
+      terms.push('p.expires_at<=?');
+      args.push(now);
+    } else terms.push('0');
+  } else if (state !== 'all') {
+    if (state === 'active' && migrated) {
+      terms.push("p.access_mode<>'pending' AND (p.expires_at IS NULL OR p.expires_at>?)");
+      args.push(now);
+    }
     terms.push('p.state=?');
     args.push(state);
   }
@@ -111,6 +131,7 @@ export async function searchPublications(
   const { results } = await db
     .prepare(
       `SELECT p.id AS rowId,p.kind,d.version,d.file_count AS fileCount,p.public_id AS id,p.title,p.filename,p.display_name AS displayName,p.note,
+    ${migrated ? 'p.access_mode AS accessMode,p.expires_at AS expiresAt,' : ''}
     p.bytes,p.created_at AS createdAt,p.updated_at AS updatedAt,p.favorite,p.archived,p.state,p.revision,
     ${aliases.readable ? 'a.hostname' : 'NULL'} AS aliasHost,j.id AS jobId,j.state AS jobState,j.attempts
     FROM publications p
@@ -123,6 +144,7 @@ export async function searchPublications(
     )
     .bind(...args, pageSize + 1)
     .all<{
+      expiresAt?: number | null;
       rowId: number;
       aliasHost: string | null;
       kind: 'site' | 'document';
@@ -142,6 +164,7 @@ export async function searchPublications(
       throw new Error('Bad catalog entry');
     return {
       ...item,
+      ...(migrated ? { expired: item.expiresAt != null && item.expiresAt <= now } : {}),
       ...aliasFields(aliasHost, siteDomain, aliases.reserved),
       url: item.kind === 'site' ? 'https://' + item.id + '.' + siteDomain : viewer + '/' + item.id,
       favorite: Boolean(item.favorite),

@@ -34,7 +34,7 @@
 
 - 🔒 **Immutable Markdown** — each publish creates a new URL for the document and its uploaded images
 - 🌐 **Static sites** — on enabled instances, publish HTML, CSS, JavaScript and assets to a random subdomain and update it in place
-- 🔑 **Capability URL** — anyone with the URL can read it; a 94-bit random document ID resists guessing, and pages request no indexing
+- 🔑 **Sharing controls** — anyone with a link can read by default. On enabled instances, set a [password or expiration](docs/cli.md#passwords-and-expiration) for individual Markdown documents and Sites
 - 🖼️ **Local images** — referenced images are uploaded automatically, deduplicated, and served from opaque URLs
 - ⚡ **Server rendering** — Markdown runs on Workers and R2 alone. Managed publishing adds a D1 catalog.
 - 🤖 **Agent-ready** — CLI `--json` output, plus remote and local MCP servers
@@ -84,7 +84,7 @@ Point your agent at the remote MCP endpoint — on Access-enabled instances it a
 }
 ```
 
-For local files and directories, configure the MCP client with `"command": "mote"` and `"args": ["mcp"]`. The [MCP guide](docs/mcp.md) covers all five local tools and the remote text tools.
+For local files and directories, configure the MCP client with `"command": "mote"` and `"args": ["mcp"]`. The [MCP guide](docs/mcp.md) covers local tools and the remote text tools.
 
 ### Skill
 

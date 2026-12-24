@@ -7,6 +7,8 @@ import packageJson from '../package.json' with { type: 'json' };
 import { isSiteId, siteAlias } from '@mote/core';
 import { buildBundle } from './bundle.js';
 import { buildSiteBundle } from './site-bundle.js';
+import { promptPassword, readPasswordLine } from './password.js';
+import type { PublicationAccess, PublishResponse, SitePublishResult } from './client.js';
 import { publishBundle, publishSite } from './client.js';
 import { DEFAULT_API_URL, resolveConfig } from './config.js';
 import { CliError } from './errors.js';
@@ -42,6 +44,7 @@ export interface RunDeps {
   openBrowser?: typeof openBrowser;
   copyLink?: typeof copyLink;
   input?: LoginInput;
+  passwordInput?: AsyncIterable<Uint8Array>;
   loginImpl?: typeof login;
   startMcp?: () => Promise<void>;
 }
@@ -66,6 +69,12 @@ Options:
   --json                      Machine-readable output (document or site)
   --site <site-id>            Replace an existing site with this HTML file or directory
   --subdomain <name>          Request a subdomain for a new site (exclusive with --site)
+  --password                  Prompt privately twice for a new publication
+  --password-stdin            Read one password line from redirected stdin
+  --generate-password         Generate and show a password once (interactive terminal only)
+  --lock-until-set            Block access until a password is set in Admin
+  --expires-in <duration>     Expire after e.g. 30m, 24h or 7d
+  --expires-at <timestamp>    Expire at an RFC 3339 time with offset or Z
   --no-assets                 Do not upload local images (Markdown only)
   --verbose                   Show progress even when stderr is redirected
   -h, --help                  Show this help
@@ -103,6 +112,16 @@ export function formatBytes(bytes: number): string {
   return `${value.toFixed(1)} ${unit}`;
 }
 
+function accessSummary({ access, generatedPassword }: PublishResponse | SitePublishResult) {
+  if (!access) return '';
+  return (
+    '\nAccess: ' +
+    (access.mode === 'pending' ? 'locked until set in Admin' : access.mode) +
+    '\nExpires: ' +
+    (access.expiresAt ?? 'never') +
+    (generatedPassword ? '\nPassword (shown once): ' + terminalText(generatedPassword) : '')
+  );
+}
 function extractPublishInput(positionals: string[]): string {
   const [first, second, ...rest] = positionals;
   if (first === 'publish') {
@@ -120,6 +139,10 @@ function extractPublishInput(positionals: string[]): string {
 export async function run(argv: string[], io: CliIO, deps: RunDeps = {}): Promise<number> {
   const env = deps.env ?? process.env;
   try {
+    if (
+      argv.some((v) => /^--(?:password|password-stdin|generate-password|lock-until-set)=/.test(v))
+    )
+      throw new CliError('Never pass a password on the command line');
     const { values, positionals } = parseArgs({
       args: argv,
       allowPositionals: true,
@@ -134,6 +157,12 @@ export async function run(argv: string[], io: CliIO, deps: RunDeps = {}): Promis
         offline: { type: 'boolean', default: false },
         json: { type: 'boolean', default: false },
         verbose: { type: 'boolean', default: false },
+        password: { type: 'boolean', multiple: true },
+        'password-stdin': { type: 'boolean', multiple: true },
+        'generate-password': { type: 'boolean', multiple: true },
+        'lock-until-set': { type: 'boolean', multiple: true },
+        'expires-at': { type: 'string', multiple: true },
+        'expires-in': { type: 'string', multiple: true },
         site: { type: 'string', multiple: true },
         subdomain: { type: 'string', multiple: true },
         'no-assets': { type: 'boolean', default: false },
@@ -187,6 +216,30 @@ export async function run(argv: string[], io: CliIO, deps: RunDeps = {}): Promis
         positionals[0] === 'login')
     )
       throw new CliError('--site requires one valid site ID and a publish command');
+    const methods = [
+      values.password,
+      values['password-stdin'],
+      values['generate-password'],
+      values['lock-until-set'],
+    ]
+      .flat()
+      .filter(Boolean);
+    const times = [...(values['expires-at'] ?? []), ...(values['expires-in'] ?? [])];
+    const protect = methods.length + times.length > 0;
+    if (
+      protect &&
+      (methods.length > 1 ||
+        times.length > 1 ||
+        siteId !== undefined ||
+        ['login', 'auth'].includes(positionals[0] ?? ''))
+    )
+      throw new CliError(
+        'Choose one password mode and one expiration option on creation only. Use Admin for existing links.',
+      );
+    if (values['generate-password'] && (values.json || !io.stdoutIsTTY))
+      throw new CliError(
+        'Generated passwords require an interactive terminal. Use --lock-until-set instead.',
+      );
     const json = values.json;
     const verbose = values.verbose && !json;
 
@@ -352,7 +405,31 @@ export async function run(argv: string[], io: CliIO, deps: RunDeps = {}): Promis
     };
 
     progress(`Scanning ${terminalText(file)}…`);
+    const access: PublicationAccess | undefined = protect
+      ? {
+          passwordMode:
+            values.password || values['password-stdin']
+              ? 'provided'
+              : values['generate-password']
+                ? 'generate'
+                : values['lock-until-set']
+                  ? 'pending'
+                  : 'none',
+          expiresIn: values['expires-in']?.[0],
+          expiresAt: values['expires-at']?.[0],
+        }
+      : undefined;
+    if (values['password-stdin'] && !deps.passwordInput && process.stdin.isTTY)
+      throw new CliError('Redirect stdin or use --password');
+    if (values.password && !io.stderrIsTTY)
+      throw new CliError('Use --password-stdin with redirected input');
+    const password = values.password
+      ? await promptPassword(deps.input ?? process.stdin, io.stderr)
+      : values['password-stdin']
+        ? await readPasswordLine(deps.passwordInput ?? process.stdin)
+        : undefined;
     const options = {
+      ...(access ? { access, password } : {}),
       apiUrl: config.apiUrl,
       headers: auth.headers,
       authMode: auth.mode,
@@ -383,7 +460,8 @@ export async function run(argv: string[], io: CliIO, deps: RunDeps = {}): Promis
             '\nVersion: ' +
             result.version +
             '\nDeployment: ' +
-            result.deploymentId,
+            result.deploymentId +
+            accessSummary(result),
         );
       return 0;
     }
@@ -405,9 +483,9 @@ export async function run(argv: string[], io: CliIO, deps: RunDeps = {}): Promis
     const result = await publishBundle(options, bundle);
 
     if (json) {
-      io.stdout(JSON.stringify({ id: result.id, url: result.url }));
+      io.stdout(JSON.stringify(result));
     } else {
-      io.stdout(`Published:\n${result.url}`);
+      io.stdout(`Published:\n${result.url}${accessSummary(result)}`);
     }
     return 0;
   } catch (error) {

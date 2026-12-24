@@ -35,7 +35,41 @@ export async function changeAccess(
     delete: { from: ['active', 'disabled'], to: 'deleting' },
   };
   const { from, to } = transitions[action];
-  const result = await mutatePublication(db, target, action, from, 'state=?', [to]);
+  const migrated =
+    action !== 'restore' &&
+    (await db
+      .prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='reader_sessions'")
+      .first());
+  const remove = action === 'delete';
+  const result = await mutatePublication(
+    db,
+    target,
+    action,
+    from,
+    'state=?' +
+      (migrated
+        ? ',access_revision=access_revision+1' +
+          (remove ? ",access_mode='link',expires_at=NULL" : '')
+        : ''),
+    [to],
+    undefined,
+    migrated
+      ? (op) =>
+          [
+            'reader_sessions',
+            'reader_challenges',
+            ...(remove ? ['publication_passwords'] : []),
+          ].map((table) =>
+            db
+              .prepare(
+                'DELETE FROM ' +
+                  table +
+                  ' WHERE publication_id=(SELECT publication_id FROM operations WHERE operation_id=?)',
+              )
+              .bind(op),
+          )
+      : undefined,
+  );
   if (!result) return null;
   return { revision: result.revision, ...(result.jobId ? { jobId: result.jobId } : {}) };
 }

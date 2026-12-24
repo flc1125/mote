@@ -3,6 +3,7 @@ import { writeFile } from 'node:fs/promises';
 import { dirname, join, relative } from 'node:path';
 import {
   aliasVars,
+  accessVars,
   expectedConfig,
   root,
   targetFor,
@@ -42,6 +43,10 @@ export function publishingPlan(
   assert(typeof siteEnabled === 'boolean', 'Explicit Site switch required');
   assert(!storage.sites || siteEnabled, 'Enable the Site Worker before the Site API');
   assert(!siteEnabled || adminMode === 'managed', 'Reserve managed Admin before the wildcard');
+  assert(
+    !storage.accessWrites || adminMode === 'managed',
+    'Publication access requires managed Admin',
+  );
   const viewer = expectedConfig('viewer', environment, { ...target, storage });
   if (storage.viewer === 'r2') {
     assert(adminMode === 'off', 'Admin requires a catalog');
@@ -93,6 +98,7 @@ export function publishingPlan(
       ...admin,
       vars: {
         ...admin.vars,
+        ...accessVars(storage),
         MOTE_ACCESS_ISSUER: targets.issuer,
         MOTE_ACCESS_AUD: adminAud,
         MOTE_ACCESS_HOSTNAME: 'admin.' + target.hostname,

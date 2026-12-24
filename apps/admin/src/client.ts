@@ -89,6 +89,9 @@ const size = (n) =>
       ? (n / 1024).toFixed(1) + ' KB'
       : (n / 1048576).toFixed(1) + ' MB';
 const pad = (n) => String(n).padStart(2, '0');
+function accessLabel(item) {
+  return ({link:'凭链接',pending:'待设密',password:'密码保护'})[item.accessMode] || '凭链接';
+}
 function row(item) {
   const el = node('article', 'row');
   const title = node('div', 'title');
@@ -98,9 +101,10 @@ function row(item) {
   const site = item.kind === 'site';
   const share = item.customUrl || item.url;
   const label = item.displayName || item.title || item.filename || item.id;
-  const link = node(item.state === 'active' ? 'a' : 'strong', '', label);
+  const readable = item.state === 'active' && !item.expired && item.accessMode !== 'pending';
+  const link = node(readable ? 'a' : 'strong', '', label);
   link.title = label;
-  if (item.state === 'active') {
+  if (readable) {
     link.href = share;
     link.target = '_blank';
     link.rel = 'noopener noreferrer';
@@ -115,6 +119,7 @@ function row(item) {
         share.slice(8),
     ),
   );
+  if (item.expiresAt) info.append(node('small', 'muted', (item.expired?'已到期 · ':'截止 ') + new Date(item.expiresAt).toLocaleString() + ' · ' + accessLabel(item)));
   title.append(doc, info);
   const d = new Date(item.updatedAt);
   const date = node(
@@ -128,7 +133,7 @@ function row(item) {
     'span',
     'state ' + item.state,
     {
-      active: '可访问',
+      active: item.expired ? '已到期' : item.accessMode && item.accessMode !== 'link' ? accessLabel(item) : '可访问',
       disabled: '已停用',
       deleting: item.jobState === 'failed' ? '清理失败' : '清理中',
     }[item.state],
@@ -406,6 +411,16 @@ function openDetails(item) {
   $('original').textContent = site ? item.displayName || item.id : item.title;
   $('address').textContent = item.customUrl || item.url;
   showDomains(item);
+  $('protection').open = false;
+  $('policyLabel').textContent = accessLabel(item) + (item.expired ? ' · 已到期' : '') + (item.state === 'disabled' ? ' · 已停用' : '');
+  $('deadline').textContent = (item.expiresAt ? '截止 ' + new Date(item.expiresAt).toLocaleString() : '长期有效') + '。验证后记住 24 小时，分享提前到期时同时失效。';
+  $('setExpiry').textContent = item.expired ? '续期' : '设置有效期';
+  $('clearExpiry').hidden = !item.expiresAt;
+  $('revoke').hidden = item.accessMode !== 'password';
+  $('unprotect').hidden = item.accessMode === 'link';
+  $('until').value = $('newPassword').value = $('repeatPassword').value = '';
+  $('duration').value = '7d';
+  $('until').hidden = true;
   $('file').textContent =
     item.state === 'deleting'
       ? ''
@@ -534,7 +549,9 @@ async function change(item, action, fields, message) {
   dialog.inert = true;
   try {
     const versionAction = ['rollback', 'delete-version', 'retry-version'].includes(action);
-    const result = action === 'subdomain'
+    const result = action === 'policy'
+      ? await api('publications/access', {kind:item.kind,id:item.id,revision:item.revision,...fields})
+      : action === 'subdomain'
       ? await api('sites/subdomain', {id: item.id, revision: item.revision, ...fields})
       : versionAction
       ? await api('sites/' + action, { siteId: item.id, revision: item.revision, ...fields })
@@ -544,6 +561,7 @@ async function change(item, action, fields, message) {
           action,
           ...fields,
         });
+    if (result.generatedPassword) window.prompt('密码已保存，仅显示这一次。请单独复制并妥善保管。', result.generatedPassword);
     if (dialog.open) dialog.close();
     feedback(
       result.pending
@@ -567,6 +585,30 @@ async function change(item, action, fields, message) {
     dialog.removeAttribute('aria-busy');
   }
 }
+dialog.addEventListener('close', () => { $('newPassword').value = $('repeatPassword').value = ''; });
+function policy(action, message, fields = {}) {
+  if (busy || !window.confirm(message + (editing.state === 'disabled' ? ' 当前链接仍会保持停用。' : ''))) return;
+  return change(editing, 'policy', {action, ...fields}, '访问权限已更新');
+}
+$('setPassword').onclick = () => {
+  const password = $('newPassword').value;
+  if (!password.trim() || password !== $('repeatPassword').value || new TextEncoder().encode(password).length > 256)
+    return $('issue').textContent = '请确认两次密码相同，非空且不超过 256 字节。';
+  policy('password', '保存密码并撤销已有会话？', {password});
+};
+$('generate').onclick = () => policy('generate','生成新密码并撤销已有会话？新密码仅显示一次。');
+$('revoke').onclick = () => policy('revoke','撤销全部会话？读者可以使用当前密码重新验证。');
+$('unprotect').onclick = () => policy('remove-password','移除密码后，在有效期内任何持有链接的人都可以访问。确认继续？');
+$('duration').onchange = () => { $('until').hidden = $('duration').value !== 'custom'; };
+$('setExpiry').onclick = () => {
+  const duration = $('duration').value;
+  const date = new Date(duration === 'custom' ? $('until').value : Date.now() + ({'1h':1,'24h':24,'7d':168})[duration]*3600000);
+  if (!(date.getTime() > Date.now())) return $('issue').textContent = '请选择将来的时间。';
+  const label = date.toLocaleString(undefined,{dateStyle:'medium',timeStyle:'long'});
+  policy('expiry','分享将在 ' + label + ' 到期。原链接持有者可按现有权限访问，确认保存？',
+    duration === 'custom' ? {expiresAt:date.toISOString()} : {expiresIn:duration});
+};
+$('clearExpiry').onclick = () => policy('clear-expiry','取消期限后，原链接持有者可按现有权限长期访问。确认取消？');
 $('confirmId').oninput = () => {
   $('confirm').disabled = $('confirmId').value !== editing.id;
 };
@@ -595,7 +637,7 @@ $('archive').onclick = () =>
 $('access').onclick = () =>
   editing.state === 'active'
     ? confirmChange('disable')
-    : change(editing, 'restore', {}, '原链接已恢复');
+    : change(editing, 'restore', {}, editing.expired ? '已恢复，分享已到期，请续期' : editing.accessMode === 'pending' ? '已恢复，请先设置密码' : '原链接已恢复');
 $('remove').onclick = () => confirmChange('delete');
 const removed = () => (editing.kind === 'site' ? '站点已删除' : '文档已删除');
 $('confirm').onclick = () => {

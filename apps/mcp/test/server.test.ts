@@ -47,15 +47,20 @@ const okDeps: McpDeps = {
 };
 
 describe('MCP server (protocol level)', () => {
-  it('lists only the five publishing tools', async () => {
+  it('lists public and protected creation tools', async () => {
     const client = await connect(okDeps);
     const { tools } = await client.listTools();
     expect(tools.map((tool) => tool.name).sort()).toEqual([
       'publish_html',
       'publish_html_file',
+      'publish_html_file_with_access',
+      'publish_html_with_access',
       'publish_markdown',
       'publish_markdown_file',
+      'publish_markdown_file_with_access',
+      'publish_markdown_with_access',
       'publish_site',
+      'publish_site_with_access',
     ]);
   });
 

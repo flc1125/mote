@@ -3,7 +3,13 @@ import { ICON_SVG, TOKENS_CSS, BASE_CSS } from '@mote/theme';
 import { styles } from './style.js';
 import { client } from './client.js';
 
-export function page(nonce: string, csrf: string, writable: boolean, aliases: AliasPolicy) {
+export function page(
+  nonce: string,
+  csrf: string,
+  writable: boolean,
+  aliases: AliasPolicy,
+  accessWritable = false,
+) {
   return `<!doctype html>
 <html lang="zh-CN"><head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
@@ -31,7 +37,7 @@ export function page(nonce: string, csrf: string, writable: boolean, aliases: Al
   <div class="toolbar">
     <nav class="tabs" aria-label="发布范围"><button data-tab="all" aria-pressed="true">全部</button><button data-tab="favorite" aria-pressed="false">已收藏</button><button data-tab="archived" aria-pressed="false">已归档</button></nav>
     <div class="inline"><label class="filter"><select id="kind" aria-label="内容类型"><option value="all">全部类型</option><option value="document">Markdown</option><option value="site">Site</option></select>${icon('down', 15)}</label>
-    <label class="filter"><select id="state" aria-label="访问状态"><option value="all">全部状态</option><option value="active">可访问</option><option value="disabled">已停用</option><option value="deleting">清理中</option></select>${icon('down', 15)}</label></div>
+    <label class="filter"><select id="state" aria-label="访问状态"><option value="all">全部状态</option><option value="active">可访问</option><option value="link">凭链接</option><option value="password">密码保护</option><option value="pending">待设密</option><option value="expired">已到期</option><option value="disabled">已停用</option><option value="deleting">清理中</option></select>${icon('down', 15)}</label></div>
   </div>
   <section class="list" aria-label="发布列表">
     <div class="thead" aria-hidden="true"><span>名称与链接</span><span>更新时间</span><span class="bytes">大小</span><span>访问状态</span><span class="end">操作</span></div>
@@ -43,6 +49,19 @@ export function page(nonce: string, csrf: string, writable: boolean, aliases: Al
   <div class="between"><h2 id="heading">管理文档</h2><button id="close" class="action" aria-label="关闭">${icon('close', 18)}</button></div>
   <p id="original"></p><p class="muted" id="file"></p><p class="address" id="address"></p>
   <section id="editor">
+    <details id="protection">
+      <summary>访问权限 · <span id="policyLabel"></span></summary>
+      <p id="deadline" class="muted"></p>
+      <section id="policyControls" ${accessWritable ? '' : 'hidden'}>
+        <label>新访问密码<input type="password" id="newPassword" autocomplete="new-password" maxlength="256"></label>
+        <label>再次输入<input type="password" id="repeatPassword" autocomplete="new-password" maxlength="256"></label>
+        <div class="controls inline"><button class="btn primary" id="setPassword">保存密码</button><button class="btn" id="generate">生成随机密码</button></div>
+        <div class="controls inline"><button class="btn" id="revoke">撤销全部会话</button><button class="danger" id="unprotect">改为凭链接访问</button></div>
+        <label>分享有效期 <select id="duration"><option value="1h">1 小时</option><option value="24h">24 小时</option><option value="7d" selected>7 天</option><option value="custom">指定时间</option></select></label>
+        <input type="datetime-local" id="until" aria-label="本地截止时间" hidden>
+        <div class="controls inline"><button class="btn" id="setExpiry">设置有效期</button><button class="danger" id="clearExpiry">取消期限</button></div>
+      </section>
+    </details>
     <details id="domains" hidden>
       <summary>站点地址</summary>
       <div id="siteLinks"></div>

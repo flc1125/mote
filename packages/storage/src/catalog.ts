@@ -1,3 +1,4 @@
+import { readerPolicy, type ReaderPolicy } from './access.js';
 import { sha256Hex } from '@mote/core';
 
 // Keep the capability itself out of completed deletions, while still reserving its ID.
@@ -39,22 +40,25 @@ export async function latestSiteChange(db: CatalogDatabase): Promise<number> {
 }
 
 export type Layout = 'legacy' | 'managed';
-type Lookup = { status: 'active'; layout: Layout } | { status: 'missing' } | { status: 'hidden' };
+type Lookup =
+  | { status: 'active'; layout: Layout; policy?: ReaderPolicy }
+  | { status: 'missing' }
+  | { status: 'hidden' };
 
 export function createCatalog(db: Pick<CatalogDatabase, 'prepare'>) {
   return {
     async lookupPublication(kind: 'document' | 'site', id: string): Promise<Lookup> {
       const row = await db
         .prepare(
-          `SELECT state, layout FROM publications WHERE kind = ? AND public_id IN (?,?)
+          `SELECT * FROM publications WHERE kind = ? AND public_id IN (?,?)
           ORDER BY state='deleted' DESC LIMIT 1`,
         )
         .bind(kind, id, await capabilityTombstone(id))
-        .first<{ state: string; layout: Layout }>();
+        .first<ReaderPolicy & { state: string; layout: Layout }>();
       if (row === null) return { status: 'missing' };
       if (row.state !== 'active') return { status: 'hidden' };
       if (row.layout !== 'legacy' && row.layout !== 'managed') throw new Error('Unknown layout');
-      return { status: 'active', layout: row.layout };
+      return { status: 'active', layout: row.layout, ...readerPolicy(row) };
     },
   };
 }

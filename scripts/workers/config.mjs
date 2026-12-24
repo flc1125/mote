@@ -58,6 +58,16 @@ export function aliasVars(storage) {
       : {}),
   };
 }
+export function accessVars(storage) {
+  const writes = storage.accessWrites ?? false;
+  assert(typeof writes === 'boolean', 'Explicit publication access switch required');
+  assert(
+    !writes || (storage.api === 'managed' && storage.viewer === 'managed'),
+    'Publication access requires managed storage',
+  );
+  return writes ? { MOTE_ACCESS_WRITES: 'enabled' } : {};
+}
+
 export function expectedConfig(component, environment, target = targetFor(environment)) {
   assert(['api', 'viewer'].includes(component), 'Only formal api/viewer Workers are allowed');
   assert(!Object.hasOwn(target, 'previous'), 'Alternate Worker hosts are disabled');
@@ -89,6 +99,7 @@ export function expectedConfig(component, environment, target = targetFor(enviro
       'Sites require managed storage',
     );
   }
+  const access = accessVars(storage);
   const mode = storage[component];
   const useCatalog = mode !== 'r2';
   if (useCatalog) {
@@ -132,6 +143,7 @@ export function expectedConfig(component, environment, target = targetFor(enviro
             MOTE_STORAGE_MODE: mode,
             ...(storage.sites ? { MOTE_SITE_DOMAIN: target.hostname } : {}),
             ...aliasVars(storage),
+            ...access,
             VIEWER_BASE_URL: `https://${target.hostname}`,
             MOTE_AUTH_MODE: 'cloudflare-access',
             MOTE_ACCESS_ISSUER: targets.issuer,
