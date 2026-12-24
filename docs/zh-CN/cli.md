@@ -2,7 +2,7 @@
 
 [English](../cli.md)
 
-`mote` CLI 将本地 Markdown 文件发布到 Mote 实例，并输出文档 URL。使用当前源码构建的 CLI 还可以在已启用 Site 的实例上发布[静态站点](#静态站点)。
+使用 `mote` 发布 Markdown 文档或[静态站点](#静态站点)并获取网址。同一个 npm 包也包含[本地 MCP 服务](../mcp.md#local-mcp-stdio)。
 
 OAuth/service 鉴权需要启用 Access 的部署。配置、凭据安全存储与模式选择见[鉴权指南](authentication.md)，各版本升级说明见 [Changelog（英文）](../../CHANGELOG.md)。
 
@@ -35,6 +35,10 @@ cd apps/cli && npm install -g .
 ```bash
 mote --help
 ```
+
+## 本地 MCP 服务
+
+先在终端运行 `mote login`。在 MCP 客户端里将命令设为 `mote`，参数设为 `["mcp"]`。服务通过 stdio 通信，复用 CLI 的配置和登录凭据。需要覆盖配置时，在客户端设置环境变量。运行 `mote mcp --help` 查看用法。发布名为 `mcp` 的目录时，请使用 `mote ./mcp` 或 `mote publish mcp`。
 
 ## 配置
 
@@ -186,7 +190,7 @@ URL=$(mote report.md --json | jq -r .url)
 
 ## 静态站点
 
-需要使用当前源码构建的 CLI，并连接已启用 Site 发布的管理模式实例。省略 `--site` 会新建随机子域名的站点，初始版本为 1。保存首次发布返回的 `siteId`，下次通过 `--site` 指定它即可保留原链接。
+请连接已启用 Site 发布的管理模式实例。省略 `--site` 会新建随机子域名的站点，初始版本为 1。保存首次发布返回的 `siteId`，下次通过 `--site` 指定它即可保留原链接。
 
 ```bash
 mote report.html

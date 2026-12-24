@@ -43,6 +43,7 @@ export interface RunDeps {
   copyLink?: typeof copyLink;
   input?: LoginInput;
   loginImpl?: typeof login;
+  startMcp?: () => Promise<void>;
 }
 
 const USAGE = `mote — Publish Markdown documents and static sites.
@@ -52,6 +53,7 @@ Usage:
   mote publish <markdown-file> [options]
   mote <html-file> [options]        Publish one file as index.html
   mote <directory> [options]        Publish a directory with a root index.html
+  mote mcp                          Start the local MCP server over stdio
   mote login [--api <url>] [login options]
   mote auth login [--no-browser] [--client-id <id>] [--credential-store keyring|file]
   mote auth status [--offline] [--json]
@@ -138,12 +140,27 @@ export async function run(argv: string[], io: CliIO, deps: RunDeps = {}): Promis
       },
     });
 
+    const isMcp = positionals[0] === 'mcp';
     if (values.help) {
-      io.stdout(USAGE);
+      io.stdout(
+        isMcp
+          ? 'Usage: mote mcp\nStart the local MCP server over stdio. Run mote login separately or configure the environment.'
+          : USAGE,
+      );
       return 0;
     }
     if (values.version) {
       io.stdout(CLI_VERSION);
+      return 0;
+    }
+    if (isMcp) {
+      if (argv.length !== 1)
+        throw new CliError(
+          'usage: mote mcp (configure the instance and authentication via the environment or mote login)',
+        );
+      // The stdio server owns stdout and resolves credentials only when a tool runs.
+      if (deps.startMcp) await deps.startMcp();
+      else await import(new URL('./mcp.js', import.meta.url).href);
       return 0;
     }
 

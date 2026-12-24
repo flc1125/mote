@@ -7,6 +7,7 @@ import { dirname, join, resolve } from 'node:path';
 import { argv, execPath, platform } from 'node:process';
 import { parseArgs, promisify } from 'node:util';
 import { fileURLToPath } from 'node:url';
+import { verifyMcpCommand } from '../../mcp/scripts/verify-cli.mjs';
 
 const execFileAsync = promisify(execFile);
 const packageDir = resolve(dirname(fileURLToPath(import.meta.url)), '..');
@@ -77,6 +78,7 @@ try {
     throw new Error(`mote --version returned ${versionResult.stdout.trim()}`);
   }
   await execFileAsync(bin, ['--help']);
+  await verifyMcpCommand(bin, installDir, expectedVersion);
 
   const importCheck = join(installDir, 'check-import.mjs');
   await writeFile(
@@ -120,7 +122,7 @@ try {
   if ((await digest(tarballPath)) !== beforeDigest)
     throw new Error('Tarball changed during verification');
   log(
-    `Verified ${expectedName}@${expectedVersion}: CLI, JavaScript, and type entry points work; sha256=${beforeDigest}`,
+    `Verified ${expectedName}@${expectedVersion}: CLI, MCP stdio, JavaScript, and type entry points work; sha256=${beforeDigest}`,
   );
 } finally {
   await rm(temporaryDir, { recursive: true, force: true });

@@ -2,6 +2,7 @@ import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { z } from 'zod';
 
 import {
+  MCP_SERVER_INFO,
   PUBLISH_HTML_TOOL_NAME,
   PUBLISH_HTML_TOOL_DESCRIPTION,
   publishHtmlInputSchema,
@@ -21,9 +22,6 @@ import {
   type McpDeps,
 } from './tools.js';
 
-const SERVER_NAME = 'mote';
-const SERVER_VERSION = '0.0.0';
-
 function errorResult(error: unknown): {
   isError: true;
   content: { type: 'text'; text: string }[];
@@ -35,18 +33,15 @@ function errorResult(error: unknown): {
 }
 
 export function createMoteMcpServer(deps: McpDeps = realDeps): McpServer {
-  const server = new McpServer(
-    { name: SERVER_NAME, version: SERVER_VERSION },
-    {
-      instructions:
-        'Mote publishes Markdown as immutable, unguessable web pages. ' +
-        'Use publish_markdown for content you have in memory and ' +
-        'publish_markdown_file for local Markdown files (local images are ' +
-        'uploaded automatically). Use publish_html for HTML text, publish_html_file for a single file, ' +
-        'or publish_site for a complete static directory. Supply siteId only for an explicit whole-site update. ' +
-        'Return the URL to the user and keep it private.',
-    },
-  );
+  const server = new McpServer(MCP_SERVER_INFO, {
+    instructions:
+      'Mote publishes Markdown as immutable, unguessable web pages. ' +
+      'Use publish_markdown for content you have in memory and ' +
+      'publish_markdown_file for local Markdown files (local images are ' +
+      'uploaded automatically). Use publish_html for HTML text, publish_html_file for a single file, ' +
+      'or publish_site for a complete static directory. Supply siteId only for an explicit whole-site update. ' +
+      'Return the URL to the user and keep it private.',
+  });
 
   // Tool definition shared with the remote endpoint (@mote/protocol), see plan 002.
   server.registerTool(

@@ -6,6 +6,20 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [0.9.0] - 2026-12-24
+
+### Added
+
+- Publish one HTML file or a directory with a root `index.html` using `mote`. Use `--site <siteId>` to replace the complete snapshot at the same URL. The JSON result includes the site ID, deployment ID, URL and version.
+- Run the local MCP server with `mote mcp` from the same `mote-cli` installation. It shares the CLI login and offers five tools for Markdown, HTML and directories. The remote MCP endpoint also accepts HTML text on Site-enabled instances.
+- Manage links and Site versions in the owner library. Preview historical versions, roll back, or disable and restore a site together with its previews.
+
+### Upgrade notes
+
+- Set the local MCP client command to `mote` with arguments `["mcp"]`. Existing remote MCP connections keep their endpoint. To publish a directory named `mcp`, use `mote ./mcp` or `mote publish mcp`.
+- Review every file in a Site build before publishing. Site scripts run in the browser, and an update replaces all previous files at the live URL. Markdown publications retain their separate immutable URLs.
+- Self-hosted instances need managed storage and a configured Site Worker to enable Site publishing. Existing Markdown-only deployments can keep their current setup.
+
 ## [0.8.1] - 2026-12-09
 
 ### Fixed
@@ -216,7 +230,8 @@ Published manually to npm without a matching Git tag or GitHub Release; v0.1.1 i
 - **Docs** — architecture, publish protocol, security model, self-hosting guide, CLI and MCP references (English + 中文) ([initial commit](https://github.com/flc1125/mote/commit/214ded08ef6f19483e8cba460ba268e756fe49d5); no PR)
 - **Infrastructure** — Cloudflare Workers + R2 only; Workers Cache with per-version cache namespaces; runs on the free tier ([initial commit](https://github.com/flc1125/mote/commit/214ded08ef6f19483e8cba460ba268e756fe49d5); no PR)
 
-[Unreleased]: https://github.com/flc1125/mote/compare/v0.8.1...HEAD
+[Unreleased]: https://github.com/flc1125/mote/compare/v0.9.0...HEAD
+[0.9.0]: https://github.com/flc1125/mote/releases/tag/v0.9.0
 [0.8.1]: https://github.com/flc1125/mote/releases/tag/v0.8.1
 [0.8.0]: https://github.com/flc1125/mote/releases/tag/v0.8.0
 [0.7.0]: https://github.com/flc1125/mote/releases/tag/v0.7.0

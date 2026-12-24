@@ -84,7 +84,7 @@ https://mote.pub/7Vk3mQ9x2NFaP4Ls
 }
 ```
 
-[MCP 指南（英文）](docs/mcp.md)介绍了文本工具和本地 stdio 的文件、目录发布工具。
+发布本地文件或目录时，将 MCP 客户端的命令设为 `"command": "mote"`，参数设为 `"args": ["mcp"]`。五个本地工具和远程文本工具的用法见 [MCP 指南（英文）](docs/mcp.md)。
 
 ### Skill
 
@@ -98,12 +98,12 @@ Skill 通过驱动 CLI 或 MCP 工具完成发布——详见 [Skill 指南（�
 
 ## 🌐 静态站点
 
-使用[源码构建的 CLI](docs/zh-CN/cli.md)，配置已启用 Site 的实例。使用前请核对部署版本和远程 MCP 的工具列表。以下命令在仓库根目录执行。
+安装 [CLI](docs/zh-CN/cli.md) 并登录已启用 Site 的实例。首次发布构建目录后，用返回的站点 ID 更新同一网址。
 
 ```bash
-node apps/cli/dist/cli.js ./dist --json
+mote ./dist --json
 # 要替换该站点时，将上次返回的 siteId 赋给 SITE_ID。
-node apps/cli/dist/cli.js ./dist --site "$SITE_ID" --json
+mote ./dist --site "$SITE_ID" --json
 ```
 
 单个 HTML 文件会成为 `index.html`。如需本地资源，请发布根目录含 `index.html` 的完整构建目录。站点按原样运行脚本，分享前请检查文件。更新时固定链接不变，整包替换，入口和每个路径都计入限额。所有者可在后台管理链接、回滚版本。上传仍通过 CLI 或 MCP。

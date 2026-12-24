@@ -5,7 +5,7 @@ Local MCP reuses the CLI publishing pipeline. Remote MCP reuses the API Worker's
 
 |          | Remote MCP                                            | Local MCP (stdio)                                            |
 | -------- | ----------------------------------------------------- | ------------------------------------------------------------ |
-| Endpoint | `POST https://mote.pub/api/mcp`                       | `mote-mcp` process (stdio)                                   |
+| Endpoint | `POST https://mote.pub/api/mcp`                       | `mote mcp` process (stdio)                                   |
 | Markdown | `publish_markdown`                                    | `publish_markdown`, `publish_markdown_file`                  |
 | Site     | `publish_html` when enabled                           | `publish_html`, `publish_html_file`, `publish_site`          |
 | Auth     | OAuth for Access; static Bearer for token deployments | Mote CLI OAuth store, explicit service mode, or static token |
@@ -15,7 +15,7 @@ Production `mote.pub` uses Access. Client/platform verification is listed above;
 
 ## Publishing a site
 
-Check `tools/list` on the target instance. The remote API advertises `publish_html` only with managed storage and a matching Site domain. The local server built from this checkout registers all five tools. Its Site calls also require an enabled API. The client verification above covers the original Markdown workflow.
+Check `tools/list` on the target instance. The remote API advertises `publish_html` only with managed storage and a matching Site domain. The local server registers all five tools. Its Site calls also require an enabled API.
 
 | Tool                        | Input                       | Resulting snapshot                           |
 | --------------------------- | --------------------------- | -------------------------------------------- |
@@ -123,29 +123,27 @@ This reads the token from `MOTE_TOKEN` instead of writing the secret into `confi
 
 The local server additionally exposes `publish_markdown_file`, which runs the CLI's asset scanning chain (local images uploaded and deduplicated automatically).
 
-The local MCP server is a private workspace package; installing `mote-cli` does not install `mote-mcp`. Build it from source using Node.js 26 and the pnpm version pinned in the root `package.json`:
+Install the CLI with Node.js 20.19.0 or newer and sign in to the default instance from a terminal.
 
 ```bash
-git clone https://github.com/flc1125/mote.git
-cd mote
-pnpm install --frozen-lockfile
-pnpm --filter @mote/mcp build
+npm install -g mote-cli
+mote login
 ```
 
-Replace `<repo>` below with the absolute path to that checkout. Configure:
+Configure the client to launch `mote mcp`. If it cannot find `mote`, use the absolute path to that executable. The process waits for MCP input and reserves stdout for protocol messages.
 
 ```json
 {
   "mcpServers": {
     "mote": {
-      "command": "node",
-      "args": ["<repo>/apps/mcp/dist/mcp.js"]
+      "command": "mote",
+      "args": ["mcp"]
     }
   }
 }
 ```
 
-Use the same OS user and `XDG_CONFIG_HOME` as the Mote CLI. For OAuth:
+Use the same OS user and `XDG_CONFIG_HOME` as the Mote CLI. The command accepts no publishing flags. To select a self-hosted OAuth instance explicitly, follow these steps.
 
 1. Run `mote login --api https://mote.example.com --auth-mode oauth` interactively.
 2. Set `MOTE_API_URL=https://mote.example.com` and `MOTE_AUTH_MODE=oauth` in the stdio process environment.

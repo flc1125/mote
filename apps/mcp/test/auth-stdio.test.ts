@@ -18,7 +18,7 @@ const machine = {
   MOTE_SERVICE_CLIENT_SECRET: 'machine-secret',
 };
 const issuer = 'https://test.cloudflareaccess.com';
-let buildDir: string, dir: string, serverFile: string, cliFile: string;
+let buildDir: string, dir: string, cliFile: string;
 let store: CredentialStore;
 const closers: (() => Promise<void>)[] = [];
 const credential = (): OAuthCredential => ({
@@ -72,10 +72,10 @@ globalThis.fetch = async (input,init={})=>{
 
 beforeAll(async () => {
   buildDir = await mkdtemp(join(tmpdir(), 'mote-stdio-build-'));
-  serverFile = join(buildDir, 'server.mjs');
-  cliFile = join(buildDir, 'cli.mjs');
+  await writeFile(join(buildDir, 'package.json'), '{"type":"module"}');
+  cliFile = join(buildDir, 'cli.js');
   for (const [entry, outfile] of [
-    ['src/mcp.ts', serverFile],
+    ['src/mcp.ts', join(buildDir, 'mcp.js')],
     ['../cli/src/cli.ts', cliFile],
   ] as const) {
     await build({
@@ -124,7 +124,7 @@ async function connect(extra: Record<string, string> = {}) {
   const env = { XDG_CONFIG_HOME: dir, MOTE_API_URL: api, MOTE_TOKEN: 'legacy-secret', ...extra };
   const transport = new StdioClientTransport({
     command: process.execPath,
-    args: [serverFile],
+    args: [cliFile, 'mcp'],
     env,
     stderr: 'pipe',
   });

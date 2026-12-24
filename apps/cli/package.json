@@ -1,11 +1,13 @@
 {
   "name": "@mote/cli",
-  "version": "0.8.1",
+  "version": "0.9.0",
   "private": false,
   "type": "module",
-  "description": "Mote = Markdown in, URL out. Publish Markdown as immutable, unguessable web pages.",
+  "description": "Publish Markdown, HTML and static sites with the Mote CLI and local MCP server.",
   "keywords": [
     "markdown",
+    "html",
+    "static-site",
     "publish",
     "cli",
     "cloudflare-workers",
