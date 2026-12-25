@@ -8,8 +8,8 @@
 </p>
 
 <p align="center">
-  <strong>Markdown in, URL out.</strong><br>
-  将本地 Markdown 发布为可在浏览器阅读的网页，并返回难以猜测的 URL。
+  <strong>Files in, URL out.</strong><br>
+  发布一份 Markdown 快照，或在同一网址持续更新静态站点。
 </p>
 
 <p align="center">
@@ -64,7 +64,7 @@ https://mote.pub/7Vk3mQ9x2NFaP4Ls
 
 <sub>在线示例 → [包含图片、表格与代码的项目周报](https://mote.pub/MxNfTmvTNxMnrbkU) · [Markdown 源文件](docs/examples/weekly-report.md)</sub>
 
-打开返回的 URL 即可阅读页面。上方 URL 仅展示输出格式，每次发布都会生成新 ID。
+打开返回的 URL 即可阅读页面。上方 URL 仅展示输出格式，每次发布 Markdown 都会生成新 ID。
 
 需要选择实例或了解登录步骤？见[首次发布教程](docs/zh-CN/quick-start.md)。自有 Access 实例使用 `mote login --api https://mote.example.com --auth-mode oauth` 登录；实例选择和其他鉴权模式见[鉴权指南](docs/zh-CN/authentication.md)。
 
@@ -95,7 +95,7 @@ https://mote.pub/7Vk3mQ9x2NFaP4Ls
 npx skills add flc1125/mote
 ```
 
-Skill 通过驱动 CLI 或 MCP 工具完成发布——详见 [Skill 指南（英文）](docs/skill.md)。
+[Skill（英文）](docs/skill.md) 指导 Agent 使用已有的 CLI 或 MCP 工具。安装 Skill 不会同步升级 CLI 或 MCP。
 
 ## 🌐 静态站点
 
@@ -110,6 +110,14 @@ mote ./dist --site "$SITE_ID" --json
 ```
 
 单个 HTML 文件会成为 `index.html`。如需本地资源，请发布根目录含 `index.html` 的完整构建目录。站点按原样运行脚本，分享前请检查文件。更新时固定链接不变，整包替换，入口和每个路径都计入限额。所有者可在后台管理链接、回滚版本。上传仍通过 CLI 或 MCP。
+
+### 检查站点、预览改动与找回发布结果
+
+仓库源码可能领先于 [npm 正式版](CHANGELOG.md)。先用 `mote --help` 和 `mote site --help` 核对已安装的命令，使用 MCP 时查看服务端的 `tools/list`。草稿和结果追踪还需要实例支持。
+
+- **上传前**，用 `mote site check ./dist` 离线检查本地资源。可通过[项目关联](docs/zh-CN/cli.md#本地站点检查与项目关联)记住已有站点，更新时仍需明确指定目标。
+- **替换正式版本前**，通过[私有草稿](docs/zh-CN/cli.md#site-私有草稿)让本人预览新快照。草稿上线前，读者看到的仍是当前版本。
+- **提交后断线**，对已追踪的 Markdown 或 Site 上传[查询原操作](docs/zh-CN/cli.md#发布结果查询)。待核对列表为空不能证明失败，结果不明时不要重复提交。
 
 ## 📝 Markdown 支持
 
@@ -141,7 +149,7 @@ mote ./dist --site "$SITE_ID" --json
 
 1 MiB = 1,048,576 字节。Markdown 发布时，CLI 按内容去重后计算资产数量，远程图片不计入。文档包大小为 Markdown 与已上传图片的字节数之和，详见[精确限额](docs/protocol.md#大小与数量限额)。
 
-不支持上传 SVG 图片或直接嵌入 SVG；Mermaid 图表使用独立净化的静态生成 SVG。
+Markdown 不支持上传 SVG 图片或直接嵌入 SVG。Mermaid 图表使用单独净化的静态 SVG。
 
 ## 📚 文档
 
@@ -154,7 +162,7 @@ mote ./dist --site "$SITE_ID" --json
 - [迁移记录](docs/zh-CN/migrations.md) · [Changelog（英文）](CHANGELOG.md)
 - [贡献指南（英文）](CONTRIBUTING.md) · [漏洞报告政策](SECURITY.md#中文)
 
-> 生产 Worker 由 Cloudflare Workers Builds 随 `main` 部署。GitHub Actions 负责 CI 和稳定标签的 CLI/GitHub Release 发布，详见[部署操作手册](docs/zh-CN/deployment.md)。
+> Cloudflare Workers Builds 随 `main` 部署生产 API 和 Viewer。Admin 与 Site 有[独立部署步骤](docs/zh-CN/deployment.md#逐个准备-worker)。GitHub Actions 负责 CI，稳定版本标签触发 CLI 和 GitHub Release 发布。
 
 ## 📄 License
 

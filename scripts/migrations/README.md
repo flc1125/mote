@@ -88,4 +88,17 @@ to replay. A successful partial run reports `complete: false`.
    switching to `managed`, which disables fallback. Keep management actions
    unavailable until all read paths and caches have been verified.
 
+## After catalog cutover
+
+The backfill script indexes legacy Markdown. Apply schema changes separately to each environment. After 0001–0004, back up D1, test restoration and apply every migration through the last required file in order. Leave optional features off until their rollout checks pass.
+
+| Migration                                                                                          | Rollout checks                                                          | Adds                                                                 |
+| -------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------- | -------------------------------------------------------------------- |
+| [`0005_site_aliases.sql`](../../packages/storage/migrations/0005_site_aliases.sql)                 | [Site subdomains](../../docs/deployment.md#site-subdomains)             | Reserved and retired Site names                                      |
+| [`0006_publication_access.sql`](../../packages/storage/migrations/0006_publication_access.sql)     | [Passwords and expiration](../../docs/deployment.md#publication-access) | Reader policies and sessions for documents and Sites                 |
+| [`0007_site_drafts.sql`](../../packages/storage/migrations/0007_site_drafts.sql)                   | [Private Site drafts](../../docs/deployment.md#private-site-drafts)     | Drafts, preview grants and a counter for changes to the live version |
+| [`0008_publication_requests.sql`](../../packages/storage/migrations/0008_publication_requests.sql) | [Publication recovery](../../docs/deployment.md#publication-recovery)   | Operation records, cleanup jobs and usage limits                     |
+
+[Owner management](../../docs/deployment.md#owner-management) needs the schema through 0006. Recovery needs 0007 even when drafts stay disabled. No additional Markdown backfill is needed for these migrations.
+
 Production deployment, remote inventory, writes and cleanup require separate review.

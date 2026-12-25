@@ -26,17 +26,22 @@ Run workspace commands below from the repository root. Use a branch name that de
 
 ## Repository map
 
-| Path                                  | Responsibility                                               |
-| ------------------------------------- | ------------------------------------------------------------ |
-| `apps/cli`                            | CLI commands, local asset scanning, credentials and uploads  |
-| `apps/mcp`                            | Local stdio MCP server using the CLI publishing pipeline     |
-| `apps/api`                            | Authenticated REST and remote MCP Worker                     |
-| `apps/viewer`                         | Anonymous document and asset rendering Worker                |
-| `apps/auth-probe`                     | Isolated Access verification app                             |
-| `packages/core`, `packages/protocol`  | Shared primitives and wire contracts                         |
-| `packages/renderer`, `packages/theme` | Safe rendering, design tokens and baseline styles            |
-| `scripts`                             | Build, package, release and automation checks                |
-| `docs`                                | User guides, references, design and operations documentation |
+| Path                                  | Responsibility                                                 |
+| ------------------------------------- | -------------------------------------------------------------- |
+| `apps/cli`                            | CLI commands, local asset scanning, credentials and uploads    |
+| `apps/mcp`                            | Local stdio MCP server using the CLI publishing pipeline       |
+| `apps/api`                            | Authenticated REST and remote MCP Worker                       |
+| `apps/viewer`                         | Markdown rendering, images and reader access checks            |
+| `apps/site`                           | Static files, aliases, version and private draft previews      |
+| `apps/admin`                          | Owner-only link settings, version review and rollback          |
+| `packages/access`                     | Cloudflare Access identity verification                        |
+| `packages/storage`                    | D1 migrations, publication state, reader policies and recovery |
+| `apps/auth-probe`                     | Isolated Access verification app                               |
+| `packages/core`, `packages/protocol`  | Shared primitives and wire contracts                           |
+| `packages/renderer`, `packages/theme` | Safe rendering, design tokens and baseline styles              |
+| `skills/mote`                         | Agent instructions and task-specific CLI and MCP guides        |
+| `scripts`                             | Worker builds, catalog backfill, package and release checks    |
+| `docs`                                | User guides, references, design and operations documentation   |
 
 Keep shared behavior in packages. Tests live next to source as `*.test.ts` or in an app's `test/` directory. Start with the [documentation index](docs/README.md) for architecture, protocol and security details.
 
