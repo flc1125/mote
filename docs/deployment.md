@@ -9,7 +9,7 @@ This guide is for maintainers of production Workers connected to Cloudflare Work
 | Event               | Owner                                                          | Result                                                                                        |
 | ------------------- | -------------------------------------------------------------- | --------------------------------------------------------------------------------------------- |
 | Pull request        | GitHub Actions CI                                              | Documentation checks, lint, type checks, tests, Worker dry-runs and CLI package verification  |
-| Push to `main`      | GitHub Actions CI and Cloudflare Workers Builds, independently | CI checks the commit; each production Worker builds and deploys it                            |
+| Push to `main`      | GitHub Actions CI and Cloudflare Workers Builds, independently | CI checks the commit. The API and Viewer build connections deploy separately                  |
 | Stable `vX.Y.Z` tag | GitHub Actions Release                                         | Publish the verified CLI package through npm Trusted Publishing and create the GitHub Release |
 | Retry or rollback   | Maintainer in Cloudflare Dashboard                             | An explicitly selected Worker build or version                                                |
 
@@ -19,18 +19,18 @@ Merging to `main` can deploy production before its push CI finishes. Require suc
 
 In each Worker's **Settings → Build**, review these production settings. Forks must substitute their own repository, resources and identity configuration.
 
-| Setting                      | `mote-api`                                              | `mote-viewer`                                              |
-| ---------------------------- | ------------------------------------------------------- | ---------------------------------------------------------- |
-| Repository                   | `flc1125/mote`                                          | `flc1125/mote`                                             |
-| Production branch            | `main`                                                  | `main`                                                     |
-| Root directory               | `/`                                                     | `/`                                                        |
-| Build command                | Empty                                                   | Empty                                                      |
-| Deploy command               | `pnpm --filter @mote/api exec wrangler deploy --env=""` | `pnpm --filter @mote/viewer exec wrangler deploy --env=""` |
-| Non-production branch builds | Disabled                                                | Disabled                                                   |
-| Build watch paths            | Include `*`; no exclusions                              | Include `*`; no exclusions                                 |
-| Build cache                  | Enabled                                                 | Enabled                                                    |
-| `NODE_VERSION`               | `24`                                                    | `24`                                                       |
-| `PNPM_VERSION`               | `12.26.0`                                               | `12.26.0`                                                  |
+| Setting                      | `mote-api`                                                         | `mote-viewer`                                              |
+| ---------------------------- | ------------------------------------------------------------------ | ---------------------------------------------------------- |
+| Repository                   | `flc1125/mote`                                                     | `flc1125/mote`                                             |
+| Production branch            | `main`                                                             | `main`                                                     |
+| Root directory               | `/`                                                                | `/`                                                        |
+| Build command                | Empty                                                              | Empty                                                      |
+| Deploy command               | `pnpm --filter @mote/api exec wrangler deploy --env=""`            | `pnpm --filter @mote/viewer exec wrangler deploy --env=""` |
+| Non-production branch builds | Disabled                                                           | Disabled                                                   |
+| Build watch paths            | Include `*`; no exclusions                                         | Include `*`; no exclusions                                 |
+| Build cache                  | Enabled                                                            | Enabled                                                    |
+| `NODE_VERSION`               | `24`                                                               | `24`                                                       |
+| `PNPM_VERSION`               | Match `packageManager` in the root [package.json](../package.json) | Same as API                                                |
 
 When upgrading pnpm, separately review both Workers' build variables and confirm that the version in their build logs matches the root `package.json`. With the default Corepack settings, the `packageManager` field in the root `package.json` takes precedence over `PNPM_VERSION`. This table records the expected configuration; editing this guide does not update Cloudflare settings.
 
@@ -45,7 +45,7 @@ Neither production connection deploys `access-test`. Test resources and the loca
 1. Record the expected full `main` SHA and its GitHub CI result.
 2. Open **Deployments** for both Workers. Record each Build ID, source SHA, outcome, resulting Worker version and active traffic percentage. Both must match the expected commit and serve the intended production traffic.
 3. Check `/health` and `/api/health`, then an existing document and its image. Verify successful responses, expected cache behavior, security headers and unchanged image bytes.
-4. For authentication or publishing changes, also verify anonymous publication rejection, OAuth discovery and authorized user/service publication as applicable. A real publish creates a new immutable document readable by anyone with its URL; use an explicitly approved non-sensitive sample. Routine documentation-only rollouts can reuse read-only samples and the established authentication baseline.
+4. For authentication or publishing changes, verify anonymous publication rejection, OAuth discovery and the [authenticated capability check](self-hosting.md#access-enabled-deployments). Use only approved non-sensitive samples for user or service writes. A Markdown upload creates a document. A Site update replaces the live snapshot at an existing address. For documentation-only changes, reuse read-only samples and the established authentication baseline.
 
 The Workers deploy independently: a temporary mixed-version window is expected, and one successful Build is not acceptance of the pair. Cross-API/CLI/Viewer changes need two-stage compatibility: first support old and new behavior, then remove old behavior only after both Workers and supported clients have migrated. Server deployment may precede the matching CLI release.
 
@@ -57,7 +57,7 @@ Production API and Viewer use `managed` storage. They share the `mote-catalog` D
 
 Production Site serves stable URLs and version previews on `*.mote.pub/*`. Keep the exact Admin and test routes in place. The publishing Access application covers both `/api/v1/sites` and `/api/v1/sites/*`. CLI and MCP publish through the API with `MOTE_SITE_DOMAIN` set to `mote.pub`.
 
-To pause new Site publications, remove `storage.sites` and the production API's `MOTE_SITE_DOMAIN`, then deploy only the API. Leave the Site Worker and wildcard route active for existing links. To pause management writes, restore the last read-only Admin version. Keep API and Viewer in `managed` mode so disabled links remain inaccessible.
+API and Viewer builds do not deploy Admin or Site. For changes that span these Workers, check each active version and follow the [separate deployment steps](#preparing-each-worker). A merge alone does not apply D1 migrations or turn on the corresponding features.
 
 In `access-test`, API, Viewer and Admin share the managed `mote-test-catalog` database and `mote-test-documents` bucket. Admin and Site keep local fixtures for development. Site publishing stays disabled in the test environment. Run `pnpm --filter @mote/site --filter @mote/admin build` at the repository root. It dry-runs both fixtures and both target environments. A log marked `(simulation)` uses temporary bindings because the corresponding Worker is disabled. The preparation command refuses to generate a deployment file for a disabled Worker.
 
@@ -75,6 +75,20 @@ For a new installation, rehearse each step on `access-test` before a separate pr
 3. Under `publishingWorkers` set that environment's independent `adminAud` and `adminMode: "migrating"`. Set `MOTE_ADMIN_SUBJECT` and a separate random `MOTE_CSRF_SECRET` of at least 32 bytes as Admin runtime secrets. Verify these privately. Deploy read-only Admin and check the exact route and owner access. Run the [inventory and separately approved import](../scripts/migrations/README.md#cutover-order) while Viewer is migrating. Retire legacy writers and repeat with a fresh checkpoint. Require a complete clean pass with `valid = matched = unique` and `inserted = 0`.
 4. After reconciliation, move API and Viewer to `managed`. Verify cache revocation before setting `adminMode: "managed"`. Confirm the exact Admin route is live before setting `siteEnabled: true` and deploying Site. Verify the wildcard, unknown-host rejection, cookie isolation and Access coverage for both Site publishing paths. Finally enable `storage.sites: true` with the matching API `MOTE_SITE_DOMAIN`. Check CLI and MCP publication, a stable URL across updates, a preview and rollback using an approved sample.
 
+### Pause writes safely
+
+Identify which entry points must stop. Keep managed reads, current access checks, alias resolution and deletion records in place. Verify that disabled, expired and protected links remain restricted after each change.
+
+| Scope                                | Action                                                                                                                                                                                                                           |
+| ------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Admin                                | During maintenance, restrict access to Admin or use a compatible read-only Admin deployment. This affects only the web interface. The generator requires `adminMode: "managed"` while Site serving or access writes are enabled. |
+| CLI and MCP management               | Set `storage.management` and API `MOTE_MANAGEMENT_MODE` to `read`. This setting alone leaves publishing available. Check [owner management](#owner-management) with the owner identity.                                          |
+| Draft changes                        | Set `storage.drafts` and API `MOTE_SITE_DRAFTS` to `read` and deploy compatible writers, including Admin. Follow [draft rollback](#private-site-drafts) for preview revocation and cleanup.                                      |
+| Tracked writes                       | Return `storage.recovery` and API `MOTE_PUBLICATION_RECOVERY` to `read`. Keep status queries and [scheduled reconciliation](#publication-recovery) running.                                                                      |
+| New sharing restrictions and aliases | To pause these writes across API and Admin, follow [publication access](#publication-access) and [Site subdomains](#site-subdomains). Keep readers enforcing existing settings.                                                  |
+
+For a complete publishing freeze, also suspend ordinary uploads through both REST and remote MCP using reviewed maintenance controls. Account for clients that can still submit untracked writes. Verify the affected paths with approved samples. Keep the Site Worker and its wildcard route serving existing links. The generator requires `storage.sites` for aliases and drafts, so removing the Site setting alone can invalidate the configuration.
+
 ### Preparing each Worker
 
 From the repository root, generate the selected file and check it locally. Substitute `site` in both commands for the Site step. Each generated file contains one environment at the top level. Keep the explicit empty Wrangler environment. Only remove `--dry-run` for a separately approved deployment.
@@ -84,7 +98,7 @@ node scripts/workers/prepare.mjs admin access-test && \
   pnpm --filter @mote/admin exec wrangler deploy --config .wrangler/mote-access-test.json --env="" --dry-run
 ```
 
-After production approval, configure [one Workers Builds connection per Worker](https://developers.cloudflare.com/workers/ci-cd/builds/advanced-setups/) using the repository root, `main`, no preview builds and the pinned pnpm. Leave the build command empty. Use one deploy command per connection, in the order above for the initial rollout.
+The commands below deploy generated Admin and Site configurations after separate approval. If you choose to automate them, review [a separate Workers Builds connection for each](https://developers.cloudflare.com/workers/ci-cd/builds/advanced-setups/). Use the repository root, `main`, no preview builds and the pinned pnpm. Leave the build command empty. Use one deploy command per connection. Follow the initial rollout order above.
 
 ```sh
 node scripts/workers/prepare.mjs admin production && pnpm --filter @mote/admin exec wrangler deploy --config .wrangler/mote-production.json --env=""
@@ -140,6 +154,8 @@ Drafts are off by default. The following steps require independent review for ea
 ## Publication recovery
 
 Recovery is off by default. Keep test and production approvals separate. No reader Worker needs the new flag.
+
+Verify the [capability query](self-hosting.md#access-enabled-deployments) before client upgrades. In `off` mode ordinary uploads can proceed without tracking. In `read` mode the recovery-aware CLI and local MCP stop even ordinary uploads after the probe. Plan a maintenance window. Older clients and untracked remote MCP requests can still write. In `write` mode verify the returned `actions` for each intended publisher.
 
 1. Deploy compatible code with recovery off. Back up D1, rehearse restoration and apply [0008](../packages/storage/migrations/0008_publication_requests.sql) after 0007. Verify the existing document and Site paths before enabling tracking. No R2 backfill is needed.
 2. Review Access coverage for both `/api/v1/operations` and `/api/v1/operations/*` on the existing API application. Keep the same publisher mapping, OAuth and management subject. Verify the exact HTTPS origin against `VIEWER_BASE_URL`. Admin uses its own existing Access application. Retain protection for `/api/mcp`.

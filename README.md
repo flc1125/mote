@@ -8,8 +8,8 @@
 </p>
 
 <p align="center">
-  <strong>Markdown in, URL out.</strong><br>
-  Publish local Markdown as browser-readable web pages with hard-to-guess URLs.
+  <strong>Files in, URL out.</strong><br>
+  Publish a Markdown snapshot or update a static site at the same URL.
 </p>
 
 <p align="center">
@@ -64,7 +64,7 @@ https://mote.pub/7Vk3mQ9x2NFaP4Ls
 
 <sub>Live sample → [a project update with images, tables, and code](https://mote.pub/MxNfTmvTNxMnrbkU) · [Markdown source](docs/examples/weekly-report.md)</sub>
 
-Open the returned URL to read your page. The URL above illustrates the output; each publication gets a new ID.
+Open the returned URL to read your page. The example shows the output format. Each Markdown upload gets a new ID.
 
 Need an instance or help signing in? Follow [Publish your first document](docs/quick-start.md). For your own Access-enabled instance, log in with `mote login --api https://mote.example.com --auth-mode oauth`. Instance selection and other authentication modes are covered in [authentication](docs/authentication.md).
 
@@ -95,7 +95,7 @@ Teach your agent when and how to publish with Mote:
 npx skills add flc1125/mote
 ```
 
-The skill drives the CLI or MCP tools — details: [docs/skill.md](docs/skill.md).
+The [Skill](docs/skill.md) guides your agent through the CLI or MCP tools you already have. Installing it leaves your CLI and MCP versions unchanged.
 
 ## 🌐 Static sites
 
@@ -110,6 +110,14 @@ mote ./dist --site "$SITE_ID" --json
 ```
 
 A single HTML file becomes `index.html`. To include local resources, publish the entire build directory with a root `index.html`. Scripts run as supplied. Review the files before sharing. Each update replaces the whole snapshot at the same URL, counting every path including the entry. The owner can manage links and roll back versions in Admin. Uploads stay in the CLI or MCP.
+
+### Checking a site, reviewing changes and recovering a result
+
+The repository can be ahead of the [npm release](CHANGELOG.md). Look for the commands in `mote --help` and `mote site --help`, or inspect the MCP server's `tools/list`. Drafts and tracking also need support on your instance.
+
+- **Before uploading**, run `mote site check ./dist` to check local assets offline. [Link the project](docs/cli.md#local-site-checks-and-project-links) to remember an existing Site. Updating it still requires an explicit target.
+- **Before replacing a live site**, use a [private draft](docs/cli.md#private-site-drafts) to review the new snapshot as the owner. Readers keep seeing the current version until you promote the draft.
+- **After a lost response**, [check the original operation](docs/cli.md#recover-a-publication) for a tracked Markdown or Site upload. An empty pending list cannot confirm failure. Avoid resubmitting while the outcome is unknown.
 
 ## 📝 Markdown support
 
@@ -141,7 +149,7 @@ Run your own instance on Cloudflare: [docs/self-hosting.md](docs/self-hosting.md
 
 1 MiB = 1,048,576 bytes. For Markdown, the CLI counts assets after content deduplication; remote images are not included. The bundle limit is Markdown plus uploaded image bytes. See [exact limits](docs/protocol.md#大小与数量限额).
 
-Uploaded SVG images and raw HTML SVG are not supported. Static Mermaid diagrams
+Markdown rejects uploaded SVG images and inline SVG in raw HTML. Static Mermaid diagrams
 use separately sanitized, generated SVG.
 
 ## 📚 Documentation
@@ -153,7 +161,7 @@ use separately sanitized, generated SVG.
 - [Migration notes](docs/migrations.md) · [Changelog](CHANGELOG.md)
 - [Contributing](CONTRIBUTING.md) · [Security policy](SECURITY.md)
 
-> Production Workers deploy from `main` through Cloudflare Workers Builds. GitHub Actions handles CI and stable-tag CLI/GitHub releases; see [deployment operations](docs/deployment.md).
+> Cloudflare Workers Builds deploys the production API and Viewer from `main`. Admin and Site have separate [deployment steps](docs/deployment.md#preparing-each-worker). GitHub Actions runs CI and publishes the CLI and GitHub Release on stable version tags.
 
 ## 📄 License
 

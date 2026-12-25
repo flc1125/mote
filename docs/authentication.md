@@ -157,15 +157,19 @@ Validation limits: production revocation/recovery and rollback, and full 7/30-da
 
 - Revoke Cloudflare grants or disable Service Tokens.
 - Remove static-token configuration or log out Codex.
-- Delete published documents.
+- Delete published documents or Sites, revoke reader sessions or change sharing settings.
 
 `codex mcp logout <server>` targets that Codex MCP login, not the Codex account.
 An administrator must separately revoke the appropriate Access user/application sessions or disable the machine token.
-Application-wide revocation affects other users of that application. Verify its scope before acting. Already published capability URLs remain readable.
+Application-wide revocation affects other users of that application. Verify its scope before acting.
 
-Each publication creates a new immutable document. Do not automatically retry timeouts, 5xx responses or uncertain outcomes: the write may have succeeded.
-If no URL was returned, preserve the error, request time and instance address for the administrator to investigate.
-Keep credentials and private document URLs out of shared logs. Follow [Unknown publication outcome](cli.md#unknown-publication-outcome) before publishing again.
+## Publisher login and reader access
+
+Revoking a publisher's login leaves reader access unchanged. By default anyone with the link can open a document or Site. [Passwords and expiration](cli.md#passwords-and-expiration) also apply to uploaded files. Use [owner management](cli.md#manage-existing-links) or Admin to change restrictions or revoke reader sessions. Private Site drafts require the owner's Admin login for preview.
+
+A recovery-aware CLI or local MCP checks [instance capabilities](self-hosting.md#access-enabled-deployments) before upload. If that request alone fails, check the instance and login. Once a write has started, a timeout or 5xx response can leave its outcome unknown. A Markdown upload creates a new document. A Site update can replace the live version at the same URL. Saving a draft leaves the live version in place.
+
+[Query the original operation](cli.md#recover-a-publication) with the same identity and instance. For an untracked upload, follow [unknown publication outcome](cli.md#unknown-publication-outcome). Do not automatically retry. Keep credentials, operation IDs and private URLs out of shared logs.
 
 ## Migration notes
 

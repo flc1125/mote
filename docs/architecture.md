@@ -4,10 +4,10 @@
 
 ## 总览
 
-生产环境的 Markdown 由 API 和 Viewer 两个 Worker 处理。API 写入发布索引和文件，Viewer 在读取文件前检查索引中的访问状态。
+生产环境有四个 Worker。API 接收发布和管理请求，Viewer 渲染 Markdown，Site 按版本提供静态文件，Admin 供本人管理内容。以下是 Markdown 的发布和读取路径。
 
 ```text
-      CLI / MCP / Skill                          Browser
+      CLI / MCP client                           Browser
              │                                      │
      mote.pub/api/*                            mote.pub/*
              │                                      │
@@ -26,35 +26,31 @@
 
 `apps/admin` 是独立的个人管理 Worker，使用专属的 Access 应用。后台从同一空间的 D1 索引统一检索 Markdown 和 Site，可按类型、状态和收藏筛选。站点详情按版本号倒序分页，预览在独立主机打开。管理名称和备注仅本人可见。迁移期间后台只读，完成切换后可启用管理写入。
 
-Access 发布鉴权链路：CLI/远程 MCP → Cloudflare Access 校验 OAuth 或 Service Token 的 Client ID 和 Client Secret → API Worker 校验签名断言 → 发布管线。
-文档和图片仍可匿名读取。
+发布者通过 CLI 或 MCP 提交请求。Cloudflare Access 校验 OAuth 或 Service Token，API 通过 `packages/access` 验证签名断言，再按 `MOTE_PUBLISHERS` 映射发布者。Skill 指导客户端选择操作，不持有独立权限。
+
+读者默认凭链接访问。托管模式下，Viewer 和 Site 在读取正文或文件前检查发布状态、有效期和读者授权。停用、到期或密码要求会影响访问。撤销发布者登录不会自动撤销读者会话。
 
 服务端未配置 `MOTE_AUTH_MODE` 时，使用 `token` 模式。仓库生产部署配置显式选择 Access。
 客户端的模式选择规则与服务端不同，详见[鉴权指南](zh-CN/authentication.md)。
 
-发布端点：`POST https://mote.pub/api/v1/publish`。两个 Worker 通过 Cloudflare Routes 共用同一域名，按路径前缀分流（最具体路由优先）；本部署为两个 Worker 使用 Routes 和代理 DNS。
+API 和 Viewer 共用根域。`/api/*` 交给 API，Markdown 发布使用 `POST /api/v1/publish`，新建站点使用 `POST /api/v1/sites`。支持中断恢复的 CLI 和本地 MCP 在写入前通过 `POST /api/v1/operations` [查询能力](zh-CN/self-hosting.md#access-部署)。该查询在追踪关闭时也需要通过发布鉴权。
 
 ## 核心原则
 
-以下原则适用于 Markdown 发布和渲染。独立 HTML 和目录使用[静态站点](#静态站点)的存储与读取流程。
+Markdown 与[静态站点](#静态站点)的发布方式决定了同一链接下的内容能否更新。
 
-```text
-Markdown is the source of truth.   → R2 只存 Markdown，不存预生成 HTML
-HTML is ephemeral.                 → Viewer 按需渲染 HTML，仅纯 R2 模式缓存结果
-Documents are immutable.           → 每次发布生成新 Document，发布者不能改写正文
-The URL is the capability.         → 知道 URL 即可访问，无登录/ACL
-The CDN is the materialized view.  → 纯 R2 模式下渲染结果由 CDN 长缓存
-```
-
-不可变针对存储的 Markdown 和已上传资产；Viewer/Theme 更新可改变呈现效果。
-远程图片依赖外部站点。托管模式下页面访问还依赖 D1 和 R2 的可用性。
+- 每次 Markdown 发布都会创建新文档和新链接。R2 保留原文、上传的图片和清单，Viewer 按需渲染 HTML。渲染器或主题更新可能改变外观，远程图片依赖外部站点。
+- 同址更新 Site 时，API 保存新快照并切换正式版本指针。站点地址和已有访问限制沿用原值。保存草稿只供本人预览，上线前不改变正式版本。
+- 纯 R2 模式可以在 Viewer 执行前使用缓存。托管模式下页面访问依赖 D1 和 R2。参见[边缘缓存](#边缘缓存)。
 
 ## Worker 划分
 
-| Worker        | 路由             | 职责                                                                                        | 访问                                                      |
-| ------------- | ---------------- | ------------------------------------------------------------------------------------------- | --------------------------------------------------------- |
-| `mote-viewer` | `mote.pub/*`     | `GET/HEAD /{document-id}`、`GET/HEAD /{document-id}/a/{asset-id}`、`/robots.txt`、`/health` | 匿名只读，仅纯 R2 模式启用 Workers Cache                  |
-| `mote-api`    | `mote.pub/api/*` | REST 发布、远程 MCP、身份查询及健康检查                                                     | 部署选择 token / cloudflare-access；健康检查公开；可写 R2 |
+| Worker        | 路由               | 职责                                        | 访问                                           |
+| ------------- | ------------------ | ------------------------------------------- | ---------------------------------------------- |
+| `mote-viewer` | `mote.pub/*`       | 文档、图片、读者解锁、首页和健康检查        | 按文档策略提供内容                             |
+| `mote-api`    | `mote.pub/api/*`   | REST 发布、远程 MCP、本人管理及操作结果查询 | 发布身份验证，管理另核实本人，健康检查公开     |
+| `mote-admin`  | `admin.mote.pub/*` | 链接管理、草稿预览授权和版本操作            | 独立 Access 应用，仅限本人                     |
+| `mote-site`   | `*.mote.pub/*`     | 站点、别名、版本预览和草稿预览              | 正式内容遵守站点策略，私有草稿需要本人预览授权 |
 
 生产 API 与 Viewer 共用私有 R2 桶 `mote-documents` 和 D1 数据库 `mote-catalog`。启用 Site 或 Admin 时，需绑定同一环境的 `DOCUMENTS` 和 `CATALOG`。Site 处理公开文件，Admin 只处理本人管理操作，二者独立构建和验收。
 
@@ -64,11 +60,11 @@ The CDN is the materialized view.  → 纯 R2 模式下渲染结果由 CDN 长�
 
 `apps/site` 与 `apps/admin` 默认使用本地模拟配置。[上线配置](zh-CN/deployment.md#托管模式上线检查)按环境生成，后台的精确主机、Origin、检索链接和版本操作均与该环境的根域绑定。启用 Site 时，API 与 Viewer 均须处于 `managed` 模式。API 和 Site 共用 D1 `CATALOG`、私有 R2 `DOCUMENTS` 和 `MOTE_SITE_DOMAIN`。API 要求 `VIEWER_BASE_URL` 等于该域的 HTTPS 源。生产和测试后台均仅允许本人登录，并已开启 Markdown 管理写入。生产环境已启用 Site 发布和版本管理，测试环境的 Site 发布入口保持关闭。
 
-CLI 与本地 stdio 共用文件扫描、凭据和 REST 上传逻辑。远程 MCP 只接收文本。`publish_html` 把正文作为唯一的 `index.html`，复用 API 的站点校验和提交路径。两端共用工具参数和返回结构。只有明确给出 `siteId` 才更新，省略时新建。发布操作按实际身份记账，跨工具接手仍须在同一空间重新鉴权。详见 [MCP 协议](protocol.md#mcp-发布)。
+CLI 与本地 stdio 共用文件扫描、凭据和 REST 上传逻辑。远程 MCP 只接收文本。`publish_html` 把正文作为唯一的 `index.html`，复用 API 的站点校验和提交路径。两端共用发布回执。文件路径和用于筛选待核对记录的 `projectRoot` 仅由本地工具处理。只有明确给出 `siteId` 才更新，省略时新建。发布操作按实际身份记账，跨工具接手仍须在同一空间重新鉴权。详见 [MCP 协议](protocol.md#mcp-发布)。
 
-API 为每次新建预留站点、部署、预览和操作记录。文件以只创建方式写入 `sites/<site-id>/deployments/<deployment-id>/files/`，最后写入同级的 `manifest.json`。D1 在一次批处理中确认部署、设置当前指针、记录操作并激活站点。提交结果不明时按操作 ID 查询。未激活的内容保持私有。
+API 为每次新建预留站点、部署、预览和操作记录。文件以只创建方式写入 `sites/<site-id>/deployments/<deployment-id>/files/`，最后写入同级的 `manifest.json`。D1 在一次批处理中确认部署、设置当前指针、记录操作并激活站点。提交结果不明时，已追踪的写入按原操作编号查询，未追踪的写入由本人核实后再处理。未激活的内容保持私有。
 
-Site Worker 在 `*.mote.pub/*` 下只为已登记的单层站点和独立预览提供 GET、HEAD。每次请求检查 D1 状态、部署清单和文件大小，响应使用 `no-store`。保留 `admin.mote.pub/*` 的精确路由，根域 Viewer 与 API 保持原路由。上线前须另行核验泛域名、证书、Access 和 [Cookie 隔离](security.md#静态站点隔离)。
+Site Worker 在 `*.mote.pub/*` 下用 GET、HEAD 提供已登记的单层站点和独立预览文件。专用 POST 路径负责读者授权和草稿预览交接。每次请求检查 D1 状态、部署清单和文件大小，响应使用 `no-store`。保留 `admin.mote.pub/*` 的精确路由，根域 Viewer 与 API 保持原路由。上线前须另行核验泛域名、证书、Access 和 [Cookie 隔离](security.md#静态站点隔离)。
 
 启用更新和回滚前，在现有目录库应用 [迁移说明](../scripts/migrations/README.md#cutover-order)中的 `0002_site_versions.sql`。API 按已验证身份和空间读取当前部署与修订号，校验上传后记录操作，写入全新的快照前缀。D1 在同一批处理中核对修订号、登记版本、更新当前部署、记录操作者和递增修订号。并发失败方的文件无法通过站点或预览访问。提交回执丢失时，服务端核对原操作的结果。
 
@@ -99,7 +95,7 @@ GitHub Actions 在 PR 和 `main` 推送时执行质量检查；Cloudflare Worker
 两个 Worker 没有跨服务部署事务，部署期间可能短暂运行不同版本。跨 API/CLI/Viewer 的变更须采用向后兼容的两阶段发布。
 验收时，核对同一源码 SHA、各自构建与版本，以及生产基础功能检查结果。GitHub CI 成功不代表部署完成。
 
-Worker 配置以仓库中的 Wrangler 文件为准；Cloudflare 管理 Git 连接、构建设置和构建凭据，运行时 Secret 单独管理。重试、回退由维护者在 Cloudflare Dashboard 操作；R2 数据和 Access 策略不随 Worker 回退自动恢复。详见[部署操作手册](zh-CN/deployment.md) / [English operations guide](deployment.md)。
+API 和 Viewer 使用仓库中的 Wrangler 部署配置。Admin 与 Site 的配置按环境从 `scripts/workers/targets.json` 生成，需要独立部署和验收。Cloudflare 管理构建连接与凭据，运行时密钥单独配置。回退 Worker 不会恢复 D1、R2 或 Access 策略。详见[部署操作手册](zh-CN/deployment.md) / [English operations guide](deployment.md)。
 
 ## R2 数据模型
 
@@ -170,9 +166,9 @@ Light 和 Dark 选择存入 `localStorage["mote-theme"]`；Auto 清除该值并�
 ## 安全要点
 
 - 图片宽度和图注在共享解析层处理，保持原始引用及上传去重。图片查看器是固定脚本的渐进增强：原生 dialog、焦点恢复、适应窗口/原始尺寸，跳过链接、行内和响应式 picture 图片；不增加用户 HTML 权限。
-- 原始 HTML 经白名单净化。严格 CSP 仅授权固定第一方脚本的哈希，另有 `Referrer-Policy: no-referrer` 与 noindex 指令。
-- 图片 MIME 以文件头特征字节（Magic Bytes）为准。不支持上传 SVG，因为它可能包含脚本等主动内容；生成的图表 SVG 使用独立净化器。
-- 发布接口：静态 token 或经过 Access 的签名身份；Bundle ≤ 20 MiB（20 × 1,048,576 字节）、上传 Asset ≤ 50 个。Access 模式绑定 issuer/AUD/API 主机，不支持从备用 Worker 域名旁路。
+- Markdown 中的原始 HTML 经过白名单净化。CSP 仅允许按哈希授权的固定脚本，禁用脚本仍可阅读正文。独立 Site 会运行发布者提供的 JavaScript，依靠[主机和凭据隔离](security.md#静态站点隔离)保护其他服务。
+- Markdown 上传图片按文件头特征字节校验，不接受 SVG。生成的图表 SVG 单独净化。
+- 单次 Markdown 文档包和 Site 快照上限均为 20 MiB。Markdown 最多上传 50 个去重后的图片，站点最多 200 个文件，包含入口文件。Access 模式绑定 issuer、AUD 和 API 主机。
 - CLI 与本地 stdio 共享 Mote 凭据存储、刷新锁与发布管线；Codex 独立保存自己的 OAuth 凭据。远程 MCP 每次独立鉴权。托管模式下，发布身份由服务端映射至空间和操作人，管理权限另行验证。
 
 详见 [发布协议](protocol.md)与[安全模型](security.md)。

@@ -27,7 +27,7 @@ We follow **coordinated disclosure**: please give us reasonable time to fix the 
 
 ## Scope
 
-Mote is an immutable Markdown publishing service. Issues we care most about:
+Mote publishes immutable Markdown snapshots and versioned static sites. Markdown blocks author scripts. Sites can run publisher-provided JavaScript on separate origins. The following areas are especially important.
 
 - **Confidentiality of published documents** — e.g. Document ID enumeration, cache poisoning, referrer/secret URL leakage
 - **XSS or content injection** in rendered pages (raw HTML bypass, dangerous URL schemes, CSP gaps)

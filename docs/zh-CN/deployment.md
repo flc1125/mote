@@ -9,7 +9,7 @@
 | 事件               | 执行方                                                  | 结果                                                                   |
 | ------------------ | ------------------------------------------------------- | ---------------------------------------------------------------------- |
 | Pull request       | GitHub Actions CI                                       | 文档检查、lint、类型检查、测试、Worker dry-run 与 CLI 包验证           |
-| 推送 `main`        | GitHub Actions CI 与 Cloudflare Workers Builds 独立执行 | CI 检查提交；两个生产 Worker 分别构建并部署                            |
+| 推送 `main`        | GitHub Actions CI 与 Cloudflare Workers Builds 独立执行 | CI 检查提交。API 和 Viewer 各自构建、部署                              |
 | 稳定 `vX.Y.Z` 标签 | GitHub Actions Release                                  | 通过 npm Trusted Publishing 发布已验证的 CLI 包，并创建 GitHub Release |
 | 重试或回退         | 维护者在 Cloudflare Dashboard 操作                      | 明确选定的 Worker Build 或版本                                         |
 
@@ -19,18 +19,18 @@
 
 在每个 Worker 的**设置 → 构建**中核对以下生产设置。fork 必须换成自己的仓库、资源与身份配置。
 
-| 设置                         | `mote-api`                                              | `mote-viewer`                                              |
-| ---------------------------- | ------------------------------------------------------- | ---------------------------------------------------------- |
-| Repository                   | `flc1125/mote`                                          | `flc1125/mote`                                             |
-| Production branch            | `main`                                                  | `main`                                                     |
-| Root directory               | `/`                                                     | `/`                                                        |
-| Build command                | 留空                                                    | 留空                                                       |
-| Deploy command               | `pnpm --filter @mote/api exec wrangler deploy --env=""` | `pnpm --filter @mote/viewer exec wrangler deploy --env=""` |
-| Non-production branch builds | 关闭                                                    | 关闭                                                       |
-| Build watch paths            | Include `*`；Exclude 留空                               | Include `*`；Exclude 留空                                  |
-| Build cache                  | 开启                                                    | 开启                                                       |
-| `NODE_VERSION`               | `24`                                                    | `24`                                                       |
-| `PNPM_VERSION`               | `12.26.0`                                               | `12.26.0`                                                  |
+| 设置                         | `mote-api`                                                               | `mote-viewer`                                              |
+| ---------------------------- | ------------------------------------------------------------------------ | ---------------------------------------------------------- |
+| Repository                   | `flc1125/mote`                                                           | `flc1125/mote`                                             |
+| Production branch            | `main`                                                                   | `main`                                                     |
+| Root directory               | `/`                                                                      | `/`                                                        |
+| Build command                | 留空                                                                     | 留空                                                       |
+| Deploy command               | `pnpm --filter @mote/api exec wrangler deploy --env=""`                  | `pnpm --filter @mote/viewer exec wrangler deploy --env=""` |
+| Non-production branch builds | 关闭                                                                     | 关闭                                                       |
+| Build watch paths            | Include `*`；Exclude 留空                                                | Include `*`；Exclude 留空                                  |
+| Build cache                  | 开启                                                                     | 开启                                                       |
+| `NODE_VERSION`               | `24`                                                                     | `24`                                                       |
+| `PNPM_VERSION`               | 与根目录 [package.json](../../package.json) 的 `packageManager` 版本一致 | 同 API                                                     |
 
 升级 pnpm 时，单独审核两个 Worker 的构建变量，并从构建日志确认实际版本与根 `package.json` 一致。在默认 Corepack 设置下，根 `package.json` 中的 `packageManager` 优先于 `PNPM_VERSION`。表格记录的是预期配置，修改本文不会更新 Cloudflare 中的设置。
 
@@ -45,7 +45,7 @@
 1. 记录预期的完整 `main` SHA 及其 GitHub CI 结果。
 2. 打开两个 Worker 的**部署**页面，分别记录 Build ID、来源 SHA、结果、新 Worker 版本及当前流量比例。两者都须匹配预期提交并承接预期生产流量。
 3. 检查 `/health`、`/api/health`，再读取既有文档和图片，核对成功响应、缓存行为、安全响应头和未改变的图片字节。
-4. 鉴权或发布相关变更还须验证匿名发布拒绝、OAuth 发现及适用的用户/机器授权发布。真实发布会创建新的不可变文档，知道 URL 的人即可阅读；使用明确获准的非敏感样本。例行纯文档上线可复用只读样本与已有鉴权基线。
+4. 鉴权或发布相关变更还须验证匿名发布被拒绝、OAuth 发现和[登录后的能力查询](self-hosting.md#access-部署)。用户或机器身份的真实写入只使用明确获准的非敏感样本。Markdown 上传会创建新文档，Site 更新会替换原地址的正式版本。纯文档变更可复用只读样本和已有鉴权基线。
 
 两个 Worker 独立部署，短暂混合版本窗口属于预期情况；单个 Build 成功不能代表整组验收通过。跨 API/CLI/Viewer 的变更采用两阶段兼容：先同时支持新旧行为，待两个 Worker 与受支持客户端均迁移后再移除旧行为。服务端上线可能早于对应 CLI 版本发布。
 
@@ -57,7 +57,7 @@
 
 生产 Site 通过 `*.mote.pub/*` 提供固定地址和版本预览。保留后台及测试环境的精确路由。发布端 Access 应用同时保护 `/api/v1/sites` 和 `/api/v1/sites/*`。CLI 和 MCP 通过 API 发布，生产 API 的 `MOTE_SITE_DOMAIN` 设为 `mote.pub`。
 
-如需暂停 Site 发布，移除 `storage.sites` 和生产 API 的 `MOTE_SITE_DOMAIN`，再单独部署 API。保留 Site Worker 和泛域名路由，确保已有链接可用。如需暂停管理写入，将 Admin 回退到最近的只读版本。API 和 Viewer 保持 `managed`，以便继续拦截已停用的链接。
+API 和 Viewer 的构建不会部署 Admin 或 Site。涉及多个 Worker 的变更需核对各自的活动版本，并按[独立部署步骤](#逐个准备-worker)处理。合并本身不会应用 D1 迁移或开启对应功能。
 
 `access-test` 的 API、Viewer 和 Admin 已切换到 `managed`，共用 `mote-test-catalog` 和 `mote-test-documents`。Admin 和 Site 保留本地开发配置。测试环境保持关闭 Site 发布。在仓库根目录执行 `pnpm --filter @mote/site --filter @mote/admin build`，分别验证本地、测试和生产配置。日志标有 `(simulation)` 时，对应 Worker 尚未启用，构建使用临时绑定。此时准备命令会拒绝生成部署文件。
 
@@ -75,6 +75,20 @@
 3. 在 `publishingWorkers` 对应环境填入独立的 `adminAud`，设置 `adminMode: "migrating"`。为后台单独配置并核实运行时密钥 `MOTE_ADMIN_SUBJECT` 和至少 32 字节的随机 `MOTE_CSRF_SECRET`。部署只读后台，确认精确路由及本人登录。Viewer 仍处于迁移模式时[先盘点，另行批准后导入历史文档](../../scripts/migrations/README.md#cutover-order)。停用全部旧写入端，用新检查点复跑，要求完整结束、无异常、`valid = matched = unique` 且 `inserted = 0`。
 4. 对账后将 API 与 Viewer 切到 `managed`。验证缓存撤回后将 `adminMode` 切到 `managed`。确认后台精确路由已生效，再设 `siteEnabled: true` 并部署 Site。确认泛域名、未知主机拒绝访问、Cookie 隔离及两条 Site 发布路径的 Access 保护后，最后启用 `storage.sites: true` 并同步 API 的 `MOTE_SITE_DOMAIN`。用获准的样本验证 CLI 和 MCP 发布、更新后地址不变、历史预览及回滚。
 
+### 暂停写入
+
+先确定要暂停的入口。保留托管读取、访问检查、别名解析和删除记录。每一步都要核实已停用、已到期及受密码保护的链接仍按原策略限制访问。
+
+| 范围                   | 处理方式                                                                                                                                           |
+| ---------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Admin                  | 在维护期间限制后台访问，或使用兼容的只读 Admin 部署。此操作只影响网页后台。开启 Site 服务或访问权限写入时，配置生成器要求 `adminMode: "managed"`。 |
+| CLI 和 MCP 管理        | 将 `storage.management` 和 API 的 `MOTE_MANAGEMENT_MODE` 改为 `read`。普通发布仍可用。用本人身份核实[管理接口](#本人管理接口)。                    |
+| 草稿变更               | 将 `storage.drafts` 和 API 的 `MOTE_SITE_DRAFTS` 改为 `read`，部署包括 Admin 在内的兼容写入端。预览撤销和清理见[草稿回退步骤](#site-私有草稿)。    |
+| 追踪写入               | 将 `storage.recovery` 和 API 的 `MOTE_PUBLICATION_RECOVERY` 切回 `read`。保留结果查询及[定时对账](#发布结果查询)。                                 |
+| 新的分享限制和别名变更 | 按[访问权限上线](#访问权限上线)和[自定义子域名](#自定义子域名)分别暂停 API 与 Admin 的相应写入。读取端继续执行既有设置。                           |
+
+如需全面暂停发布，还要通过评审过的维护措施暂停 REST 和远程 MCP 的普通上传，覆盖仍能发起未追踪写入的客户端。使用获准样本逐项验证。保留 Site Worker 和通配路由，确保已有链接可用。别名和草稿都依赖 `storage.sites`，单独移除该设置可能导致配置校验失败。
+
 ### 逐个准备 Worker
 
 从仓库根目录生成指定配置并做本地验证。到 Site 步骤时将两处 `admin` 都换成 `site`。每份生成文件只含一个环境，配置位于顶层，Wrangler 的环境参数保持显式空值。实际部署另行批准后才可移除 `--dry-run`。
@@ -84,7 +98,7 @@ node scripts/workers/prepare.mjs admin access-test && \
   pnpm --filter @mote/admin exec wrangler deploy --config .wrangler/mote-access-test.json --env="" --dry-run
 ```
 
-生产上线获批后，按 [Workers Builds 多项目配置](https://developers.cloudflare.com/workers/ci-cd/builds/advanced-setups/) 为两个 Worker 分别连接仓库。使用仓库根目录、`main` 和项目锁定的 pnpm，禁用预览构建，构建命令留空。每个连接只填写对应的一条部署命令，首次上线按前述步骤分开执行。
+下方命令用于获批后部署生成的 Admin 和 Site 配置。如需自动化，另行评审[每个 Worker 的独立构建连接](https://developers.cloudflare.com/workers/ci-cd/builds/advanced-setups/)。使用仓库根目录、`main` 和项目锁定的 pnpm，关闭预览构建。构建命令留空，每条连接只配置对应的部署命令。首次上线遵循上方顺序。
 
 ```sh
 node scripts/workers/prepare.mjs admin production && pnpm --filter @mote/admin exec wrangler deploy --config .wrangler/mote-production.json --env=""
@@ -138,6 +152,8 @@ node scripts/workers/prepare.mjs site production && pnpm --filter @mote/site exe
 5. 暂停写入时，将 API 和 Admin 的草稿模式切回 `read`，本人仍可从后台完成已受理的清理。需要撤销预览时同时关闭 Site 上的草稿开关。尚有草稿或任务时保留兼容写入器和清理器，防止遗漏正式变更或在途草稿。
 
 ## 发布结果查询
+
+升级客户端前先验证[能力查询](self-hosting.md#access-部署)。`off` 模式下普通发布可不追踪。`read` 模式下，支持恢复的 CLI 和本地 MCP 查到能力后会停止上传，普通发布也会受影响，需安排维护窗口。旧客户端和不带追踪的远程 MCP 请求仍可能写入。切换到 `write` 后，逐个核实发布身份返回的 `actions`。
 
 默认关闭。测试和生产环境分别评审。Viewer 和 Site 无需配置新开关。
 

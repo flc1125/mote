@@ -2,7 +2,7 @@
 
 [简体中文](zh-CN/README.md)
 
-Publish Markdown from your terminal or an AI agent, operate your own instance, or contribute to Mote. Start with the task you want to complete.
+Publish Markdown or static sites from your terminal or an AI agent, operate your own instance, or contribute to Mote. Start with the task you want to complete.
 
 ## First publication
 
@@ -13,6 +13,9 @@ Publish Markdown from your terminal or an AI agent, operate your own instance, o
 ## Everyday use
 
 - [CLI reference](cli.md) — commands, configuration, local images and scripting.
+- [Static sites](cli.md#static-sites) — publish HTML, update a site, [check local files](cli.md#local-site-checks-and-project-links) or review a [private draft](cli.md#private-site-drafts).
+- [Sharing controls](cli.md#passwords-and-expiration) — protect a link or [manage an existing publication](cli.md#manage-existing-links).
+- [Publication recovery](cli.md#recover-a-publication) — check the outcome of a tracked upload after a disconnect.
 - [Authentication](authentication.md) — browser login, credential storage, Service Tokens and instance selection.
 - [MCP guide](mcp.md) — connect an agent over remote HTTP or local stdio.
 - [Publishing Skill](skill.md) — give an agent instructions for using the CLI or MCP tools.

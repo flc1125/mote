@@ -2,15 +2,19 @@
 
 ## Project Structure & Module Organization
 
-Mote is a TypeScript/pnpm monorepo for publishing Markdown as immutable pages on Cloudflare Workers and R2.
+Mote is a TypeScript/pnpm monorepo for publishing immutable Markdown snapshots and versioned static sites on Cloudflare Workers. R2 stores content and D1 tracks managed publications.
 
 - `apps/cli`: CLI, asset scanning, authentication, and uploads.
 - `apps/mcp`: local stdio MCP server built on the CLI pipeline.
 - `apps/api`: authenticated REST and remote MCP Worker.
-- `apps/viewer`: anonymous document/asset rendering Worker.
+- `apps/viewer`: Markdown rendering, image delivery and reader access checks.
+- `apps/site`: static files, Site aliases, version previews and owner-only draft previews.
+- `apps/admin`: owner-only link management, reader settings and Site version review.
 - `apps/auth-probe`: isolated Access verification app.
 - `packages/core`, `protocol`, `renderer`: primitives, wire contracts, and safe rendering.
-- `packages/theme`: shared design tokens and baseline CSS inlined by every HTML surface.
+- `packages/access`: shared Cloudflare Access identity verification.
+- `packages/storage`: D1 migrations, publication state, reader policies and recovery.
+- `packages/theme`: shared design tokens and baseline CSS for Mote's own pages.
 - `docs/`: architecture, protocol, security, and deployment guidance.
 
 Keep shared behavior in packages. Tests live beside source as `src/*.test.ts` or in an app-level `test/` directory.

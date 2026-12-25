@@ -16,8 +16,8 @@ export const HOME_HTML = `<!doctype html>
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="referrer" content="no-referrer">
 <meta name="robots" content="noindex,nofollow,noarchive">
-<meta name="description" content="Mote — publish local Markdown as immutable, browser-readable pages.">
-<title>Mote — Markdown in, URL out.</title>
+<meta name="description" content="Publish Markdown, HTML or a static site with Mote. Share a document snapshot or update a site at the same URL.">
+<title>Mote — Publish Markdown and static sites</title>
 <link rel="icon" href="/favicon.ico" sizes="16x16 32x32">
 <link rel="icon" href="/favicon.svg" type="image/svg+xml">
 <style>${TOKENS_CSS}${BASE_CSS}
@@ -196,9 +196,9 @@ ${LOGO_BLACK_SVG}
 </header>
 <main>
 <section class="hero" aria-labelledby="intro">
-<p class="hero-eyebrow">Markdown publishing</p>
-<h1 id="intro">Markdown in.<br><span class="grad">URL out.</span></h1>
-<p class="hero-sub">Publish a local Markdown file as an immutable, browser-readable page. The link is the credential — <a href="${SAMPLE_URL}" target="_blank" rel="noopener noreferrer" aria-label="see a live demo (opens in a new tab)">see a live demo</a>.</p>
+<p class="hero-eyebrow">Markdown &amp; static sites</p>
+<h1 id="intro">Files in.<br><span class="grad">URL out.</span></h1>
+<p class="hero-sub">Publish a static site you can update in place, or share a Markdown snapshot — <a href="${SAMPLE_URL}" target="_blank" rel="noopener noreferrer" aria-label="see a live demo (opens in a new tab)">see a live demo</a>.</p>
 <p class="hero-actions"><a class="button button-primary" href="#use">Get started</a><a class="button button-ghost" href="${REPO}" target="_blank" rel="noopener noreferrer">GitHub</a></p>
 <div class="terminal">
 <div class="terminal-bar" aria-hidden="true"><span class="terminal-dot"></span><span class="terminal-dot"></span><span class="terminal-dot"></span></div>
@@ -220,7 +220,7 @@ ${LOGO_BLACK_SVG}
 <span class="prompt" aria-hidden="true"></span>mote login
 <span class="prompt" aria-hidden="true"></span>mote README.md</code></pre>
 </div>
-<p class="method-note">Log in to your Access-enabled Mote instance — it is remembered for future publishes. For other authentication modes, see the <a href="${DOCS}/authentication.md" target="_blank" rel="noopener noreferrer">authentication guide</a>.</p>
+<p class="method-note">For a <a href="${DOCS}/cli.md#static-sites" target="_blank" rel="noopener noreferrer">static site</a>, run <code>mote ./dist</code> on a Site-enabled instance. Include <code>index.html</code> and its assets in that folder.</p>
 </div>
 <div class="method">
 <div class="method-head"><span class="method-num">02</span><h3>MCP</h3><p class="method-desc">Connect your AI assistant. For example, with Codex:</p></div>
@@ -229,7 +229,7 @@ ${LOGO_BLACK_SVG}
 <pre tabindex="0" role="region" aria-label="Codex MCP setup commands"><code><span class="prompt" aria-hidden="true"></span>codex mcp add mote --url https://mote.pub/api/mcp
 <span class="prompt" aria-hidden="true"></span>codex mcp login mote</code></pre>
 </div>
-<p class="method-note">Use your own instance URL. Setup, tools, and verified clients: <a href="${DOCS}/mcp.md" target="_blank" rel="noopener noreferrer">MCP guide</a>.</p>
+<p class="method-note">Remote MCP accepts Markdown or HTML text. For local files or build folders, use <code>mote mcp</code>. See the <a href="${DOCS}/mcp.md" target="_blank" rel="noopener noreferrer">MCP guide</a>.</p>
 </div>
 <div class="method">
 <div class="method-head"><span class="method-num">03</span><h3>Skill</h3><p class="method-desc">Teach your agent when and how to publish.</p></div>
@@ -237,29 +237,29 @@ ${LOGO_BLACK_SVG}
 <div class="command-toolbar"><button type="button" class="copy-button" data-copy-command aria-label="Copy Skill command" hidden>Copy</button><span class="visually-hidden" role="status"></span></div>
 <pre tabindex="0" role="region" aria-label="Skill installation command"><code><span class="prompt" aria-hidden="true"></span>npx skills add flc1125/mote --skill mote</code></pre>
 </div>
-<p class="method-note">The skill uses your configured CLI or MCP tools; set up one of them first. See the <a href="${DOCS}/skill.md" target="_blank" rel="noopener noreferrer">Skill guide</a>.</p>
+<p class="method-note">The skill uses your configured CLI or MCP tools. Check which commands your installed version provides. See the <a href="${DOCS}/skill.md" target="_blank" rel="noopener noreferrer">Skill guide</a>.</p>
 </div>
 </section>
 <div class="stmt-band"><section class="section stmt" aria-labelledby="stmt-title">
-<h2 class="statement-line" id="stmt-title">Share a link.<br>Let them read.</h2>
+<h2 class="statement-line" id="stmt-title">Share a link.<br>Control access.</h2>
 <div class="statement-sub">
-<p>Readers do not need to sign in.</p>
-<p>Anyone with the link can access the document, so share it only with your intended audience.</p>
-<p>Publishing requires authentication.</p>
+<p>By default, anyone with the link can read without signing in.</p>
+<p>On supported instances, add a password or an expiration date to a document or site. You can use both.</p>
+<p>If you set a password, send it separately from the link.</p>
 </div>
 </section></div>
 <div class="why-band"><section class="section why" aria-labelledby="why-title">
 <h2 class="section-title" id="why-title">Why Mote</h2>
 <ul class="words">
-<li class="word-row"><span class="word">Immutable</span><span class="word-note">Every publish creates a new URL, so an existing link keeps pointing to the same version.</span></li>
-<li class="word-row"><span class="word">Self-contained</span><span class="word-note">Publish through the CLI or local MCP to upload local images alongside your Markdown.</span></li>
-<li class="word-row"><span class="word">Fast to open</span><span class="word-note">Static pages served through a CDN, ready to read in your browser.</span></li>
-<li class="word-row"><span class="word">No JavaScript</span><span class="word-note">Read the document and navigate its contents without running page scripts.</span></li>
+<li class="word-row"><span class="word">Markdown</span><span class="word-note">Each Markdown upload gets a new link. The CLI bundles local images, and the page is readable without JavaScript.</span></li>
+<li class="word-row"><span class="word">Static sites</span><span class="word-note">Publish a single HTML file or a build folder. Use the returned site ID to update the whole site at the same URL.</span></li>
+<li class="word-row"><span class="word">JavaScript</span><span class="word-note">Sites can run your JavaScript. Review the files you include before sharing.</span></li>
+<li class="word-row"><span class="word">Drafts</span><span class="word-note">Only the owner can preview a draft. On supported instances, save changes for review while readers see the current site.</span></li>
 <li class="word-row"><span class="word">Agent-ready</span><span class="word-note">Publish from your terminal or AI assistant, with an optional Skill to guide your agent.</span></li>
 </ul>
 </section></div>
 <footer class="home-footer">
-<span class="footer-brand"><span class="footer-mark" aria-hidden="true"></span>Mote — Markdown in, URL out.</span>
+<span class="footer-brand"><span class="footer-mark" aria-hidden="true"></span>Mote — Files in, URL out.</span>
 <span class="footer-group">
 <nav aria-label="Project links">
 <a href="${REPO}" target="_blank" rel="noopener noreferrer">GitHub</a>

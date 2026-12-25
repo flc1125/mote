@@ -228,7 +228,8 @@ describe('public homepage and branding', () => {
     expect(response.status).toBe(200);
     const html = await response.text();
     expect(html).toBe(HOME_HTML);
-    expect(html).toContain('Markdown in.');
+    expect(html).toContain('Markdown &amp; static sites');
+    expect(html).toContain('Files in.');
     expect(html).toContain('URL out.');
     expect(html).toContain(
       '<span class="prompt" aria-hidden="true"></span>npm install -g mote-cli\n' +
@@ -272,6 +273,17 @@ describe('public homepage and branding', () => {
     const withoutCsp = (headers: Headers) =>
       [...headers].filter(([name]) => name !== 'content-security-policy');
     expect(withoutCsp(response.headers)).toEqual(withoutCsp(document.headers));
+  });
+
+  it('explains link behavior, reader restrictions and owner previews on the homepage', () => {
+    expect(HOME_HTML).toContain('Each Markdown upload gets a new link');
+    expect(HOME_HTML).toContain('update the whole site at the same URL');
+    expect(HOME_HTML).toContain('Sites can run your JavaScript');
+    expect(HOME_HTML).toContain('By default, anyone with the link can read');
+    expect(HOME_HTML).toContain('a password or an expiration date');
+    expect(HOME_HTML).toContain('Only the owner can preview a draft');
+    expect(HOME_HTML).toContain('docs/cli.md#static-sites');
+    expect(HOME_HTML).not.toContain('Every publish creates a new URL');
   });
 
   it('keeps selectable command text free of decorative prompts and spacing', async () => {
