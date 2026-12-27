@@ -200,19 +200,19 @@ Formulas and diagram layout have [rendering budgets](markdown.md#rendering-budge
 
 ## Access-enabled deployments
 
-Use a separate hostname, Worker pair and R2 bucket for validation. The repository's `access-test` environment is project-specific: replace its account, routes, bucket and identity values rather than deploying it unchanged.
+Use separate hostnames, Workers and storage for validation. The repository's `access-test` environment is specific to Mote. Replace its account, routes, R2 bucket, D1 database and identity settings with your own.
 
-The test API and Viewer serve `test.mote.pub`. Admin serves `admin.test.mote.pub` with its own Access application. These Workers share the private `mote-test-documents` bucket and `mote-test-catalog` database. The logical environment name is `access-test`. `apps/auth-probe` uses fake account/identity values and no routes for local regression tests and dry-run builds only; never point it at live resources.
+The test API and Viewer serve `test.mote.pub`. Site serves `*.test.mote.pub`, with a more specific route for Admin at `admin.test.mote.pub`. All four Workers share the private `mote-test-documents` bucket and `mote-test-catalog` database. Use `apps/auth-probe` only for local regression tests and dry-run builds with fake identities and no routes. Never bind it to live resources.
 
-Use the same publisher Access application for these paths on `<your-domain>`. Verify coverage of exact paths and subpaths. Keep Admin on its own host and Access application.
+The Worker route `<your-domain>/api/*` sends requests to the API, including the public health check. Configure three public hostname destinations on the same publisher Access application. Keep Admin on its own host and Access application.
 
-| When                                           | API paths                                    | Purpose                                                                             |
-| ---------------------------------------------- | -------------------------------------------- | ----------------------------------------------------------------------------------- |
-| Publishing and login                           | `/api/mcp`, `/api/auth/*`, `/api/v1/publish` | Remote tools, identity and Markdown uploads                                         |
-| Before using a recovery-aware CLI or local MCP | `/api/v1/operations`                         | Capability check even when recovery is off. Also serves status queries when enabled |
-| Site publishing                                | `/api/v1/sites` and `/api/v1/sites/*`        | Creation, updates and enabled draft uploads                                         |
-| Owner management or private drafts             | `/api/v1/management`                         | Settings and draft actions                                                          |
-| Tracked writes                                 | `/api/v1/operations/*`                       | Verify coverage before enabling tracked submissions                                 |
+| Access destination         | Purpose                                                                           |
+| -------------------------- | --------------------------------------------------------------------------------- |
+| `<your-domain>/api/mcp`    | Remote MCP and the exact resource URL used by OAuth discovery                     |
+| `<your-domain>/api/auth/*` | Session checks at `/api/auth/session`                                             |
+| `<your-domain>/api/v1/*`   | Markdown and Site uploads, settings, drafts, operation queries and tracked writes |
+
+The [path wildcard](https://developers.cloudflare.com/cloudflare-one/access-controls/policies/app-paths/) covers nested paths such as `/api/v1/operations/sites` and excludes the parent `/api/v1`. New endpoints under `/api/v1/` share the publisher policy. The Worker still verifies each publisher and enforces owner permissions. Review coverage before introducing another API prefix.
 
 Before upgrading clients, use the intended publisher identity to send `POST /api/v1/operations` with `{"action":"capabilities"}`. With recovery disabled, expect HTTP 200, `mode: "off"` and `actions: []`. Ordinary uploads can proceed without an explicit operation ID. A `401` or `403` stops the upload. Check the API path, login and publisher mapping. Anonymous requests must receive no capability data. MCP login alone does not test this path.
 

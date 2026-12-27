@@ -68,6 +68,10 @@ pnpm --filter @mote/api dev
 
 Wrangler prints the local address; `/api/health` is the API health endpoint. Run `pnpm --filter @mote/viewer dev` for the Viewer (`/health`). Local health checks do not establish a complete authenticated publishing setup: the checked-in configuration uses Access. The Worker integration suites provide isolated storage and authentication fixtures for testing request behavior. Instance configuration and end-to-end deployment are covered by [self-hosting](docs/self-hosting.md).
 
+### Publisher API routes
+
+Put new v1 publisher endpoints under `/api/v1/`. The [publisher Access application](docs/self-hosting.md#access-enabled-deployments) covers this prefix with `/api/v1/*`. Keep the Worker's authentication checks before reading the body and verify ownership for management actions. Test both allowed and denied requests. Review Access coverage separately for a new prefix or the bare `/api/v1` path. Keep `/api/health` public and preserve the exact `/api/mcp` OAuth resource.
+
 ## Verify a change
 
 Before submitting a PR, run the same sequence as CI:

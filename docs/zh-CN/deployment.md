@@ -55,18 +55,24 @@
 
 [生产后台](https://admin.mote.pub/) 已开启管理写入（`adminMode: "managed"`）。独立的 Cloudflare Access 应用仅允许本人登录。登录后可以编辑管理名称和备注、收藏、归档、停用、恢复或永久删除 Markdown 文档。还可以查看 Site 版本、打开预览、回滚和管理访问状态。
 
-生产 Site 通过 `*.mote.pub/*` 提供固定地址和版本预览。保留后台及测试环境的精确路由。发布端 Access 应用同时保护 `/api/v1/sites` 和 `/api/v1/sites/*`。CLI 和 MCP 通过 API 发布，生产 API 的 `MOTE_SITE_DOMAIN` 设为 `mote.pub`。
+生产 Site 通过 `*.mote.pub/*` 提供固定地址和版本预览。保留后台及测试环境的精确路由。CLI 和 MCP 通过 API 发布，生产 API 的 `MOTE_SITE_DOMAIN` 设为 `mote.pub`。
+
+每个环境的[发布端 Access 应用](self-hosting.md#access-部署)保护各自 API 主机上的 `/api/mcp`、`/api/auth/*` 和 `/api/v1/*`。将单列的 v1 路径合并为通配符时，先保存原目标列表，在现有应用中修改并保留 AUD、授权策略和 Managed OAuth 配置。先验证 `test.mote.pub`，通过后再改 `mote.pub`。逐环境读回目标，检查多层 v1 路径、新纳入的路径、CLI 鉴权、MCP 发现及公开的 `/api/health`。若验收失败，在受影响的环境还原原目标列表。
 
 API 和 Viewer 的构建不会部署 Admin 或 Site。涉及多个 Worker 的变更需核对各自的活动版本，并按[独立部署步骤](#逐个准备-worker)处理。合并本身不会应用 D1 迁移或开启对应功能。
 
-`access-test` 的 API、Viewer 和 Admin 已切换到 `managed`，共用 `mote-test-catalog` 和 `mote-test-documents`。Admin 和 Site 保留本地开发配置。测试环境保持关闭 Site 发布。在仓库根目录执行 `pnpm --filter @mote/site --filter @mote/admin build`，分别验证本地、测试和生产配置。日志标有 `(simulation)` 时，对应 Worker 尚未启用，构建使用临时绑定。此时准备命令会拒绝生成部署文件。
+`access-test` 的 API、Viewer、Admin 和 Site 已切换到 `managed`，共用 `mote-test-catalog` 和 `mote-test-documents`。测试和生产环境均已开启 Site 发布和本人管理。只有测试环境启用了私有草稿、发布结果恢复和 API 每 5 分钟执行一次的对账任务。
+
+请保留 `mote-test-tls` 的预览专用域名绑定和 `tls-anchor` Preview，以维持泛域名 HTTPS。除 Admin 的精确路由外，`*.test.mote.pub` 请求由测试 Site 处理。
+
+Admin 和 Site 保留本地开发配置。在仓库根目录执行 `pnpm --filter @mote/site --filter @mote/admin build`，分别验证本地、测试和生产配置。日志标有 `(simulation)` 时，对应 Worker 尚未启用，构建使用临时绑定。此时准备命令会拒绝生成部署文件。
 
 | 环境          | Admin Worker 和路由                         | Site Worker 和路由                     |
 | ------------- | ------------------------------------------- | -------------------------------------- |
 | `access-test` | `mote-test-admin` · `admin.test.mote.pub/*` | `mote-test-site` · `*.test.mote.pub/*` |
 | `production`  | `mote-admin` · `admin.mote.pub/*`           | `mote-site` · `*.mote.pub/*`           |
 
-测试环境的 Markdown 和 API 使用 `https://test.mote.pub`，远程 MCP 使用 `https://test.mote.pub/api/mcp`，后台使用 `https://admin.test.mote.pub`。测试环境仅使用以上域名。旧客户端需更新地址并重新登录。发布端和后台分别使用独立的 Access 应用，后台同时保留精确路由和用于签发证书的自定义域名。
+测试环境的 Markdown 和 API 使用 `https://test.mote.pub`，远程 MCP 使用 `https://test.mote.pub/api/mcp`，后台使用 `https://admin.test.mote.pub`。旧客户端需更新地址并重新登录。发布端和后台分别使用独立的 Access 应用，后台同时保留精确路由和用于签发证书的自定义域名。
 
 首次部署时先在 `access-test` 完整演练，生产上线另行评审。各 Worker 独立构建，完成顺序不固定，每一步都要核实线上版本再继续。
 
@@ -112,7 +118,7 @@ node scripts/workers/prepare.mjs site production && pnpm --filter @mote/site exe
 
 ### 自定义子域名
 
-生产环境 `mote.pub` 已开启自定义子域名。`access-test` 环境仍关闭 Site 发布。自托管实例需显式启用别名。已经启用通配 DNS、HTTPS 与 Site 路由的实例无需为每个名称配置路由。上线前复核通配覆盖、精确服务路由、保留名和登录 Cookie 范围。
+生产和 `access-test` 环境分别在 `mote.pub` 和 `test.mote.pub` 下开启自定义子域名。自托管实例需显式启用别名。已经启用通配 DNS、HTTPS 与 Site 路由的实例无需为每个名称配置路由。上线前复核通配覆盖、精确服务路由、保留名和登录 Cookie 范围。
 
 1. 备份 D1，迁移到 `0005_site_aliases.sql`。无需回填站点或重写 R2。先升级所有读取、写入和清理逻辑。
 2. 环境清单 `scripts/workers/targets.json` 中的 `storage` 需启用 `sites: true`。先设 `aliases: "read"`，可用 `reservedSubdomains` 小写名称数组追加系统保留名。在对应环境 API 的 Wrangler 变量中同步 `MOTE_SITE_ALIASES`，非空保留名列表用逗号连接写入 `MOTE_RESERVED_SUBDOMAINS`。Site 和 Admin 的生成配置会使用同一份清单。先部署 Site，再部署 Admin 和 API。
@@ -121,7 +127,7 @@ node scripts/workers/prepare.mjs site production && pnpm --filter @mote/site exe
 
 ## 访问权限上线
 
-生产配置在 API 和 Admin 开启密码与有效期写入，`access-test` 配置仍关闭这两项写入。关闭写入后，读取检查仍然生效。各环境分别评审。
+生产和 `access-test` 配置均在 API 和 Admin 开启密码与有效期写入。关闭写入后，读取检查仍然生效。各环境分别评审。
 
 1. 备份 D1，在隔离环境演练还原。按顺序在 0005 后应用 `packages/storage/migrations/0006_publication_access.sql`。核对记录数、状态、别名和线上版本。历史记录默认凭链接、长期有效，无需重写 R2。
 2. 先升级 Viewer、Site、Admin 和 API。保持执行前缓存关闭，使用 HTTPS。核对根域 `/unlock`、站点 `POST /_mote/reader` 的路由，保留共享存储模块调用 scrypt 所需的 `nodejs_compat`。在目标 Workers 套餐验证密码校验的 CPU 用量和并发预算。如果运行时拒绝旧版 PBKDF2 的 22 万次迭代，由本人在后台重设受影响的密码。
@@ -132,10 +138,10 @@ node scripts/workers/prepare.mjs site production && pnpm --filter @mote/site exe
 
 ## 本人管理接口
 
-默认关闭，测试与生产环境分别评审。完成子域名和访问权限迁移后，无需新增迁移。
+未配置时默认关闭管理功能。测试和生产 API 均已显式设为 `write`。两个环境分别评审。完成子域名和访问权限迁移后，无需新增迁移。
 
 1. 确认 API 与 Viewer 都已启用 `managed`，`VIEWER_BASE_URL` 与 HTTPS API 同源。核对 `MOTE_PUBLISHERS` 映射和使用本人 API 身份的所有客户端及自动化。它们会共享管理权限。仅发布的任务应使用独立身份。
-2. 单独评审 Access 后，将精确路径 `/api/v1/management` 纳入保护 `/api/mcp` 的 API Access 应用，核对 Worker 路由。在 API Worker 的 `MOTE_MANAGEMENT_SUBJECT` 密钥中设置 **API Access 验证的用户 subject**。不要填邮箱、照搬后台主体或将值写入仓库。
+2. 确认发布端应用的 `/api/v1/*` 覆盖 `/api/v1/management`，并核对鉴权后请求能到达 API Worker。在 API Worker 的 `MOTE_MANAGEMENT_SUBJECT` 密钥中设置 **API Access 验证的用户 subject**。不要填邮箱、照搬后台主体或将值写入仓库。
 3. 在 `scripts/workers/targets.json` 对应环境设置 `storage.management` 为 `"read"`，同步设置 `apps/api/wrangler.toml` 的 `MOTE_MANAGEMENT_MODE = "read"`。用获准样本验证本人可读、`actions` 为空、写入和其他身份被拒绝。远程 MCP 只增加 `get_publication_settings`。
 4. 经批准后两处改为 `"write"`。子域名检查和变更还需匹配站点域名且 `MOTE_SITE_ALIASES = "write"`。访问策略变更还需 `MOTE_ACCESS_WRITES = "enabled"`。用获准样本验收 CLI、两种 MCP、旧修订号冲突与旧版客户端更新。
 
@@ -158,7 +164,7 @@ node scripts/workers/prepare.mjs site production && pnpm --filter @mote/site exe
 默认关闭。测试和生产环境分别评审。Viewer 和 Site 无需配置新开关。
 
 1. 先部署兼容代码并保持关闭。备份 D1、演练恢复，在 0007 后应用 [0008](../../packages/storage/migrations/0008_publication_requests.sql)。验证原有文档与站点发布路径。无需重写 R2。
-2. 单独评审原 API Access 应用对 `/api/v1/operations` 和 `/api/v1/operations/*` 的覆盖。保留发布身份映射、OAuth、管理主体及 `/api/mcp` 保护。核对 HTTPS 实例源与 `VIEWER_BASE_URL` 一致。Admin 继续使用独立 Access。
+2. 确认 `/api/v1/*` 同时保护能力查询 `/api/v1/operations` 和下级追踪写入路径，例如 `/api/v1/operations/publish`。保留发布身份映射、OAuth、管理主体及 `/api/mcp` 保护。核对 HTTPS 实例源与 `VIEWER_BASE_URL` 一致。Admin 继续使用独立 Access。
 3. 在 `scripts/workers/targets.json` 对应环境的 `storage` 中设 `recovery: "read"`。API 对应 Wrangler 配置的 `MOTE_PUBLICATION_RECOVERY` 同步填写。在 API 的 `[triggers]` 或 `[env.access-test.triggers]` 下设置 `crons = ["*/5 * * * *"]`，分别检查两个环境实际生效的定时任务。使用草稿时重新生成托管后台配置。核对能力响应，验证追踪写入被拒绝。
 4. 获批后两处开关改为 `write`。用获准样本模拟提交后断线，验证只生成一个结果、编号不可复用、跨身份隔离、后续版本及删除撤回。已启用[私有草稿](#site-私有草稿)时验证本人重新打开后台后可查回上线结果，无需再次切换。
 5. 监控调度、未决记录、清理积压和 D1 增长。每个身份和每个空间分别允许 8 和 64 个在途任务、每小时 30 和 300 个失败记录、每分钟 60 和 600 次状态查询。每轮最多对账 10 条过期执行记录，处理 10 个清理任务。执行期限为 15 分钟。确认失败且执行期限已过，再等至少 15 分钟才清理。清空前缀至少 15 分钟后复查。发现迟到对象时重新计时。该机制假设在途写入会在最后一次复查前结束，存储中断超过这个窗口时需排查残留对象。证据不一致时需受控人工核对，不强制重发。
