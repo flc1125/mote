@@ -1,6 +1,6 @@
 {
   "name": "@mote/cli",
-  "version": "0.9.1",
+  "version": "0.10.0",
   "private": false,
   "type": "module",
   "description": "Publish Markdown, HTML and static sites with the Mote CLI and local MCP server.",

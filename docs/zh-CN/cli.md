@@ -208,7 +208,7 @@ mote report.html --expires-at 2030-01-15T18:00:00+08:00
 
 ## 管理已有链接
 
-在[启用本人管理](deployment.md#本人管理接口)的实例上，用本人 OAuth 登录。通过 `mote access --help` 和 `mote site --help` 核对支持情况。npm 已发布的 `mote-cli@0.9.1` 仅支持在新建时设置子域名、密码和有效期。文档使用发布回执的 `id`，站点用 `siteId`，遗失 ID 时在后台查询。更改分享设置无需源文件，也不会创建新版本。
+在[启用本人管理](deployment.md#本人管理接口)的实例上，用本人 OAuth 登录。通过 `mote access --help` 和 `mote site --help` 核对支持情况。管理已有链接需要 `mote-cli` 0.10.0 或更新版本。0.9.1 仅支持在新建时设置子域名、密码和有效期。文档使用发布回执的 `id`，站点用 `siteId`，遗失 ID 时在后台查询。更改分享设置无需源文件，也不会创建新版本。
 
 ```sh
 mote access show site "$SITE_ID" --json
@@ -247,7 +247,7 @@ mote access expiry set site "$SITE_ID" --expires-in 7d --if-revision 12 --yes --
 
 ## 本地站点检查与项目关联
 
-当前源码构建已提供以下命令，已安装的版本可用 `mote site --help` 核实。这些命令不登录、不联网、不上传，不改变线上站点。
+`mote-cli` 从 0.10.0 起提供以下命令，可用 `mote site --help` 核实。这些命令不登录、不联网、不上传，不改变线上站点。
 
 ### 检查待发布的产物
 
@@ -286,7 +286,7 @@ mote site status --json
 
 ## 发布结果查询
 
-源码版 CLI 在[已启用恢复的实例](deployment.md#发布结果查询)上会在写入前保存操作编号，支持新建 Markdown、新建 Site、同址更新、保存草稿和草稿上线。自动化可预先保存一个小写 UUID v4，用 `--operation-id "$OPERATION_ID"` 要求本次写入必须可查。每次操作单独分配，保存草稿和上线用不同编号。
+在[已启用恢复的实例](deployment.md#发布结果查询)上，`mote-cli` 从 0.10.0 起会在写入前保存操作编号，支持新建 Markdown、新建 Site、同址更新、保存草稿和草稿上线。可用 `mote operation --help` 查看查询命令。自动化可预先保存一个小写 UUID v4，用 `--operation-id "$OPERATION_ID"` 要求本次写入必须可查。每次操作单独分配，保存草稿和上线用不同编号。
 
 断线后停止写入。如果已知编号，可以直接运行第二行。
 
@@ -312,7 +312,7 @@ mote operation status "$OPERATION_ID" --json
 
 ## Site 私有草稿
 
-使用已[启用草稿](deployment.md#site-私有草稿)的实例和本人 OAuth 登录。源码版可用 `mote site --help` 查看命令。核对站点 ID，检查完整产物、脚本和外部请求。
+使用已[启用草稿](deployment.md#site-私有草稿)的实例和本人 OAuth 登录。使用 `mote-cli` 0.10.0 或更新版本，通过 `mote site --help` 查看草稿命令。核对站点 ID，检查完整产物、脚本和外部请求。
 
 ```sh
 mote site check ./dist --json

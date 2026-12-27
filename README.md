@@ -113,7 +113,7 @@ A single HTML file becomes `index.html`. To include local resources, publish the
 
 ### Checking a site, reviewing changes and recovering a result
 
-The repository can be ahead of the [npm release](CHANGELOG.md). Look for the commands in `mote --help` and `mote site --help`, or inspect the MCP server's `tools/list`. Drafts and tracking also need support on your instance.
+Use [`mote-cli` 0.10.0 or later](CHANGELOG.md) for these CLI and local MCP features. After upgrading, restart `mote mcp` and refresh the tool list. For remote MCP, check `tools/list` on your instance. Drafts and recovery also require server support.
 
 - **Before uploading**, run `mote site check ./dist` to check local assets offline. [Link the project](docs/cli.md#local-site-checks-and-project-links) to remember an existing Site. Updating it still requires an explicit target.
 - **Before replacing a live site**, use a [private draft](docs/cli.md#private-site-drafts) to review the new snapshot as the owner. Readers keep seeing the current version until you promote the draft.

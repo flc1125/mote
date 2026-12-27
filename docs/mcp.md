@@ -15,7 +15,7 @@ Production `mote.pub` uses Access. Client/platform verification is listed above;
 
 ## Local Site tools
 
-Check `tools/list` after restarting `mote mcp`. These four tools are available in the source build and run locally without login or upload. The remote server never accepts project paths.
+These four tools run locally without login or upload in `mote-cli` 0.10.0 and later. Restart `mote mcp` after upgrading and check `tools/list`. The remote server never accepts project paths.
 
 | Tool               | Required arguments                                                 | Result                                                                                           |
 | ------------------ | ------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------ |
