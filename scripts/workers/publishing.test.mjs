@@ -98,18 +98,32 @@ it('keeps disabled production Workers out of the deployment plan', () => {
   });
 });
 
-it('keeps the test Admin managed and its Site disabled', () => {
+it('enables test Site and drafts while keeping owner-only bindings on Admin', () => {
   const { admin, site } = publishingPlan('access-test');
-  expect(site).toBeNull();
-  expect(admin.vars).not.toHaveProperty('MOTE_ACCESS_WRITES');
-  expect(admin.vars).toMatchObject({
+  expect(site.name).toBe('mote-test-site');
+  expect(site.routes).toEqual([{ pattern: '*.test.mote.pub/*', zone_name: 'mote.pub' }]);
+  expect(site.vars).toEqual({
     MOTE_STORAGE_MODE: 'managed',
     MOTE_SITE_DOMAIN: 'test.mote.pub',
+    MOTE_SITE_ALIASES: 'write',
+    MOTE_SITE_DRAFTS: 'write',
+    MOTE_SITE_DRAFTS_EPOCH: expect.stringMatching(/^\d{13}$/),
+  });
+  expect(site).not.toHaveProperty('secrets');
+  expect(admin.name).toBe('mote-test-admin');
+  expect(admin.secrets).toEqual({ required: ['MOTE_ADMIN_SUBJECT', 'MOTE_CSRF_SECRET'] });
+  expect(admin.vars).toEqual({
+    MOTE_STORAGE_MODE: 'managed',
+    MOTE_SITE_DOMAIN: 'test.mote.pub',
+    MOTE_ACCESS_ISSUER: targets.issuer,
+    MOTE_ACCESS_AUD: targets.publishingWorkers['access-test'].adminAud,
     MOTE_ACCESS_HOSTNAME: 'admin.test.mote.pub',
     MOTE_SPACE_ID: 'mote-test',
+    MOTE_SITE_ALIASES: 'write',
+    MOTE_ACCESS_WRITES: 'enabled',
+    MOTE_SITE_DRAFTS: 'write',
+    MOTE_PUBLICATION_RECOVERY: 'write',
   });
-  expect(admin.vars).not.toHaveProperty('MOTE_ACCESS_PREVIOUS_HOSTNAME');
-  expect(admin.vars).not.toHaveProperty('MOTE_SITE_ALIASES');
   expect(admin.routes).toEqual([
     { pattern: 'admin.test.mote.pub/*', zone_name: 'mote.pub' },
     { pattern: 'admin.test.mote.pub', custom_domain: true },

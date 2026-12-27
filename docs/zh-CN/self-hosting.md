@@ -199,19 +199,19 @@ Header: Authorization: Bearer <你的 token>
 
 ## Access 部署
 
-使用独立测试域名、Worker 与 R2。仓库的 `access-test` 绑定属于本项目，不得原样部署到别人的账号或复制其 AUD 到生产。
+使用独立的测试域名、Worker 和存储。仓库的 `access-test` 专用于本项目。自托管时请替换为自己的账号、路由、R2 桶、D1 数据库和身份配置，不得将测试 AUD 复制到生产环境。
 
-测试 API 和 Viewer 使用 `test.mote.pub`，后台使用 `admin.test.mote.pub` 和独立的 Access 应用。三个 Worker 共用私有桶 `mote-test-documents` 和数据库 `mote-test-catalog`。`apps/auth-probe` 使用虚拟账户/身份配置且无路由，仅用于本地回归测试和 dry-run 构建，不得指向真实云端资源。
+测试 API 和 Viewer 使用 `test.mote.pub`。Site 使用 `*.test.mote.pub`，其中 `admin.test.mote.pub` 的精确路由优先交给 Admin。四个 Worker 共用私有桶 `mote-test-documents` 和数据库 `mote-test-catalog`。`apps/auth-probe` 仅用于本地回归测试和 dry-run 构建。使用模拟身份，不配置路由，禁止绑定线上资源。
 
-在 `<your-domain>` 上，按下表将相应路径纳入同一个发布端 Access 应用。逐项验证精确路径和子路径。Admin 使用独立主机和 Access 应用。
+Worker 路由 `<your-domain>/api/*` 将请求转发给 API，包括公开的健康检查。在同一个发布端 Access 应用中配置以下三个公开主机名目标。Admin 使用独立主机和 Access 应用。
 
-| 何时需要                         | API 路径                                     | 用途                                                       |
-| -------------------------------- | -------------------------------------------- | ---------------------------------------------------------- |
-| 基础发布与登录                   | `/api/mcp`、`/api/auth/*`、`/api/v1/publish` | 远程工具、身份查询和 Markdown 上传                         |
-| 使用支持恢复的 CLI 或本地 MCP 前 | `/api/v1/operations`                         | 上传前查询能力，恢复关闭时也需要。开启后还用于查询操作结果 |
-| 启用 Site 发布                   | `/api/v1/sites` 和 `/api/v1/sites/*`         | 新建、更新和已启用的草稿上传                               |
-| 启用本人管理或私有草稿           | `/api/v1/management`                         | 管理设置及草稿操作                                         |
-| 启用追踪写入                     | `/api/v1/operations/*`                       | 开放追踪写入前核实子路径覆盖                               |
+| Access 目标                | 用途                                                      |
+| -------------------------- | --------------------------------------------------------- |
+| `<your-domain>/api/mcp`    | 远程 MCP 及 OAuth 发现使用的完整资源地址                  |
+| `<your-domain>/api/auth/*` | 通过 `/api/auth/session` 验证登录状态                     |
+| `<your-domain>/api/v1/*`   | Markdown 和 Site 发布、设置管理、草稿、操作查询及追踪写入 |
+
+[路径通配符](https://developers.cloudflare.com/cloudflare-one/access-controls/policies/app-paths/) 覆盖 `/api/v1/operations/sites` 等多层路径，不包含父路径 `/api/v1`。`/api/v1/` 下新增的接口沿用发布端策略。Worker 仍须验证发布身份，并按操作核实所有者权限。引入其他 API 前缀前，单独评审 Access 覆盖范围。
 
 升级客户端前，用实际发布身份向 `POST /api/v1/operations` 发送 `{"action":"capabilities"}`。恢复关闭时应返回 HTTP 200、`mode: "off"` 和 `actions: []`。普通发布可省略操作编号继续上传。收到 `401` 或 `403` 时客户端会停止上传，先检查 API 路径、登录状态和发布者映射。匿名请求不应取得能力数据。仅验证 MCP 登录无法覆盖这条路径。
 

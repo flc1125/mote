@@ -55,18 +55,24 @@ Production API and Viewer use `managed` storage. They share the `mote-catalog` D
 
 [Production Admin](https://admin.mote.pub/) runs in managed mode (`adminMode: "managed"`). Its dedicated Access application restricts sign-in to the owner. The owner can edit private metadata, organize Markdown links, disable and restore access, and permanently delete documents. The owner can also review Site versions, open previews, roll back and manage access.
 
-Production Site serves stable URLs and version previews on `*.mote.pub/*`. Keep the exact Admin and test routes in place. The publishing Access application covers both `/api/v1/sites` and `/api/v1/sites/*`. CLI and MCP publish through the API with `MOTE_SITE_DOMAIN` set to `mote.pub`.
+Production Site serves stable URLs and version previews on `*.mote.pub/*`. Keep the exact Admin and test routes in place. CLI and MCP publish through the API with `MOTE_SITE_DOMAIN` set to `mote.pub`.
+
+Each environment's [publisher Access application](self-hosting.md#access-enabled-deployments) protects `/api/mcp`, `/api/auth/*` and `/api/v1/*` on its API host. When replacing individual v1 paths, save the original destinations and edit the existing application. Keep its audience, policies and Managed OAuth settings. Verify `test.mote.pub` before changing `mote.pub`. Read back the destinations and test a nested v1 path, a newly covered path, CLI authentication, MCP discovery and public `/api/health`. If verification fails, restore the original destinations in that environment.
 
 API and Viewer builds do not deploy Admin or Site. For changes that span these Workers, check each active version and follow the [separate deployment steps](#preparing-each-worker). A merge alone does not apply D1 migrations or turn on the corresponding features.
 
-In `access-test`, API, Viewer and Admin share the managed `mote-test-catalog` database and `mote-test-documents` bucket. Admin and Site keep local fixtures for development. Site publishing stays disabled in the test environment. Run `pnpm --filter @mote/site --filter @mote/admin build` at the repository root. It dry-runs both fixtures and both target environments. A log marked `(simulation)` uses temporary bindings because the corresponding Worker is disabled. The preparation command refuses to generate a deployment file for a disabled Worker.
+In `access-test`, API, Viewer, Admin and Site share the managed `mote-test-catalog` database and `mote-test-documents` bucket. Both environments enable Site publishing and owner management. Only `access-test` enables private drafts, publication recovery and the API's five-minute reconciliation schedule.
+
+Keep the preview-only `mote-test-tls` domain binding and its `tls-anchor` Preview in place for wildcard HTTPS. The Site route handles requests under `*.test.mote.pub` except for the exact Admin route.
+
+Admin and Site keep local fixtures for development. Run `pnpm --filter @mote/site --filter @mote/admin build` at the repository root. It dry-runs both fixtures and both target environments. A log marked `(simulation)` uses temporary bindings because the corresponding Worker is disabled. The preparation command refuses to generate a deployment file for a disabled Worker.
 
 | Environment   | Admin Worker and route                      | Site Worker and route                  |
 | ------------- | ------------------------------------------- | -------------------------------------- |
 | `access-test` | `mote-test-admin` · `admin.test.mote.pub/*` | `mote-test-site` · `*.test.mote.pub/*` |
 | `production`  | `mote-admin` · `admin.mote.pub/*`           | `mote-site` · `*.mote.pub/*`           |
 
-Test clients use `https://test.mote.pub` for Markdown and the API, `https://test.mote.pub/api/mcp` for remote MCP, and `https://admin.test.mote.pub` for management. Only these test hosts are supported. Update older clients and sign in again. Keep separate Access applications for publishing and management. Admin needs both its exact route and the custom domain for TLS.
+Test clients use `https://test.mote.pub` for Markdown and the API, `https://test.mote.pub/api/mcp` for remote MCP, and `https://admin.test.mote.pub` for management. Update older clients and sign in again. Keep separate Access applications for publishing and management. Admin needs both its exact route and the custom domain for TLS.
 
 For a new installation, rehearse each step on `access-test` before a separate production review. Check each live deployment before advancing. Independent builds can finish in either order.
 
@@ -112,7 +118,7 @@ The generator checks the repository configuration only. Verify DNS, TLS, Access,
 
 ### Site subdomains
 
-Production enables custom subdomains on `mote.pub`. The `access-test` environment keeps Site publishing disabled. Other installations opt in explicitly. No extra route is needed on an instance that already serves Sites on a proxied wildcard with valid HTTPS. Recheck wildcard coverage, exact routes and authentication cookie scope before rollout. Keep your existing service names reserved.
+Production and `access-test` enable custom subdomains under `mote.pub` and `test.mote.pub` respectively. Other installations opt in explicitly. No extra route is needed on an instance that already serves Sites on a proxied wildcard with valid HTTPS. Recheck wildcard coverage, exact routes and authentication cookie scope before rollout. Keep your existing service names reserved.
 
 1. Back up D1 and apply migrations through `0005_site_aliases.sql`. No Site or R2 backfill is needed. Upgrade the readers, API and Admin cleanup code before allowing writes.
 2. In the environment's `storage` settings in `scripts/workers/targets.json`, set `aliases` to `read` with `sites: true`. Optional `reservedSubdomains` is an array of additional lowercase labels. Mirror the mode in the matching API Wrangler vars under `MOTE_SITE_ALIASES` and the nonempty list as comma-separated `MOTE_RESERVED_SUBDOMAINS`. The Site and Admin generators use these same settings. Deploy Site first, then Admin and API.
@@ -121,7 +127,7 @@ Production enables custom subdomains on `mote.pub`. The `access-test` environmen
 
 ## Publication access
 
-The production configuration enables password and expiration changes in the API and Admin. The `access-test` configuration keeps these writes off. Reader checks remain active even when writes are off. Review each environment independently.
+The production and `access-test` configurations enable password and expiration changes in the API and Admin. Reader checks remain active even when writes are off. Review each environment independently.
 
 1. Back up D1 and rehearse restoration in isolation. Apply `packages/storage/migrations/0006_publication_access.sql` after 0005. Check publication counts, lifecycle states, aliases and current deployments. Existing rows default to link access without expiration. No R2 rewrite is needed.
 2. Deploy compatible Viewer, Site, Admin and API builds before allowing policy changes. Keep pre-Worker caches off, require HTTPS, and check that the root `/unlock` and Site `POST /_mote/reader` reach the correct Workers. Keep `nodejs_compat` enabled for scrypt in the shared storage package. Test password verification CPU and concurrency on the target Workers plan. If it rejects the previous 220,000-iteration PBKDF2 profile, the owner must reset any affected passwords in Admin.
@@ -132,10 +138,10 @@ To stop new policy writes, remove both settings and redeploy the compatible writ
 
 ## Owner management
 
-Management is off by default. Treat test and production as separate approvals. No additional migration is needed after the alias and access migrations.
+Management defaults to `off` when omitted. Both API environments explicitly set it to `write`. Treat test and production as separate approvals. No additional migration is needed after the alias and access migrations.
 
 1. Confirm that the API and Viewer use managed storage, that `VIEWER_BASE_URL` matches the HTTPS API origin and that `MOTE_PUBLISHERS` maps the owner. Review **all** clients and automation using that API user. They will share the same management permissions. Use a separate identity for publish-only automation.
-2. After separate Access review, protect the exact `/api/v1/management` path in the same API Access application as `/api/mcp` and verify API routing. Configure the API Worker's `MOTE_MANAGEMENT_SUBJECT` secret with the verified **API Access user subject**. Keep it out of the repository. Do not substitute an email or the Admin application's subject.
+2. Verify that the publisher application's `/api/v1/*` rule covers `/api/v1/management` and that the request reaches the API Worker after authentication. Configure the API Worker's `MOTE_MANAGEMENT_SUBJECT` secret with the verified **API Access user subject**. Keep it out of the repository. Do not substitute an email or the Admin application's subject.
 3. Set `storage.management` to `"read"` in the chosen environment in `scripts/workers/targets.json` and mirror `MOTE_MANAGEMENT_MODE = "read"` in the corresponding `apps/api/wrangler.toml` variables. Verify owner reads on an approved ID, empty `actions`, denied writes and denied access for other identities. Only `get_publication_settings` should appear among remote management tools.
 4. After approval change both settings to `"write"`. Subdomain checks and changes also require the matching Site domain and `MOTE_SITE_ALIASES = "write"`. Access changes require `MOTE_ACCESS_WRITES = "enabled"`. Verify with an approved sample over CLI and both MCP transports. Check that a stale revision fails and older publishing clients still preserve settings.
 
@@ -158,7 +164,7 @@ Recovery is off by default. Keep test and production approvals separate. No read
 Verify the [capability query](self-hosting.md#access-enabled-deployments) before client upgrades. In `off` mode ordinary uploads can proceed without tracking. In `read` mode the recovery-aware CLI and local MCP stop even ordinary uploads after the probe. Plan a maintenance window. Older clients and untracked remote MCP requests can still write. In `write` mode verify the returned `actions` for each intended publisher.
 
 1. Deploy compatible code with recovery off. Back up D1, rehearse restoration and apply [0008](../packages/storage/migrations/0008_publication_requests.sql) after 0007. Verify the existing document and Site paths before enabling tracking. No R2 backfill is needed.
-2. Review Access coverage for both `/api/v1/operations` and `/api/v1/operations/*` on the existing API application. Keep the same publisher mapping, OAuth and management subject. Verify the exact HTTPS origin against `VIEWER_BASE_URL`. Admin uses its own existing Access application. Retain protection for `/api/mcp`.
+2. Verify that `/api/v1/*` protects the capability query at `/api/v1/operations` and tracked writes under it, including `/api/v1/operations/publish`. Keep the same publisher mapping, OAuth and management subject. Verify the exact HTTPS origin against `VIEWER_BASE_URL`. Admin uses its own existing Access application. Retain protection for `/api/mcp`.
 3. In that environment's `storage` in `scripts/workers/targets.json`, set `recovery` to `read`. Mirror it as `MOTE_PUBLICATION_RECOVERY` in the API Wrangler vars. Configure `crons = ["*/5 * * * *"]` under the corresponding API `[triggers]` or `[env.access-test.triggers]`. Verify the effective trigger in each environment. Rebuild the managed Admin configuration if using drafts. Validate the capabilities response and confirm tracked writes are rejected.
 4. After approval set both mode values to `write`. Use an approved fixture to interrupt the response and confirm that status returns one receipt. Check reuse, identity isolation, later versions and withdrawal. For [drafts](#private-site-drafts), also verify the owner can reload Admin and check a promotion without posting it again.
 5. Monitor scheduled runs, unresolved leases, cleanup backlog and D1 growth. Allow 8 in-flight operations per principal and 64 per space, 30 and 300 failed operations per hour, and 60 and 600 status queries per minute respectively. Each pass reconciles up to 10 expired leases and processes up to 10 cleanup jobs. The lease lasts 15 minutes. Cleanup starts at least 15 minutes after both failure confirmation and lease expiry. It checks the prefix again at least 15 minutes after emptying it. Any late objects restart the wait. This assumes in-flight puts finish before the last check. Investigate orphaned objects if storage interruptions exceed that window. Investigate fenced tasks with inconsistent evidence manually. Never force a replay.
