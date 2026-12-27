@@ -61,7 +61,7 @@
 
 API 和 Viewer 的构建不会部署 Admin 或 Site。涉及多个 Worker 的变更需核对各自的活动版本，并按[独立部署步骤](#逐个准备-worker)处理。合并本身不会应用 D1 迁移或开启对应功能。
 
-`access-test` 的 API、Viewer、Admin 和 Site 已切换到 `managed`，共用 `mote-test-catalog` 和 `mote-test-documents`。测试和生产环境均已开启 Site 发布、本人管理和私有草稿。只有测试环境启用了发布结果恢复和 API 每 5 分钟执行一次的对账任务。
+`access-test` 的 API、Viewer、Admin 和 Site 已切换到 `managed`，共用 `mote-test-catalog` 和 `mote-test-documents`。测试和生产环境均已开启 Site 发布、本人管理、私有草稿和发布结果恢复。每个环境的 API 每 5 分钟对账一次。
 
 请保留 `mote-test-tls` 的预览专用域名绑定和 `tls-anchor` Preview，以维持泛域名 HTTPS。除 Admin 的精确路由外，`*.test.mote.pub` 请求由测试 Site 处理。
 

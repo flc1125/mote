@@ -235,14 +235,14 @@ describe('Worker source configuration allowlist', () => {
     expect(storage.spaceId).toBe('mote-production');
     expect(storage.databaseId).not.toBe(targetFor('access-test').storage.databaseId);
     expect(config.vars.MOTE_STORAGE_MODE).toBe('managed');
-    expect(config.triggers).toBeUndefined();
     expect(config.vars).not.toHaveProperty('MOTE_SITE_DRAFTS_EPOCH');
-    expect(config.vars).not.toHaveProperty('MOTE_PUBLICATION_RECOVERY');
     expect(config.d1_databases).toMatchObject([
       { binding: 'CATALOG', database_name: 'mote-catalog', database_id: storage.databaseId },
     ]);
     expect(config.r2_buckets).toEqual([{ binding: 'DOCUMENTS', bucket_name: 'mote-documents' }]);
     if (role === 'viewer') {
+      expect(config.triggers).toBeUndefined();
+      expect(config.vars).not.toHaveProperty('MOTE_PUBLICATION_RECOVERY');
       expect(config.cache.enabled).toBe(false);
       expect(config.vars).not.toHaveProperty('MOTE_SITE_DRAFTS');
       expect(config.vars).not.toHaveProperty('MOTE_SITE_DOMAIN');
@@ -253,6 +253,9 @@ describe('Worker source configuration allowlist', () => {
       expect(storage.aliases).toBe('write');
       expect(storage.accessWrites).toBe(true);
       expect(storage.drafts).toBe('write');
+      expect(storage.recovery).toBe('write');
+      expect(config.vars.MOTE_PUBLICATION_RECOVERY).toBe('write');
+      expect(config.triggers).toEqual({ crons: ['*/5 * * * *'] });
       expect(config.vars.MOTE_SITE_DRAFTS).toBe('write');
       expect(config.vars.MOTE_ACCESS_WRITES).toBe('enabled');
       expect(config.vars.MOTE_SITE_ALIASES).toBe('write');

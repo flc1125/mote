@@ -41,6 +41,8 @@ it('keeps production Admin on its exact hostname alongside the Site wildcard', (
     MOTE_SITE_DRAFTS_EPOCH: expect.stringMatching(/^\d{13}$/),
   });
   expect(site).not.toHaveProperty('secrets');
+  expect(site).not.toHaveProperty('triggers');
+  expect(admin).not.toHaveProperty('triggers');
   expect(admin.routes).toEqual([{ pattern: 'admin.mote.pub/*', zone_name: 'mote.pub' }]);
   expect(admin).toMatchObject({
     name: 'mote-admin',
@@ -56,6 +58,7 @@ it('keeps production Admin on its exact hostname alongside the Site wildcard', (
     MOTE_SITE_DOMAIN: 'mote.pub',
     MOTE_SITE_ALIASES: 'write',
     MOTE_SITE_DRAFTS: 'write',
+    MOTE_PUBLICATION_RECOVERY: 'write',
     MOTE_ACCESS_WRITES: 'enabled',
     MOTE_ACCESS_HOSTNAME: 'admin.mote.pub',
     MOTE_ACCESS_ISSUER: targets.issuer,
@@ -86,6 +89,7 @@ it('can prepare a read-only production Admin before enabling Site', () => {
   delete vars.MOTE_SITE_ALIASES;
   delete vars.MOTE_ACCESS_WRITES;
   delete vars.MOTE_SITE_DRAFTS;
+  delete vars.MOTE_PUBLICATION_RECOVERY;
   expect(fallback).toEqual({
     admin: { ...admin, vars },
     site: null,
