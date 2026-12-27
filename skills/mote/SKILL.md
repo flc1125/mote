@@ -34,7 +34,7 @@ description: Publish Markdown, HTML or static builds with Mote, check static fil
 - [HTML 与 Site](references/sites.md) 说明离线检查、项目关联、跨会话找回站点、草稿和整站更新。要用本地项目定位已有站点时也读这份。
 - [管理已有链接](references/management.md) 列出查询与变更命令、修订号和执行顺序。
 - [密码与有效期](references/access-control.md) 区分新建、修改、锁定和生成密码。
-- [工具与登录](references/authentication.md) 用于选择实例、识别可用能力、排查本地或远程授权。
+- [工具与登录](references/authentication.md) 用于核对客户端版本和实例能力、选择实例、排查本地或远程授权。CLI 和本地 MCP 从 `mote-cli` 0.10.0 起提供离线检查、项目关联、已有链接管理、私有草稿和结果恢复。远程 MCP 按实际工具列表判断。
 - [预览、验收与交付](references/verification.md) 用于本地预览和每次线上操作后的核实。
 - [发布结果查询与中断恢复](references/recovery.md) 用于写入前保存编号，断线后找回这次提交的结果。
 - [失败处理](references/troubleshooting.md) 用于缺少资源、授权失败、冲突、结果未知或部分成功。

@@ -6,29 +6,48 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [0.10.0] - 2026-12-27
+
+**Check a build locally, review a private draft and recover a lost publication result.** The CLI and MCP tools also let owners change sharing settings without uploading the content again.
+
 ### Recover a publication after losing the response
 
-- Keep the original operation ID and check the outcome without uploading again. Recovery covers Markdown, Site creation and updates, saving a private draft and promoting it.
+- On enabled instances, the CLI and local MCP automatically track Markdown publications, Site creation and updates, draft saves and promotions. Remote MCP callers must save a fresh operation ID and supply it with the write to enable recovery.
+- After an interruption, use the original account and instance. Run `mote operation pending --json` to find the local record, then `mote operation status "$OPERATION_ID" --json` to check the result. If the list is empty or the result is unknown, keep the ID and investigate before retrying.
 - The receipt identifies the exact committed version. If someone has since updated the Site, the current version is reported separately. Generated passwords cannot be retrieved.
-- Check [pending CLI operations](docs/cli.md#recover-a-publication) or use [MCP recovery tools](docs/mcp.md#publication-recovery). Managed instances must [enable recovery](docs/deployment.md#publication-recovery) first.
+- Terminal results are available for 30 days. See [CLI recovery](https://github.com/flc1125/mote/blob/v0.10.0/docs/cli.md#recover-a-publication) and [MCP recovery tools](https://github.com/flc1125/mote/blob/v0.10.0/docs/mcp.md#publication-recovery).
 
 ### Review a Site privately before switching the live URL
 
 - Save a complete build with `mote ./dist --site "$SITE_ID" --draft --json`. Readers keep the current version while you open the private preview in Admin.
 - List, promote or discard drafts from the CLI, MCP or Admin. Promotion uses the exact reviewed files without uploading again. The original URL, subdomain, password and deadline stay in effect.
-- Drafts require owner access and are disabled by default. A change to the live version prevents an older draft from overwriting it.
+- Drafts require owner access and an instance with draft support enabled. A change to the live version prevents an older draft from overwriting it.
 
 ### Check a Site locally and remember its address
 
 - Run `mote site check ./dist` to catch missing assets, broken page links, path casing errors and development URLs before uploading.
-- Use `mote site link`, `status` and `unlink` to remember one Site per project. The [Mote Skill](docs/skill.md#reuse-a-site-across-conversations) can verify the target in a later conversation. Publishing without an explicit Site ID still creates a new Site.
-- The same four operations are available through [local MCP](docs/mcp.md#local-site-tools). They require no network access or login.
+- Use `mote site link`, `status` and `unlink` to remember one Site per project. The [Mote Skill](https://github.com/flc1125/mote/blob/v0.10.0/docs/skill.md#reuse-a-site-across-conversations) can verify the target in a later conversation. Publishing without an explicit Site ID still creates a new Site.
+- The same four operations are available through [local MCP](https://github.com/flc1125/mote/blob/v0.10.0/docs/mcp.md#local-site-tools). They require no network access or login.
 
 ### Manage published links from the CLI and MCP
 
 - Check, bind, rename or remove a Site subdomain without uploading a new version. The original address keeps working.
 - Protect existing documents and Sites, rotate passwords, revoke reader sessions and renew or clear deadlines. Every change checks the last confirmed revision.
-- Owner management is opt-in. The local and remote MCP servers share nine management tools. See [CLI examples](docs/cli.md#manage-existing-links) and the [deployment checklist](docs/deployment.md#owner-management).
+- Owner management is opt-in. The local and remote MCP servers share nine management tools. See [CLI examples](https://github.com/flc1125/mote/blob/v0.10.0/docs/cli.md#manage-existing-links) and the [deployment checklist](https://github.com/flc1125/mote/blob/v0.10.0/docs/deployment.md#owner-management).
+
+### Upgrade the CLI, MCP and Skill
+
+```sh
+npm install -g mote-cli@0.10.0
+mote --version
+mote site --help
+```
+
+Restart your local `mote mcp` process and refresh the tool list. Remote MCP follows the API deployment. Reconnect and check `tools/list` for the tools available to your account. Existing endpoints and local launch commands stay the same.
+
+Update the Skill separately with `npx skills add flc1125/mote --skill mote` using your usual agent and installation scope. The Skill checks the target before updating a linked Site, waits for approval before promoting a draft and looks up interrupted operations before any further write.
+
+Self-hosted instances need [compatible Workers and storage](https://github.com/flc1125/mote/blob/v0.10.0/docs/deployment.md#publication-recovery) for drafts and recovery. Schedule the recovery rollout carefully. In read-only recovery mode the CLI and local MCP pause uploads, including ordinary uploads. Existing links and access settings stay in place.
 
 ## [0.9.1] - 2026-12-24
 
@@ -312,7 +331,8 @@ Published manually to npm without a matching Git tag or GitHub Release; v0.1.1 i
 - **Docs** — architecture, publish protocol, security model, self-hosting guide, CLI and MCP references (English + 中文) ([initial commit](https://github.com/flc1125/mote/commit/214ded08ef6f19483e8cba460ba268e756fe49d5); no PR)
 - **Infrastructure** — Cloudflare Workers + R2 only; Workers Cache with per-version cache namespaces; runs on the free tier ([initial commit](https://github.com/flc1125/mote/commit/214ded08ef6f19483e8cba460ba268e756fe49d5); no PR)
 
-[Unreleased]: https://github.com/flc1125/mote/compare/v0.9.1...HEAD
+[Unreleased]: https://github.com/flc1125/mote/compare/v0.10.0...HEAD
+[0.10.0]: https://github.com/flc1125/mote/releases/tag/v0.10.0
 [0.9.1]: https://github.com/flc1125/mote/releases/tag/v0.9.1
 [0.9.0]: https://github.com/flc1125/mote/releases/tag/v0.9.0
 [0.8.1]: https://github.com/flc1125/mote/releases/tag/v0.8.1

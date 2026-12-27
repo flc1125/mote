@@ -10,9 +10,7 @@ npm install -g mote-cli
 
 Requires Node.js 20.19.0 or newer.
 
-Check `mote --help` and `mote site --help` for the features in your installed package. The repository can be ahead of npm. When available, `mote site check` validates a build offline and `mote site link` associates a project with an existing Site locally.
-
-[Private drafts](https://github.com/flc1125/mote/blob/main/docs/cli.md#private-site-drafts) and [publication recovery](https://github.com/flc1125/mote/blob/main/docs/cli.md#recover-a-publication) also require support on the target instance. If a response is lost, check the original operation and avoid resubmitting while its outcome is unknown.
+Version 0.10.0 adds offline Site checks, project links, owner management, private drafts and publication recovery. Run `mote --version` after upgrading. Restart any local `mote mcp` process and refresh its tool list.
 
 ## Usage
 
@@ -71,6 +69,28 @@ mote ./dist --site "$SITE_ID" --json
 ```
 
 Omit `--subdomain` for a random address. Share `customUrl` when present, otherwise share `url`. An update replaces the entire site at the same addresses and preserves the current password and expiration settings. To publish a directory named `mcp`, use `mote ./mcp`.
+
+## Review an update privately
+
+Run the offline check first. Once it passes, an owner signed in with OAuth on a [draft-enabled instance](https://github.com/flc1125/mote/blob/main/docs/cli.md#private-site-drafts) can save the build for review.
+
+```sh
+mote site check ./dist --json
+mote ./dist --site "$SITE_ID" --draft --json
+```
+
+Open the owner-only preview in Admin. Readers keep seeing the current version until you promote the draft. To remember the target locally, run `mote site link "$SITE_ID" --directory dist --json`. Updates still require an explicit `--site`.
+
+## Recover an interrupted publication
+
+On [recovery-enabled instances](https://github.com/flc1125/mote/blob/main/docs/cli.md#recover-a-publication), the CLI and local MCP share a private list of pending operations. Match the original operation, then query its ID using the same account and instance.
+
+```sh
+mote operation pending --json
+mote operation status "$OPERATION_ID" --json
+```
+
+Check the original receipt and the current version separately. If the outcome is unknown, keep the ID and avoid resubmitting. A generated password cannot be recovered.
 
 ## Manage existing links
 

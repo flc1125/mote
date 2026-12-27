@@ -113,7 +113,7 @@ mote ./dist --site "$SITE_ID" --json
 
 ### 检查站点、预览改动与找回发布结果
 
-仓库源码可能领先于 [npm 正式版](CHANGELOG.md)。先用 `mote --help` 和 `mote site --help` 核对已安装的命令，使用 MCP 时查看服务端的 `tools/list`。草稿和结果追踪还需要实例支持。
+以下 CLI 和本地 MCP 功能需要 [`mote-cli` 0.10.0 或更新版本](CHANGELOG.md)。升级后重启 `mote mcp` 并刷新工具列表。使用远程 MCP 时，通过 `tools/list` 核对可用工具。私有草稿和发布结果恢复还需要实例支持。
 
 - **上传前**，用 `mote site check ./dist` 离线检查本地资源。可通过[项目关联](docs/zh-CN/cli.md#本地站点检查与项目关联)记住已有站点，更新时仍需明确指定目标。
 - **替换正式版本前**，通过[私有草稿](docs/zh-CN/cli.md#site-私有草稿)让本人预览新快照。草稿上线前，读者看到的仍是当前版本。

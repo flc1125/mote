@@ -213,7 +213,7 @@ If the server rejects protection or the response is uncertain, check Admin befor
 
 ## Manage existing links
 
-On an instance with [owner management](deployment.md#owner-management) enabled, sign in as the owner with OAuth. Check `mote access --help` and `mote site --help`. The published `mote-cli@0.9.1` package only supports setting a subdomain, password or expiry at creation. Use the publication receipt's `id` for a document or `siteId` for a Site. Look up a missing ID in Admin. No source files or new deployment are needed.
+On an instance with [owner management](deployment.md#owner-management) enabled, sign in as the owner with OAuth. Check `mote access --help` and `mote site --help`. Managing existing links requires `mote-cli` 0.10.0 or later. Version 0.9.1 supports these settings only at creation. Use the publication receipt's `id` for a document or `siteId` for a Site. Look up a missing ID in Admin. No source files or new deployment are needed.
 
 ```sh
 mote access show site "$SITE_ID" --json
@@ -252,7 +252,7 @@ Use the revision returned by each successful write, even when `changed` is false
 
 ## Local Site checks and project links
 
-These commands are available in the source build. Check `mote site --help` on an installed client. They do not log in, upload files, contact the instance or change a live Site.
+These commands are available in `mote-cli` 0.10.0 and later. Check `mote site --help` on your installed client. They do not log in, upload files, contact the instance or change a live Site.
 
 ### Check a static build
 
@@ -291,7 +291,7 @@ Keep `.mote/site.json` private. Its four fields are `schemaVersion`, API origin,
 
 ## Private Site drafts
 
-On an instance with [draft support enabled](deployment.md#private-site-drafts), sign in with owner OAuth. Check `mote site --help` for these source-build commands. Start with a verified Site ID and review the complete output directory, including scripts and external requests.
+On an instance with [draft support enabled](deployment.md#private-site-drafts), sign in with owner OAuth. Use `mote-cli` 0.10.0 or later and check `mote site --help` for the draft commands. Start with a verified Site ID and review the complete output directory, including scripts and external requests.
 
 ```sh
 mote site check ./dist --json
@@ -307,7 +307,7 @@ Promotion keeps the original address, alias, password and expiration. Expired an
 
 ## Recover a publication
 
-The source build tracks new Markdown documents, new Sites, Site updates, private draft saves and promotions on [enabled instances](deployment.md#publication-recovery). Check `mote --help`. On a supported server the CLI records a private operation ID before sending each write. Automation can allocate and save its own lowercase UUID v4 and require tracking with `--operation-id "$OPERATION_ID"`. Use a different ID for every action, including saving and promoting the same draft.
+On [enabled instances](deployment.md#publication-recovery), `mote-cli` 0.10.0 and later track new Markdown documents, new Sites, Site updates, private draft saves and promotions. The CLI records a private operation ID before sending each write. Check `mote operation --help` for lookup commands. Automation can allocate and save its own lowercase UUID v4 and require tracking with `--operation-id "$OPERATION_ID"`. Use a different ID for every action, including saving and promoting the same draft.
 
 If the response disappears, stop writing. List local records or go straight to the second command if you already know the ID.
 
