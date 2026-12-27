@@ -61,7 +61,7 @@ Each environment's [publisher Access application](self-hosting.md#access-enabled
 
 API and Viewer builds do not deploy Admin or Site. For changes that span these Workers, check each active version and follow the [separate deployment steps](#preparing-each-worker). A merge alone does not apply D1 migrations or turn on the corresponding features.
 
-In `access-test`, API, Viewer, Admin and Site share the managed `mote-test-catalog` database and `mote-test-documents` bucket. Both environments enable Site publishing and owner management. Only `access-test` enables private drafts, publication recovery and the API's five-minute reconciliation schedule.
+In `access-test`, API, Viewer, Admin and Site share the managed `mote-test-catalog` database and `mote-test-documents` bucket. Both environments enable Site publishing, owner management and private drafts. Only `access-test` enables publication recovery and the API's five-minute reconciliation schedule.
 
 Keep the preview-only `mote-test-tls` domain binding and its `tls-anchor` Preview in place for wildcard HTTPS. The Site route handles requests under `*.test.mote.pub` except for the exact Admin route.
 

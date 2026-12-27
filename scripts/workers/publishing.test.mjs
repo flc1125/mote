@@ -37,6 +37,8 @@ it('keeps production Admin on its exact hostname alongside the Site wildcard', (
     MOTE_STORAGE_MODE: 'managed',
     MOTE_SITE_DOMAIN: 'mote.pub',
     MOTE_SITE_ALIASES: 'write',
+    MOTE_SITE_DRAFTS: 'write',
+    MOTE_SITE_DRAFTS_EPOCH: expect.stringMatching(/^\d{13}$/),
   });
   expect(site).not.toHaveProperty('secrets');
   expect(admin.routes).toEqual([{ pattern: 'admin.mote.pub/*', zone_name: 'mote.pub' }]);
@@ -53,6 +55,7 @@ it('keeps production Admin on its exact hostname alongside the Site wildcard', (
     MOTE_STORAGE_MODE: 'managed',
     MOTE_SITE_DOMAIN: 'mote.pub',
     MOTE_SITE_ALIASES: 'write',
+    MOTE_SITE_DRAFTS: 'write',
     MOTE_ACCESS_WRITES: 'enabled',
     MOTE_ACCESS_HOSTNAME: 'admin.mote.pub',
     MOTE_ACCESS_ISSUER: targets.issuer,
@@ -71,11 +74,18 @@ it('can prepare a read-only production Admin before enabling Site', () => {
   const fallback = publishingPlan(
     'production',
     { ...targets.publishingWorkers.production, adminMode: 'migrating', siteEnabled: false },
-    { ...targetFor('production').storage, sites: false, aliases: 'off', accessWrites: false },
+    {
+      ...targetFor('production').storage,
+      sites: false,
+      aliases: 'off',
+      accessWrites: false,
+      drafts: 'off',
+    },
   );
   const vars = { ...admin.vars, MOTE_STORAGE_MODE: 'migrating' };
   delete vars.MOTE_SITE_ALIASES;
   delete vars.MOTE_ACCESS_WRITES;
+  delete vars.MOTE_SITE_DRAFTS;
   expect(fallback).toEqual({
     admin: { ...admin, vars },
     site: null,
@@ -90,7 +100,12 @@ it('keeps disabled production Workers out of the deployment plan', () => {
     siteEnabled: false,
   };
   expect(() => publishingPlan('production', off)).toThrow(/before the Site API/);
-  const storage = { ...targetFor('production').storage, sites: false, aliases: 'off' };
+  const storage = {
+    ...targetFor('production').storage,
+    sites: false,
+    aliases: 'off',
+    drafts: 'off',
+  };
   expect(() => publishingPlan('production', off, storage)).toThrow(/access requires managed Admin/);
   expect(publishingPlan('production', off, { ...storage, accessWrites: false })).toEqual({
     admin: null,
