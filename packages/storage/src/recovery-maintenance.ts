@@ -2,7 +2,7 @@ import { isDocumentId, isSiteId } from '@mote/core';
 import { hasPublicationRequests, type CatalogDatabase } from './catalog.js';
 import { documentRoot } from './documents.js';
 import { cleanPrefixPage, type CleanupBucket } from './lifecycle.js';
-import { DRAIN, terminateOperation, unpublished } from './recovery.js';
+import { DRAIN, LEASE, terminateOperation, unpublished } from './recovery.js';
 import { deploymentRoot } from './snapshots.js';
 
 type Cleanup = {
@@ -92,6 +92,54 @@ async function cleanUpload(db: CatalogDatabase, bucket: CleanupBucket, job: Clea
   ]);
 }
 
+// Untracked Site uploads have no receipt. The reservation time bounds the
+// writer, but only the exact unpublished audit authorizes a cleanup. Fence
+// even an older writer by failing its claim in the same batch as enqueue.
+async function expireSiteUploads(db: CatalogDatabase, now: number) {
+  const due = new Date(now - LEASE).toISOString();
+  const { results } = await db
+    .prepare(
+      `SELECT o.operation_id FROM operations o
+    WHERE o.result='pending' AND o.action IN ('deploy','save-draft') AND o.created_at<=?
+      AND NOT EXISTS(SELECT 1 FROM publication_requests WHERE audit_id=o.operation_id)
+      AND NOT EXISTS(SELECT 1 FROM publication_cleanup WHERE audit_id=o.operation_id)
+      AND EXISTS(
+        SELECT 1 FROM publications p
+        JOIN sites s ON s.kind=p.kind AND s.site_id=p.public_id
+        LEFT JOIN deployments d ON d.site_id=s.site_id AND d.deployment_id=o.next_version
+        WHERE p.id=o.publication_id AND o.expected_revision<=p.revision
+          AND s.current_deployment<>o.next_version AND ${unpublished})
+    ORDER BY o.created_at LIMIT 10`,
+    )
+    .bind(due)
+    .all<{ operation_id: string }>();
+  if (!results.length) return;
+  // A commit or another scheduled run may have won after the indexed read.
+  // Never leave a cleanup job behind if D1 skipped the corresponding fence.
+  const fencedAt = Date.now();
+  const ids = JSON.stringify(results.map((row) => row.operation_id));
+  const pending = `operation_id IN (SELECT value FROM json_each(?)) AND result='pending'
+    AND NOT EXISTS(SELECT 1 FROM publication_requests WHERE audit_id=operations.operation_id)`;
+  const queued = `EXISTS(SELECT 1 FROM publication_cleanup WHERE audit_id=operations.operation_id)`;
+  await db.batch([
+    db
+      .prepare(
+        `INSERT INTO publication_cleanup(audit_id,ready_at)
+        SELECT operation_id,? FROM operations WHERE ${pending} AND NOT ${queued}`,
+      )
+      .bind(fencedAt + DRAIN, ids),
+    db
+      .prepare(`UPDATE operations SET result='failed',finished_at=? WHERE ${pending} AND ${queued}`)
+      .bind(new Date(fencedAt).toISOString(), ids),
+    db
+      .prepare(
+        `INSERT INTO publication_cleanup(audit_id,ready_at) SELECT NULL,0
+        WHERE EXISTS(SELECT 1 FROM operations WHERE ${pending} AND ${queued})`,
+      )
+      .bind(ids),
+  ]);
+}
+
 // One bounded cron pass. Queries never run this path. Revocation precedes
 // verification in the same transaction, even if the audit is inconsistent.
 export async function maintainOperations(db: CatalogDatabase, bucket: CleanupBucket) {
@@ -114,6 +162,7 @@ export async function maintainOperations(db: CatalogDatabase, bucket: CleanupBuc
       ...terminateOperation(db, digest, now, 'OPERATION_EXPIRED'),
     ]);
   }
+  await expireSiteUploads(db, now);
   // Only reclaim a prefix owned by this exact failed audit. A deployment
   // missing from the current pointer can still be live history or a draft.
   const { results: jobs } = await db

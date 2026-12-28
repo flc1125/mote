@@ -517,6 +517,51 @@ it('shares one write boundary for all remote MCP publications and owner tools', 
   await publish('promote_site_draft', 'promote-draft', { siteId, deploymentId, version, revision });
 });
 
+it('recovers an interrupted remote MCP draft without creating a client operation', async () => {
+  const env = await fixture();
+  const { CATALOG: db } = env;
+  const site = (await rpc(env, call('publish_html', { html: 'live' }))).result.structuredContent;
+  const { siteId } = site;
+  expect(site).not.toHaveProperty('operationId');
+  await db
+    .prepare(
+      `CREATE TRIGGER interrupt_save BEFORE UPDATE ON operations WHEN NEW.action='save-draft'
+     AND NEW.result<>'pending' BEGIN SELECT RAISE(ABORT,'interrupted'); END`,
+    )
+    .run();
+  try {
+    const draft = await rpc(env, call('save_html_draft', { siteId, html: 'draft' }));
+    expect(draft.result.isError).toBe(true);
+  } finally {
+    await db.prepare('DROP TRIGGER interrupt_save').run();
+  }
+  const audit = await db
+    .prepare(
+      `SELECT operation_id FROM operations WHERE action='save-draft' AND result='pending'
+     AND publication_id=(SELECT id FROM publications WHERE public_id=?)`,
+    )
+    .bind(siteId)
+    .first<{ operation_id: string }>();
+  const op = audit!.operation_id;
+  await db
+    .prepare("UPDATE operations SET created_at='2000-01-01T00:00:00.000Z' WHERE operation_id=?")
+    .bind(op)
+    .run();
+  await owner.scheduled({} as ScheduledController, { ...env, MOTE_PUBLICATION_RECOVERY: 'read' });
+  expect(
+    await db
+      .prepare(
+        `SELECT result FROM operations JOIN publication_cleanup ON audit_id=operation_id
+     WHERE operation_id=?`,
+      )
+      .bind(op)
+      .first(),
+  ).toEqual({ result: 'failed' });
+  expect(
+    await db.prepare('SELECT 1 FROM publication_requests WHERE audit_id=?').bind(op).first(),
+  ).toBeNull();
+});
+
 it('leaves maintenance disabled unless explicitly enabled on managed storage', async () => {
   const env = await fixture();
   const prepare = vi.fn();

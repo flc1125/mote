@@ -387,6 +387,94 @@ it('rolls back partial publication when the final request update was ignored', a
   ).toEqual({ result: 'pending' });
 });
 
+it('leaves a tracked upload under its own lease even when the audit appears old', async () => {
+  const { bucket } = fixture;
+  const { siteId } = await createSite(
+    db,
+    bucket,
+    actor,
+    domain,
+    crypto.randomUUID(),
+    await files(),
+  );
+  const { lease, id } = await reserve('deploy-site');
+  const op = crypto.randomUUID();
+  const paused = {
+    async put(...args: Parameters<typeof bucket.put>) {
+      if (args[0].endsWith('/manifest.json')) {
+        await db
+          .prepare(
+            "UPDATE operations SET created_at='2000-01-01T00:00:00.000Z' WHERE operation_id=?",
+          )
+          .bind(op)
+          .run();
+        await maintainOperations(db, bucket);
+        expect(await status(id)).toMatchObject({ status: 'pending' });
+        expect(
+          await db.prepare('SELECT 1 FROM publication_cleanup WHERE audit_id=?').bind(op).first(),
+        ).toBeNull();
+      }
+      return bucket.put(...args);
+    },
+  };
+  const target = (await siteUpdateTarget(db, actor, domain, siteId))!;
+  expect(await updateSite(db, paused, target, op, await files(), lease)).toMatchObject({
+    version: 2,
+  });
+  expect(await status(id)).toMatchObject({ status: 'committed' });
+});
+
+it('rolls back untracked cleanup if fencing is skipped, then retries the same reservation', async () => {
+  const { bucket } = fixture;
+  const { siteId } = await createSite(
+    db,
+    bucket,
+    actor,
+    domain,
+    crypto.randomUUID(),
+    await files(),
+  );
+  const op = crypto.randomUUID();
+  const target = (await siteUpdateTarget(db, actor, domain, siteId))!;
+  const paused = {
+    async put(...args: Parameters<typeof bucket.put>) {
+      const result = await bucket.put(...args);
+      if (args[0].endsWith('/manifest.json')) {
+        clock(1);
+        await db
+          .prepare(
+            "CREATE TRIGGER skip_fence BEFORE UPDATE ON operations WHEN NEW.result='failed' BEGIN SELECT RAISE(IGNORE); END",
+          )
+          .run();
+        try {
+          await expect(maintainOperations(db, bucket)).rejects.toThrow();
+          expect(
+            await db.prepare('SELECT 1 FROM publication_cleanup WHERE audit_id=?').bind(op).first(),
+          ).toBeNull();
+        } finally {
+          await db.prepare('DROP TRIGGER skip_fence').run();
+        }
+        await maintainOperations(db, bucket);
+        vi.useRealTimers();
+      }
+      return result;
+    },
+  };
+  await expect(updateSite(db, paused, target, op, await files())).rejects.toThrow(
+    'Site change was not applied',
+  );
+  expect(
+    await db
+      .prepare(
+        `SELECT result FROM operations JOIN publication_cleanup ON audit_id=operation_id
+    WHERE operation_id=?`,
+      )
+      .bind(op)
+      .first(),
+  ).toEqual({ result: 'failed' });
+  expect(await siteUpdateTarget(db, actor, domain, siteId)).toEqual(target);
+});
+
 it('cleans only the failed deployment, preserving history, drafts and live versions', async () => {
   const { bucket } = fixture;
   const site = await createSite(db, bucket, actor, domain, crypto.randomUUID(), await files());

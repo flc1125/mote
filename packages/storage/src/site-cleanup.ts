@@ -1,5 +1,5 @@
 import { isSiteId } from '@mote/core';
-import { capabilityTombstone, type CatalogDatabase } from './catalog.js';
+import { capabilityTombstone, hasPublicationRequests, type CatalogDatabase } from './catalog.js';
 import { cleanPrefix, type CleanupBucket } from './lifecycle.js';
 import { deploymentRoot } from './snapshots.js';
 import type { SiteOwnerTarget } from './deployments.js';
@@ -147,10 +147,16 @@ async function resumeWholeSite(
 ) {
   const { siteId, domain, spaceId, revision } = target;
   const tombstone = await capabilityTombstone(siteId);
+  // A timed-out untracked writer has lost its commit right, but a put
+  // already sent to R2 may still arrive during the cleanup drain.
+  const draining = (await hasPublicationRequests(db))
+    ? 'OR EXISTS(SELECT 1 FROM publication_cleanup WHERE audit_id=w.operation_id)'
+    : '';
   const job = await db
     .prepare(
       `SELECT j.state,j.attempts,p.id publicationId,o.operation_id operationId,
-    EXISTS(SELECT 1 FROM operations w WHERE w.publication_id=p.id AND w.action IN ('deploy','save-draft') AND w.result='pending') uploading
+    EXISTS(SELECT 1 FROM operations w WHERE w.publication_id=p.id AND w.action IN ('deploy','save-draft')
+      AND (w.result='pending' ${draining})) uploading
     FROM cleanup_jobs j JOIN operations o ON j.operation_id=o.operation_id JOIN publications p ON o.publication_id=p.id
     WHERE j.id=? AND o.action='delete' AND p.kind='site' AND p.layout='managed' AND p.space_id=?
     AND ((p.state='deleting' AND p.revision=? AND p.public_id=? AND o.result='pending' AND j.state<>'done'

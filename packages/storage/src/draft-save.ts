@@ -6,10 +6,12 @@ import {
   freshPreview,
   reserveChange,
   siteUpdateTarget,
+  uploadHeld,
   type SiteTarget,
 } from './deployments.js';
 import { deploymentRoot, writeSnapshot, type PreparedSiteFile } from './snapshots.js';
 import type { DraftScope } from './drafts.js';
+import { checkOperationWrite } from './recovery.js';
 import { commitOperation, committedOperation } from './recovery-transaction.js';
 
 interface DraftTarget extends SiteTarget {
@@ -88,23 +90,21 @@ export async function saveDraft(
     revision: revision + 1,
     previewUrl: previewUrl(domain, ref),
   };
-  if (
-    !(await reserveChange(db, {
-      target,
-      operationId,
-      deploymentId,
-      action: 'save-draft',
-      operation: scope.operation,
-    }))
-  )
-    throw new ManagementError('REVISION_CONFLICT');
+  const lease = await reserveChange(db, {
+    target,
+    operationId,
+    deploymentId,
+    action: 'save-draft',
+    operation: scope.operation,
+  });
+  if (!lease) throw new ManagementError('REVISION_CONFLICT');
   try {
     await writeSnapshot(
       bucket,
       { siteId, deploymentId },
       files,
       scope.operation ? undefined : written,
-      scope.operation,
+      lease,
     );
     const now = new Date().toISOString();
     const accepted = `FROM operations WHERE operation_id=? AND result='committed'`;
@@ -114,6 +114,7 @@ export async function saveDraft(
         .prepare(
           `UPDATE operations SET result='committed',finished_at=?
  WHERE operation_id=? AND result='pending' AND action='save-draft' AND previous_version=? AND next_version=?
+ ${scope.operation ? '' : `AND ${uploadHeld}`}
  AND EXISTS(SELECT 1 FROM publications p JOIN sites s ON s.site_id=p.public_id AND s.kind=p.kind
  WHERE p.id=operations.publication_id AND p.revision=operations.expected_revision
  AND p.state='active' AND p.layout='managed' AND p.space_id=?
@@ -171,6 +172,7 @@ export async function saveDraft(
         )
         .bind(operationId, reserved),
     ];
+    checkOperationWrite(lease);
     const writes = await commitOperation(
       db,
       scope.operation,
@@ -186,13 +188,15 @@ export async function saveDraft(
       if (await committedOperation(db, scope.operation, operationId)) return receipt;
       throw error;
     }
-    await failChange(db, operationId);
+    const released = Date.now() < lease.until && (await failChange(db, operationId));
     const result = await db
       .prepare('SELECT result FROM operations WHERE operation_id=? AND next_version=?')
       .bind(operationId, deploymentId)
       .first<{ result: string }>();
     if (result?.result === 'committed') return receipt;
-    if (result?.result === 'failed' && written.length) await bucket.delete(written).catch(() => {});
+    // If maintenance won the fence it owns cleanup, including late puts.
+    if (released && result?.result === 'failed' && written.length)
+      await bucket.delete(written).catch(() => {});
     throw error;
   }
 }
