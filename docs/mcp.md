@@ -212,7 +212,7 @@ Codex stores its own tokens; Mote CLI/stdio must not read or copy them.
 Use `codex mcp logout mote` to remove that MCP login. This does not log out the Codex account or revoke Access grants.
 
 Verify login, tool discovery, publishing and anonymous reading against your own instance.
-Use a non-sensitive document: each publication creates an immutable document with no user-facing deletion endpoint.
+Use a non-sensitive document. Ordinary publication creates a new link. Owners can manage existing links in Admin.
 
 <a id="static-token-deployments-legacy"></a>
 
@@ -296,3 +296,18 @@ Returns `{ id, url, markdownBytes, assetCount, totalBytes }` plus `operationId` 
 - **OAuth login required** — CLI/stdio: run `mote auth login --api <your-instance-origin> --auth-mode oauth` interactively for the same origin; Codex remote: use `codex mcp login mote`. Do not copy credentials between them.
 - **Service configuration invalid** — set the service API origin, Client ID and Client Secret, and explicitly select service mode. Never fall back to OAuth.
 - **Unknown publish outcome** — do not automatically repeat the call. A document, site or version may already exist. [Query the original operation](#publication-recovery) or follow [Unknown publication outcome](cli.md#unknown-publication-outcome) for older uploads.
+
+## Markdown versions
+
+Check `tools/list` on the chosen endpoint. Use these operations only for an explicit owner request to update or restore an existing document. The default publication tools still create separate documents when no target is given.
+
+| Tool                                                  | Arguments and result                                                                                                                                                                |
+| ----------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `list_document_versions`                              | `documentId` and optional `before`. Review `currentVersion`, `revision`, `access`, `state`, `actions`, `items` and `nextBefore`                                                     |
+| `publish_markdown`                                    | To replace the entire document, supply inline `markdown`, optional `name`, plus `documentId`, the reviewed `revision` and a fresh `operationId`. Text uploads carry no local images |
+| `publish_markdown_file` (local)                       | Supply the file `path` and the same three update fields. Include all local assets                                                                                                   |
+| `rollback_document`                                   | `documentId`, target `version`, reviewed `revision` and a fresh `operationId`                                                                                                       |
+| `list_document_links` and `get_document_link` (local) | Absolute `projectRoot`. Get also requires the project-relative `file`                                                                                                               |
+| `link_document` and `unlink_document` (local)         | Same root and file. Supply a verified `documentId` to associate, or `ifDocumentId` to remove only the expected association                                                          |
+
+A local association helps identify a candidate. Check the API origin and the user's intent before acting. Protected creation tools remain creation-only. Confirm the server advertises the target fields and `get_publication_operation`. Save the operation ID before submission. Verify `id`, `url`, `previousVersion`, `version`, `revision` and unchanged access on success. After an interruption check the original ID and distinguish the committed version from the current live version. Never fall back to creation or drop local images.

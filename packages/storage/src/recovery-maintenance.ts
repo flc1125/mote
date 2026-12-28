@@ -1,6 +1,7 @@
 import { isDocumentId, isSiteId } from '@mote/core';
 import { hasPublicationRequests, type CatalogDatabase } from './catalog.js';
 import { documentRoot } from './documents.js';
+import { versionUploadRoot } from './document-roots.js';
 import { cleanPrefixPage, type CleanupBucket } from './lifecycle.js';
 import { DRAIN, LEASE, terminateOperation, unpublished } from './recovery.js';
 import { deploymentRoot } from './snapshots.js';
@@ -19,8 +20,19 @@ async function cleanUpload(db: CatalogDatabase, bucket: CleanupBucket, job: Clea
   const { audit_id: op, action, kind, public_id: id, next_version: deploymentId } = job;
   if (kind === 'document' ? !isDocumentId(id) : !isSiteId(id) || !isSiteId(deploymentId))
     throw new Error('Invalid cleanup target');
-  const prefix =
-    kind === 'document' ? documentRoot('managed', id) + '/' : deploymentRoot(id, deploymentId);
+  const update = action === 'update-document';
+  if (
+    update &&
+    (kind !== 'document' ||
+      deploymentId !== op ||
+      (await db.prepare('SELECT 1 FROM document_versions WHERE ref=?').bind(op).first()))
+  )
+    throw new Error('Invalid document cleanup reservation');
+  const prefix = update
+    ? versionUploadRoot(id, op) + '/'
+    : kind === 'document'
+      ? documentRoot('managed', id) + '/'
+      : deploymentRoot(id, deploymentId);
   // Serialize overlapping cron attempts. If a sweep itself loses its Worker,
   // the next attempt must observe a fresh quiet interval from scratch.
   const claimUntil = Date.now() + DRAIN;

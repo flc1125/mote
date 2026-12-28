@@ -2,6 +2,7 @@ import { webcrypto } from 'node:crypto';
 import { runInNewContext } from 'node:vm';
 import { expect, it, vi } from 'vitest';
 import { client } from '../../apps/admin/src/client.ts';
+import { documentClient } from '../../apps/admin/src/document-client.ts';
 import { recoveryClient } from '../../apps/admin/src/recovery-client.ts';
 
 const intent = {
@@ -44,14 +45,15 @@ function page(api, storage = new Map(), recovery = 'write', hostname = 'admin.ex
     localStorage,
     crypto: { randomUUID: () => operationId, subtle: webcrypto.subtle },
     TextEncoder: globalThis.TextEncoder,
-    document: { body: { dataset: { recovery } } },
+    document: { body: { dataset: { recovery, documents: 'write' } } },
     load: vi.fn(),
     window: { addEventListener: vi.fn(), location: { hostname } },
   };
   const promote = runInNewContext(recoveryClient + '\nrenderOperations(); promoteDraft;', context);
   const buttons = () =>
     section.children.flatMap((item) => item.children).filter((item) => item.tag === 'button');
-  return { section, promote, storage, buttons, localStorage };
+  const rollback = runInNewContext(documentClient + '\nrollbackDocument;', context);
+  return { section, promote, rollback, storage, buttons, localStorage };
 }
 it('saves only a private ID and target digest before the POST and only queries on recovery, even across reloads', async () => {
   const store = new Map();
@@ -223,4 +225,50 @@ it.each([
   const p = page(api);
   await expect(p.promote(intent)).rejects.toThrow(/本次未提交/);
   expect(p.storage.size).toBe(0);
+});
+
+it('retains the pending rollback if the receipt names a different previous version', async () => {
+  const input = { id: 'B'.repeat(16), version: 1, revision: 5 };
+  const api = vi.fn(async () => ({
+    ...input,
+    operationId,
+    revision: 6,
+    url: 'https://example.com/' + input.id,
+    previousVersion: 3,
+  }));
+  const p = page(api);
+  await expect(p.rollback(input, 2)).rejects.toThrow(/核对回滚结果/);
+  expect(p.storage.size).toBe(1);
+  expect(api).toHaveBeenCalledTimes(1);
+});
+
+it('checks the exact document and revision on rollback recovery without replaying the change', async () => {
+  const store = new Map();
+  const input = { id: 'B'.repeat(16), version: 1, revision: 5 };
+  const api = vi.fn(async () => {
+    throw Error('lost response');
+  });
+  const start = page(api, store, 'off');
+  await expect(start.rollback(input, 2)).rejects.toThrow(/核对/);
+  expect(api).toHaveBeenCalledExactlyOnceWith('documents/rollback', { ...input, operationId });
+  expect(JSON.stringify([...store])).not.toContain(input.id);
+  const check = vi.fn(async () => ({
+    operationId,
+    status: 'committed',
+    action: 'rollback-document',
+    receipt: { ...input, revision: 7, url: 'https://example.com/' + input.id },
+    current: { liveVersion: 2, isCurrent: false },
+  }));
+  await page(check, store, 'off').buttons()[0].onclick();
+  expect(store.size).toBe(1);
+  check.mockResolvedValueOnce({
+    operationId,
+    status: 'committed',
+    action: 'rollback-document',
+    receipt: { ...input, revision: 6, url: 'https://example.com/' + input.id },
+    current: { liveVersion: 2, isCurrent: false },
+  });
+  await page(check, store, 'off').buttons()[0].onclick();
+  expect(check).toHaveBeenCalledWith('documents/version-result', { operationId });
+  expect(store.size).toBe(0);
 });

@@ -411,3 +411,27 @@ Markdown 发布成功时，`--json` 向 stdout 写入一个包含 `id` 和 `url`
 超时或服务端错误可能发生在提交之后。先[按编号查询](#发布结果查询)。没有编号时保留可信回执、脱敏错误、时间及实例地址，请管理员核对。当前版本不能单独证明某次更新成功。不要自动重发，避免创建重复文档或覆盖他人更新。
 
 共享日志和问题报告中不得包含凭据、操作编号或私密 URL。`mote auth status` 只检查鉴权。
+
+## Markdown 版本管理
+
+先检查 `mote doc --help` 与[实例配置](deployment.md#文档版本上线)。同址写入需要支持文档命令的客户端、本人 OAuth、托管存储及操作结果查询。普通 `mote report.md` 始终新建独立链接，即使已有本地关联。
+
+```sh
+# 首次创建并记住地址
+mote report.md --link
+
+# 之后核对目标和当前版本，修改文件后明确更新
+mote doc status report.md
+mote doc versions report.md
+mote report.md --update
+
+# 查阅历史，确认后切回第 1 版。本地文件不会回退
+mote doc versions report.md --before 10 --json
+mote doc rollback report.md --version 1
+```
+
+- 已有链接从本人后台或可信回执核对 ID 后执行 `mote doc link report.md "$DOC_ID"`。`mote doc list` 列出本项目的关联。`mote doc unlink report.md --if-document "$DOC_ID"` 仅删除对应本地关联。改名时先解除旧路径，再关联新路径。这些操作均可离线执行。
+- 默认以当前目录为根，用 `--project <root>` 另选。项目内一份 `.mote/documents.json` 记录实例和相对文件路径到文档 ID 的映射，可与 `.mote/site.json` 共存。ID 可推导链接，禁止提交到 Git。复制、手改或换机后独立核对目标再重新关联。
+- 只更新一次用 `mote report.md --document "$DOC_ID"`，不改变本地关联。查询和回滚也可用 `--document "$DOC_ID"` 替换文件路径。命令均支持 `--json`。脚本先用 `mote doc versions report.md --json` 核对内容，更新或回滚时带上当时的 `--if-revision "$REVISION" --yes`。发生冲突先核对变更，不能自动套用最新修订号。
+- 正文和托管图片一起切换，原读者可在原权限范围内查看新内容。密码、会话和绝对截止时间不变。旧版专属图片在该版本重新生效前无法直接访问。外部图片由来源站管理。本人可在后台预览和删除非当前版本。回滚不生成新版本，下次更新的编号继续递增。
+- 已发布但本地关联失败时只补做 `mote doc link`。响应丢失时先[按编号核对结果](#发布结果查询)，不要重复上传。

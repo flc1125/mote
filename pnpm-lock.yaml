@@ -233,6 +233,9 @@ importers:
       '@mote/protocol':
         specifier: workspace:*
         version: link:../../packages/protocol
+      '@mote/renderer':
+        specifier: workspace:*
+        version: link:../../packages/renderer
       '@mote/storage':
         specifier: workspace:*
         version: link:../../packages/storage
@@ -410,6 +413,9 @@ importers:
 
   packages/core:
     dependencies:
+      htmlparser2:
+        specifier: ^12.0.0
+        version: 12.0.0
       markdown-it:
         specifier: ^15.0.1
         version: 15.0.3

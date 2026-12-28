@@ -3,6 +3,8 @@ import { RESERVED_SITE_ALIASES, SITE_ALIAS_PATTERN, SITE_ID_PATTERN } from '@mot
 // Inline only this static script under the Admin page's nonce. The origin-local
 // record survives a new login and contains no URL, session data or raw target.
 export const recoveryClient = String.raw`
+const documentMode = document.body.dataset.documents || 'off';
+const rollbackPrefix = 'mote:rollback:';
 const recoveryMode = document.body.dataset.recovery;
 const operationPrefix = 'mote:promote:';
 async function promotionDigest(siteId, deploymentId, version, revision) {
@@ -100,16 +102,17 @@ function renderOperations() {
   const section = $('operations');
   section.replaceChildren();
   section.hidden = true;
-  if (recoveryMode === 'off') return;
+  if (recoveryMode === 'off' && documentMode==='off') return;
   try {
     for (let i = 0; i < localStorage.length; i++) {
       const key = localStorage.key(i);
-      if (!key?.startsWith(operationPrefix)) continue;
-      const operationId = key.slice(operationPrefix.length);
+      const rollback=key?.startsWith(rollbackPrefix);
+      if (rollback ? documentMode==='off' : (recoveryMode==='off'||!key?.startsWith(operationPrefix))) continue;
+      const operationId = key.slice(rollback?rollbackPrefix.length:operationPrefix.length);
       if (!/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(operationId)) continue;
       const digest = localStorage.getItem(key);
       const row = node('div', 'between notice');
-      const message = node('span', '', '草稿上线待核对 · ' + operationId.slice(0, 8));
+      const message = node('span', '', (rollback?'文档回滚待核对 · ':'草稿上线待核对 · ') + operationId.slice(0, 8));
       const check = node('button', 'btn', '核对结果');
       const forget = node('button', '', '移除本机记录');
       forget.onclick = () => {
@@ -121,13 +124,13 @@ function renderOperations() {
       check.onclick = async () => {
         check.disabled = forget.disabled = true;
         try {
-          const result = await api('operations', { action: 'status', operationId });
+          const result = rollback ? await api('documents/version-result',{operationId}) : await api('operations', { action: 'status', operationId });
           if (result.operationId !== operationId) throw new Error();
           if (result.status === 'unknown') {
             message.textContent = '暂时无法确认，请保留记录并核对版本历史。请勿重复提交。';
             return;
           }
-          if (result.action !== 'promote-draft') throw new Error();
+          if (result.action !== (rollback?'rollback-document':'promote-draft')) throw new Error();
           if (result.status === 'pending') {
             message.textContent = '仍在处理，请稍后再次核对。';
             return;
@@ -137,14 +140,20 @@ function renderOperations() {
             promotionFields(result.error, 'code');
             const code = result.error.code;
             if (typeof code !== 'string' || !/^[A-Z][A-Z0-9_]{0,63}$/.test(code)) throw new Error();
-            message.textContent = code === 'DRAFT_STALE'
+            message.textContent = rollback?'未回滚，请核对文档现状。':code === 'DRAFT_STALE'
               ? '未上线。正式版已切换，请核对最新内容后另存草稿。'
               : '已确认这次未上线，请查看站点现状。';
           } else if (result.status === 'committed') {
             const r = result.receipt;
             if (result.receiptAvailable === false) {
               promotionFields(result, 'operationId', 'action', 'status', 'receiptAvailable');
-              message.textContent = '已确认这次上线成功，原版本的回执已不可用。';
+              message.textContent = '已确认操作成功，原版本的回执已不可用。';
+            } else if(rollback){
+              if(!r||!Number.isSafeInteger(r.version)||r.version<1||!Number.isSafeInteger(r.revision)||
+                digest!==await promotionDigest(r.id,'document',r.version,r.revision)||
+                r.url!=='https://'+window.location.hostname.slice(6)+'/'+r.id)throw new Error();
+              promotionCurrent(result.current,r.version);
+              message.textContent='文档已回滚到 v'+r.version+'，当前为 v'+result.current.liveVersion+'。';
             } else {
               promotionFields(result, 'operationId', 'action', 'status', 'receipt', 'current');
               promotionFields(r, 'siteId', 'deploymentId', 'version', 'revision', 'url', 'access');

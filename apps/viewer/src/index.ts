@@ -7,6 +7,7 @@ import {
   unlock,
   createCatalog,
   documentRoot,
+  currentDocumentRoot,
   storageFor,
   type StorageBindings,
 } from '@mote/storage';
@@ -259,7 +260,7 @@ async function handleRequest(request: Request, env: Env): Promise<Response> {
         );
         if (denied) return denied.status === 404 ? notFound() : denied;
         passwordProtected = entry.policy?.access_mode === 'password';
-        root = documentRoot(entry.layout, target.id);
+        root = await currentDocumentRoot(storage.db, entry.layout, target.id, entry.pointer);
       }
     }
   } catch {

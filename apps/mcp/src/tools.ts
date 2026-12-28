@@ -4,12 +4,20 @@ import {
   publishSite,
   CliError,
   publishBundle,
+  documentVersions,
+  writeDocumentVersion,
   resolveConfig,
   prepareAuth,
   defaultCredentialStore,
 } from '@mote/cli';
 import { shareText, type AccessReceipt } from '@mote/protocol';
-import { MAX_MARKDOWN_BYTES, SITE_ENTRY, validSiteContent, validateSiteSize } from '@mote/core';
+import {
+  extractLocalImageReferences,
+  MAX_MARKDOWN_BYTES,
+  SITE_ENTRY,
+  validSiteContent,
+  validateSiteSize,
+} from '@mote/core';
 import type { SiteBundle, Bundle, CliConfig, AuthHeaders, PublishClientOptions } from '@mote/cli';
 
 /**
@@ -54,7 +62,29 @@ export type PublishFileResult = PublishMarkdownResult & {
   totalBytes: number;
 };
 
-export type Tracking = { operationId?: string; projectRoot?: string };
+export type Tracking = {
+  operationId?: string;
+  projectRoot?: string;
+  documentId?: string;
+  revision?: number;
+};
+
+async function sendMarkdown(
+  deps: McpDeps,
+  options: PublishClientOptions,
+  bundle: Bundle,
+  tracking?: Tracking,
+) {
+  if (tracking?.documentId === undefined && tracking?.revision === undefined)
+    return deps.publishBundle(options, bundle);
+  const { documentId, revision, operationId } = tracking;
+  if (!documentId || !revision || !operationId || options.access)
+    throw new CliError(
+      'Updates require documentId, revision and operationId without access changes.',
+    );
+  const history = await documentVersions(options, documentId);
+  return writeDocumentVersion(options, history, revision, bundle);
+}
 
 export async function publishOptions(
   deps: McpDeps,
@@ -94,6 +124,8 @@ export async function publishMarkdown(
     );
   }
 
+  if (tracking?.documentId !== undefined && extractLocalImageReferences(markdown).length)
+    throw new CliError('Use publish_markdown_file to include all local images in the replacement.');
   const options = await publishOptions(deps, tracking);
   if (access) options.access = access;
   const bundle: Bundle = {
@@ -103,7 +135,7 @@ export async function publishMarkdown(
     assets: [],
     totalBytes: markdownBytes.length,
   };
-  return deps.publishBundle(options, bundle);
+  return sendMarkdown(deps, options, bundle, tracking);
 }
 
 /**
@@ -120,7 +152,9 @@ export async function publishMarkdownFile(
   const options = await publishOptions(deps, tracking);
   if (access) options.access = access;
   const bundle = await deps.buildBundle(path, { noAssets });
-  const result = await deps.publishBundle(options, bundle);
+  if (noAssets && tracking?.documentId)
+    throw new CliError('Document updates require all referenced local images.');
+  const result = await sendMarkdown(deps, options, bundle, tracking);
   return {
     ...result,
     markdownBytes: bundle.markdownBytes.length,

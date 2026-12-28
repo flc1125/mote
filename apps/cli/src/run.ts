@@ -1,4 +1,8 @@
 import { operationIdSchema } from '@mote/protocol';
+import { randomUUID } from 'node:crypto';
+import { DOCUMENT_HELP, runDocument } from './document-commands.js';
+import { documentProject, projectFile, DocumentLinkError } from './document-project.js';
+import { requireDocumentUpdates } from './document-client.js';
 import {
   isOperationCommand,
   OPERATION_HELP,
@@ -72,6 +76,7 @@ const USAGE = `mote — Publish Markdown documents and static sites.
 Usage:
   mote <markdown-file> [options]
   mote publish <markdown-file> [options]
+  mote doc list|status|link|unlink|versions|rollback  Manage Markdown links (see mote doc --help)
   mote <html-file> [options]        Publish one file as index.html
   mote <directory> [options]        Publish a directory with a root index.html
   mote operation pending|status|forget  Check or forget a private operation (see mote operation --help)
@@ -94,6 +99,9 @@ Options:
   --operation-id <uuid-v4>    Require recovery for this publication, save or promotion
   --project <root>            Identify this project in pending records (default: working directory)
   --site <site-id>            Replace an existing site with this HTML file or directory
+  --link                      Create and remember a new Markdown document
+  --update                    Update the verified Markdown link
+  --document <id>             Update one known document without changing local links
   --draft                     With --site, save a private draft and leave the live site unchanged
   --subdomain <name>          Request a subdomain for a new site (exclusive with --site)
   --password                  Prompt privately twice for a new publication
@@ -160,6 +168,10 @@ function extractPublishInput(positionals: string[]): string {
 }
 
 const cliOptions = {
+  link: { type: 'boolean' },
+  update: { type: 'boolean' },
+  document: { type: 'string' },
+  'if-document': { type: 'string' },
   'operation-id': { type: 'string' },
   project: { type: 'string' },
   directory: { type: 'string' },
@@ -216,8 +228,12 @@ export async function run(argv: string[], io: CliIO, deps: RunDeps = {}): Promis
     parsing = false;
     const isMcp = positionals[0] === 'mcp';
     const management = positionals[0] === 'site' || positionals[0] === 'access';
-    if (values.help) {
+    if (
+      values.help ||
+      (positionals[0] === 'doc' && positionals.length === 1 && argv.length === 1)
+    ) {
       if (positionals[0] === 'operation') io.stdout(OPERATION_HELP);
+      else if (positionals[0] === 'doc') io.stdout(DOCUMENT_HELP);
       else if (positionals[0] === 'site')
         io.stdout([LOCAL_SITE_HELP, DRAFT_HELP, MANAGEMENT_HELP].join('\n\n'));
       else if (management) io.stdout(MANAGEMENT_HELP);
@@ -233,6 +249,39 @@ export async function run(argv: string[], io: CliIO, deps: RunDeps = {}): Promis
       return 0;
     }
     const flags = tokens.filter((t) => t.kind === 'option').map((t) => t.name);
+    if (
+      positionals[0] === 'doc' ||
+      values.update ||
+      values.document !== undefined ||
+      values['if-document'] !== undefined
+    )
+      return runDocument(positionals, values, flags, io, deps);
+    if (
+      values.link &&
+      (flags.length !== new Set(flags).size ||
+        flags.some(
+          (f) =>
+            ![
+              'link',
+              'json',
+              'verbose',
+              'api',
+              'auth-mode',
+              'operation-id',
+              'project',
+              'password',
+              'password-stdin',
+              'generate-password',
+              'lock-until-set',
+              'expires-in',
+              'expires-at',
+            ].includes(f),
+        ) ||
+        ['auth', 'login', 'site', 'operation', 'mcp', 'access', 'doc'].includes(
+          positionals[0] ?? '',
+        ))
+    )
+      throw new CliError('Use --link only for a new Markdown document.');
     if (isOperationCommand(positionals)) return runOperation(positionals, values, flags, io, deps);
     if (isLocalSiteCommand(positionals)) return runLocalSite(positionals, values, flags, io, deps);
     if (
@@ -469,6 +518,14 @@ export async function run(argv: string[], io: CliIO, deps: RunDeps = {}): Promis
     const file = extractPublishInput(positionals);
     const input = await lstat(resolve(file)).catch(() => null);
     const isSite = input?.isDirectory() || /\.html?$/i.test(file);
+    const projectRoot = values.project ?? process.cwd();
+    const local = {
+      apiUrl: config.apiUrl,
+      authMode: config.authMode,
+      configPath: recoveryOptions(values, io, deps).configPath,
+    };
+    const linkFile = values.link ? projectFile(projectRoot, file) : undefined;
+    if (linkFile) await documentProject({ action: 'prepare', projectRoot, file: linkFile }, local);
     if (subdomain !== undefined && !isSite)
       throw new CliError('--subdomain requires an HTML file or site directory');
     if (siteId !== undefined && !isSite)
@@ -558,18 +615,60 @@ export async function run(argv: string[], io: CliIO, deps: RunDeps = {}): Promis
       progress('Publishing…');
     }
 
+    if (linkFile) {
+      await requireDocumentUpdates(options);
+      options.recovery.operationId ??= randomUUID();
+    }
     const result = await publishBundle(options, bundle);
+    if (linkFile) {
+      try {
+        await documentProject(
+          { action: 'link', projectRoot, file: linkFile, documentId: result.id, createOnly: true },
+          local,
+        );
+      } catch {
+        const message =
+          'Published successfully but the local link failed. Use mote doc link with this ID. Do not publish again.';
+        io.stdout(
+          json
+            ? JSON.stringify({ ...result, linked: false, linkError: message })
+            : result.url + accessSummary(result) + '\n' + result.id + '\n' + message,
+        );
+        return 1;
+      }
+    }
 
     if (json) {
-      io.stdout(JSON.stringify(result));
+      io.stdout(JSON.stringify(linkFile ? { ...result, linked: true } : result));
     } else {
       io.stdout(
         `Published:\n${result.url}${accessSummary(result)}` +
+          (linkFile ? '\nLinked locally.' : '') +
           (result.operationId ? '\nOperation: ' + result.operationId : ''),
       );
     }
     return 0;
   } catch (error) {
+    if (
+      error instanceof DocumentLinkError ||
+      (argv.includes('--link') && argv.includes('--json') && !parsing)
+    ) {
+      const failure =
+        error instanceof DocumentLinkError || error instanceof CliError
+          ? error
+          : new DocumentLinkError('LOCAL_IO');
+      io.stderr(
+        argv.includes('--json')
+          ? JSON.stringify({
+              error: {
+                code: 'code' in failure ? failure.code : 'DOCUMENT_ERROR',
+                message: terminalText(failure.message),
+              },
+            })
+          : failure.message,
+      );
+      return 1;
+    }
     // A strict parse can fail before dispatch. Locate the command even when
     // global flags precede it, without treating option values as commands.
     const command = parsing

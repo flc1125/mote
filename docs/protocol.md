@@ -12,7 +12,7 @@ Authorization: Bearer <MOTE_TOKEN>
 Content-Type: multipart/form-data
 ```
 
-- 文档一经发布**不可变**：每次发布生成全新 Document ID 与 URL，发布凭据不能修改或删除文档。托管模式下所有者可在独立后台停用或删除。
+- 每个 Markdown 版本的原文和上传图片不可变。普通发布只创建新 ID 和 URL。启用[文档版本管理](#文档版本管理)后，只有本人可单独提交新版本或回滚。
 - Document ID 与 Asset ID 均由**服务端**生成，客户端不得指定。
 - R2 最后写入 `manifest.json`。托管写入还须成功提交 D1 记录才能对外可见（见[原子发布](architecture.md#r2-数据模型)）。
 
@@ -359,3 +359,19 @@ documents/{document-id}/
 | Asset ID    | 12 字符 Base58 | ≈ 70 bit | 同上                     |
 
 Base58 字符表排除 `0 O I l`。校验正则见 `@mote/core` 的 `isDocumentId` / `isAssetId`。
+
+## 文档版本管理
+
+原来的 `POST /api/v1/publish` 始终新建。版本接口仅供托管实例的本人管理身份使用，先认证，再检查目标和权限。旧版操作能力列表保持原有五种动作。新增请求与回执见[共享协议](../packages/protocol/src/document-versions.ts)。
+
+| POST 路径                            | 请求                                                                           | 结果                               |
+| ------------------------------------ | ------------------------------------------------------------------------------ | ---------------------------------- |
+| `/api/v1/document-versions`          | JSON，最多 1024 字节。`action` 取 `capabilities`、`list` 或 `status`           | 能力和可写动作、文档历史或操作结果 |
+| `/api/v1/document-versions/update`   | `multipart/form-data`，与普通文档相同的版本 1 上传清单、完整正文和所有托管图片 | 提交完整新版本                     |
+| `/api/v1/document-versions/rollback` | JSON，仅含正整数 `version`                                                     | 切换到已提交且仍存在的非当前版     |
+
+`list` 需传 `documentId`，可用 `before` 获取更早的版本。返回 `id`、`currentVersion`、`revision`、`state`、访问摘要、`actions`、`items` 和 `nextBefore`。`status` 需传原 `operationId`，按原身份核对。`read` 模式可查不可写。
+
+两个写入路径都要求 `Mote-Document-Id`、`Mote-If-Revision` 和 `Mote-Operation-Id` 请求头，分别为原始文档 ID、已确认的正整数修订号、客户端预先保存的全新小写 UUID v4。禁止在 URL 或日志中记录这些值。写入期间不得改变访问策略。提交时再次核对状态、修订号、当前版本与操作租约，冲突返回 409。成功返回 HTTP 200 和 `id`、`url`、`version`、`previousVersion`、`revision`、`access`、`operationId`。
+
+`update-document` 与 `rollback-document` 需要[发布结果查询](#发布结果查询)，沿用 30 天查询期。`receipt.version` 描述该操作的结果，`current.liveVersion` 提示核对时的当前版。删除文档或对应版本后，成功操作可能仅返回 `receiptAvailable: false`。查不到回执不能推断为可重发。

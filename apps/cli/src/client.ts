@@ -68,15 +68,11 @@ export interface PublishClientOptions {
   fetchImpl?: typeof fetch;
 }
 
-/**
- * Uploads the bundle to the publish API (baseline §15–§17). The token is
- * sent only in the Authorization header — never in the URL, body, logs, or
- * error messages (baseline §21).
- */
-export async function publishBundle(
-  options: PublishClientOptions,
+/** @internal Shared multipart encoder for new documents and replacements. */
+export function documentForm(
   bundle: Bundle,
-): Promise<PublishResponse> {
+  options: PublishClientOptions,
+): { form: FormData; started: number } {
   const form = new FormData();
   form.append(
     'document',
@@ -93,6 +89,19 @@ export async function publishBundle(
       }),
     );
   }
+  return { form, started };
+}
+
+/**
+ * Uploads the bundle to the publish API (baseline §15–§17). The token is
+ * sent only in the Authorization header — never in the URL, body, logs, or
+ * error messages (baseline §21).
+ */
+export async function publishBundle(
+  options: PublishClientOptions,
+  bundle: Bundle,
+): Promise<PublishResponse> {
+  const { form, started } = documentForm(bundle, options);
   const operation = await beginOperation(options, { action: 'create-document' });
   const response = await upload(options, PUBLISH_PATH, form, operation);
   try {

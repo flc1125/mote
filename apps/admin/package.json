@@ -16,6 +16,7 @@
     "@mote/access": "workspace:*",
     "@mote/core": "workspace:*",
     "@mote/protocol": "workspace:*",
+    "@mote/renderer": "workspace:*",
     "@mote/storage": "workspace:*",
     "@mote/theme": "workspace:*"
   },

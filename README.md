@@ -32,7 +32,7 @@
 
 ## ✨ Features
 
-- 🔒 **Immutable Markdown** — each publish creates a new URL for the document and its uploaded images
+- 🔒 **Markdown snapshots** — create a new URL by default or [update the same document](docs/cli.md#markdown-versions) on a version-enabled instance
 - 🌐 **Static sites** — on enabled instances, publish HTML, CSS, JavaScript and assets to a random subdomain and update it in place
 - 🔑 **Sharing controls** — anyone with a link can read by default. On enabled instances, set a [password or expiration](docs/cli.md#passwords-and-expiration) for individual Markdown documents and Sites
 - 🔗 **[Manage existing links](docs/cli.md#manage-existing-links)** — on enabled instances, the owner can rename Sites, rotate passwords, revoke reader sessions and renew links from the CLI or MCP

@@ -9,17 +9,29 @@ export const operationIdSchema = z
   .describe(
     'Private UUID v4 saved before this write. Query it after an interruption. Never reuse it.',
   );
-export const operationActionSchema = z.enum([
+export const DOCUMENT_VERSIONS_PATH = '/api/v1/document-versions';
+export const DOCUMENT_HEADER = 'Mote-Document-Id';
+export const REVISION_HEADER = 'Mote-If-Revision';
+const legacyActions = z.enum([
   'create-document',
   'create-site',
   'deploy-site',
   'save-draft',
   'promote-draft',
 ]);
+export const documentActionSchema = z.enum(['update-document', 'rollback-document']);
+export const operationActionSchema = z.enum([
+  ...legacyActions.options,
+  ...documentActionSchema.options,
+]);
 export type OperationAction = z.infer<typeof operationActionSchema>;
 
 export function operationPath(action: OperationAction, siteId?: string) {
   switch (action) {
+    case 'update-document':
+      return DOCUMENT_VERSIONS_PATH + '/update';
+    case 'rollback-document':
+      return DOCUMENT_VERSIONS_PATH + '/rollback';
     case 'create-document':
       return OPERATIONS_PATH + '/publish';
     case 'create-site':
@@ -44,7 +56,7 @@ export function operationMode(value: unknown) {
 export const operationCapabilitiesSchema = z
   .strictObject({
     mode: z.enum(['off', 'read', 'write']),
-    actions: z.array(operationActionSchema).max(5),
+    actions: z.array(legacyActions).max(5),
     retentionDays: z.literal(30),
   })
   .refine(
@@ -70,6 +82,7 @@ const receiptSchema = z.strictObject({
   siteId: site.optional(),
   deploymentId: site.optional(),
   version: positive.optional(),
+  previousVersion: positive.optional(),
   url: address.optional(),
   access: access.optional(),
   revision: positive.optional(),
@@ -110,6 +123,28 @@ export const operationStatusSchema = z
     const { action, receipt: r, current: c } = result;
     if (!r) return result.receiptAvailable === false && !c;
     if (result.receiptAvailable === false) return false;
+    if (action === 'update-document' || action === 'rollback-document')
+      return Boolean(
+        r.id &&
+        r.url &&
+        r.version &&
+        r.previousVersion &&
+        r.version !== r.previousVersion &&
+        (action !== 'update-document' || r.version > r.previousVersion) &&
+        r.revision &&
+        r.access &&
+        !r.siteId &&
+        !r.deploymentId &&
+        !r.baseVersion &&
+        !r.liveVersion &&
+        !r.generatedPasswordLost &&
+        c?.liveVersion &&
+        c.isCurrent === (r.version === c.liveVersion) &&
+        !c.draft &&
+        !c.previewUrl &&
+        !c.customUrl,
+      );
+    if (r.previousVersion !== undefined) return false;
     if (
       r.generatedPasswordLost &&
       (r.access?.mode !== 'password' || (action !== 'create-document' && action !== 'create-site'))

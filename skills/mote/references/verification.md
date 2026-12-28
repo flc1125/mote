@@ -19,7 +19,7 @@
 ## 发布或管理后
 
 1. 读取 CLI JSON 或 MCP `structuredContent`，核对操作、目标和用户要求。进度、退出码、文本链接或截图不能代替回执。
-2. Markdown 核对 `id`、`url`。Site 核对 `siteId`、`url`、`deploymentId`、`version` 和可选的 `customUrl`。新建为第 1 版，更新必须是原站的新版本。请求了别名时核对返回的前缀。不要猜预览地址。
+2. Markdown 核对 `id`、`url`。同址更新与回滚还要核对 `previousVersion`、`version`、递增的 `revision`、`operationId` 和原访问条件。若写入后关联失败，只补本地关联。Site 核对 `siteId`、`url`、`deploymentId`、`version` 和可选的 `customUrl`。新建为第 1 版，更新必须是原站的新版本。请求了别名时核对返回的前缀。不要猜预览地址。
 3. 受限创建核对 `access.mode` 和 `access.expiresAt`。更新站点的普通回执可能没有 `access`，不能据此宣称已公开。管理操作按 `changed`、`state`、`expired`、`access` 与最新修订号判断。未核实的状态要说清楚。
 4. 在获准且安全的范围内可用隔离浏览器或直接访问抽查。先考虑脚本及第三方请求对私密地址、数据和登录态的影响，不提交给第三方检查服务。文档检查关键图片和复杂语法，Site 检查页面标志、关键资源、深链刷新与交互。HTTP 200 也可能是密码页。
 5. 密码、待设密、到期或停用时按预期限制核对，不能自动解锁、续期、要求密码或解除停用。看见访问提示只能证明限制，无法证明正文渲染。禁止索引不能代替访问控制，已下载副本也不会随停用撤回。

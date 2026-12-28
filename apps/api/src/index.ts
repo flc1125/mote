@@ -1,8 +1,13 @@
 import { aliasPolicy, type AliasBindings, isSiteDomain } from '@mote/core';
 import { handleManagement, managementScope, type ManagementBindings } from './management.js';
 import { publishSiteRequest } from './sites.js';
+import { handleDocumentVersions } from './document-versions.js';
 import {
   MANAGEMENT_PATH,
+  DOCUMENT_VERSIONS_PATH,
+  DOCUMENT_HEADER,
+  REVISION_HEADER,
+  operationPath,
   ERROR_HTTP_STATUS,
   ErrorCode,
   errorResponse,
@@ -34,7 +39,7 @@ import {
 import {
   accessFields,
   publishDocument,
-  isDefinitelyTooLarge,
+  publicationForm,
   type PublishTarget,
   PublishError,
 } from './publish.js';
@@ -68,27 +73,7 @@ async function handlePublish(
   target: PublishTarget,
   operation?: OperationLease,
 ): Promise<PublishResponse> {
-  // Early reject before buffering the body (§14).
-  const contentLength = Number(request.headers.get('Content-Length') ?? '0');
-  if (isDefinitelyTooLarge(contentLength)) {
-    throw new PublishError(ErrorCode.BundleTooLarge, 'request body exceeds the bundle limit');
-  }
-
-  const contentType = request.headers.get('Content-Type') ?? '';
-  if (!contentType.toLowerCase().startsWith('multipart/form-data')) {
-    throw new PublishError(
-      ErrorCode.UnsupportedMediaType,
-      'Content-Type must be multipart/form-data',
-    );
-  }
-
-  let form: FormData;
-  try {
-    form = await request.formData();
-  } catch {
-    throw new PublishError(ErrorCode.MalformedRequest, 'could not parse multipart body');
-  }
-
+  const form = await publicationForm(request);
   const bundle = await publishDocument(form, env.DOCUMENTS, target, 'rest', operation);
   return {
     id: bundle.id,
@@ -117,7 +102,12 @@ async function handleRequest(
   const siteId = deploymentSiteId(pathname);
   const draftTarget = draftSiteId(pathname);
   const siteRequest = pathname === SITE_PUBLISH_PATH || siteId !== undefined;
+  const versionWrite =
+    pathname === operationPath('update-document') ||
+    pathname === operationPath('rollback-document');
+  const versionRoute = versionWrite || pathname === DOCUMENT_VERSIONS_PATH;
   if (
+    !versionRoute &&
     !siteRequest &&
     draftTarget === undefined &&
     pathname !== OPERATIONS_PATH &&
@@ -139,7 +129,11 @@ async function handleRequest(
     return errorJson(ErrorCode.Forbidden, 'origin not allowed');
   }
   if (
-    (request.headers.has(OPERATION_HEADER) && !trackedRoute) ||
+    (request.headers.has(OPERATION_HEADER) && !trackedRoute && !versionWrite) ||
+    (!versionWrite &&
+      (request.headers.has(DOCUMENT_HEADER) || request.headers.has(REVISION_HEADER))) ||
+    (versionRoute && (request.method !== 'POST' || url.search)) ||
+    searchParams.has('documentId') ||
     Array.from(searchParams.keys()).some((key) => /^(?:mote-)?operation-?id$/i.test(key)) ||
     ((trackedRoute || pathname === OPERATIONS_PATH) && url.search)
   )
@@ -190,6 +184,11 @@ async function handleRequest(
       : undefined;
   const owner = managementScope(env, publisher, target, url);
   const recovery = () => recoveryFor(env, publisher, target, url, owner);
+  if (versionRoute)
+    return Response.json(
+      await handleDocumentVersions(request, env, owner?.documents, await recovery()),
+      { headers: JSON_HEADERS },
+    );
   if (pathname === OPERATIONS_PATH)
     return Response.json(await queryOperations(request, await recovery()), {
       headers: JSON_HEADERS,

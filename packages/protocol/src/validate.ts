@@ -50,6 +50,14 @@ export function validatePublishManifest(value: unknown): PublishManifestValidati
     return { ok: false, code: ErrorCode.InvalidDocument, issues: ['manifest must be an object'] };
   }
 
+  if ('documentId' in value || 'revision' in value) {
+    return {
+      ok: false,
+      code: ErrorCode.MalformedRequest,
+      issues: ['Document targets belong in version request headers'],
+    };
+  }
+
   if ('subdomain' in value || 'siteId' in value) {
     return {
       ok: false,

@@ -21,17 +21,25 @@ export function mcpMessageLimit(sites: boolean): number {
 
 // Inspect extension fields before an SDK can silently drop a misplaced ID.
 // Only decoded JSON is passed here. Avoid recursion on deeply nested metadata.
-export function hasOperationId(value: unknown) {
+function hasField(value: unknown, field: string) {
   const remaining = [value];
   while (remaining.length) {
     const item = remaining.pop();
     if (!item || typeof item !== 'object') continue;
-    if (Object.hasOwn(item, 'operationId')) return true;
+    if (Object.hasOwn(item, field)) return true;
     for (const child of Object.values(item)) {
       if (child && typeof child === 'object') remaining.push(child);
     }
   }
   return false;
+}
+
+export function hasOperationId(value: unknown) {
+  return hasField(value, 'operationId');
+}
+
+export function hasDocumentTarget(value: unknown) {
+  return hasField(value, 'documentId') || hasField(value, 'revision');
 }
 
 export function misplacedSiteArgument(params: Record<string, unknown>) {
@@ -40,6 +48,10 @@ export function misplacedSiteArgument(params: Record<string, unknown>) {
     Object.keys(params).some((field) => field !== 'arguments' && hasOperationId(params[field]))
   )
     return 'operationId belongs in arguments';
+  if (
+    Object.keys(params).some((field) => field !== 'arguments' && hasDocumentTarget(params[field]))
+  )
+    return 'Management fields belong in arguments';
   if (
     [
       'draft',
@@ -53,7 +65,11 @@ export function misplacedSiteArgument(params: Record<string, unknown>) {
     ].some((k) => k in params)
   )
     return 'Site fields belong in arguments';
-  if (['revision', 'kind', 'id', 'action', 'allowPasswordInChat'].some((k) => k in params))
+  if (
+    ['revision', 'kind', 'id', 'documentId', 'action', 'allowPasswordInChat'].some(
+      (k) => k in params,
+    )
+  )
     return 'Management fields belong in arguments';
   if (['access', 'password', 'expiresAt', 'expiresIn', 'passwordMode'].some((k) => k in params))
     return 'Use arguments.access on a protected creation tool';
@@ -64,7 +80,7 @@ export function misplacedSiteArgument(params: Record<string, unknown>) {
 export const PUBLISH_MARKDOWN_TOOL_NAME = 'publish_markdown';
 
 export const PUBLISH_MARKDOWN_TOOL_DESCRIPTION =
-  'Publish Markdown content as an immutable, unguessable web page and return its shareable URL. ' +
+  'Publish a new Markdown snapshot with an independent, unguessable URL. ' +
   'Use this when you have Markdown in memory (e.g. a report you just wrote).';
 
 const MARKDOWN_DESCRIPTION = 'Markdown content to publish (max 2 MB; remote images only)';

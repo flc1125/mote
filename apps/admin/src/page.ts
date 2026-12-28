@@ -11,6 +11,7 @@ export function page(
   accessWritable = false,
   draftMode: 'off' | 'read' | 'write' = 'off',
   recoveryMode: 'off' | 'read' | 'write' = 'off',
+  documentMode: 'off' | 'read' | 'write' = 'off',
 ) {
   return `<!doctype html>
 <html lang="zh-CN"><head>
@@ -19,7 +20,7 @@ export function page(
 <title>发布库 · Mote</title>
 <link rel="icon" href="data:image/svg+xml,${encodeURIComponent(ICON_SVG)}">
 <style nonce="${nonce}">${TOKENS_CSS}${BASE_CSS}${styles}</style></head>
-<body data-writable="${writable}" data-aliases="${aliases.writable && writable}" data-drafts="${draftMode}" data-recovery="${recoveryMode}">
+<body data-writable="${writable}" data-aliases="${aliases.writable && writable}" data-drafts="${draftMode}" data-recovery="${recoveryMode}" data-documents="${documentMode}">
 <svg xmlns="http://www.w3.org/2000/svg" width="0" height="0" aria-hidden="true"><defs>
   <g id="i-lock"><rect x="5" y="10" width="14" height="11" rx="3"/><path d="M8 10V7a4 4 0 1 1 8 0v3M12 15v2"/></g>
   <g id="i-doc"><path d="M14 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9l-6-6ZM14 3v6h6M8 12h8M8 16h5"/></g>

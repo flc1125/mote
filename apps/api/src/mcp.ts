@@ -1,4 +1,15 @@
 import { readMessage } from './read-message.js';
+import { writeDocument } from './document-versions.js';
+import { listDocumentVersions, DocumentConflict, MissingDocument } from '@mote/storage';
+import {
+  documentDescriptor,
+  listDocumentTool,
+  rollbackDocumentTool,
+  documentWriteInput,
+  updateFieldsJson,
+  updateResultJson,
+  describeDocumentReceipt,
+} from '@mote/protocol';
 import { draftScope, ownerTools, managementFailure, type OwnerScope } from './management.js';
 import { manageDraft, managePublication, latestSiteChange } from '@mote/storage';
 import {
@@ -9,6 +20,7 @@ import {
   getPublicationOperationDescriptor,
   getPublicationOperationTool,
   hasOperationId,
+  hasDocumentTarget,
   newPublicationOperationIdDescriptor,
   newPublicationOperationIdTool,
   operationIdSchema,
@@ -89,6 +101,7 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 }
 
 const publicationTools = new Set([
+  rollbackDocumentTool.name,
   PUBLISH_MARKDOWN_TOOL_NAME,
   PUBLISH_HTML_TOOL_NAME,
   'publish_markdown_with_access',
@@ -107,7 +120,30 @@ function listTools(
     ...ownerTools(owner).map(managementDescriptor),
     ...draftTools.filter((tool) => draftScope(owner, tool.action)).map(draftDescriptor),
     ...(draftScope(owner, 'save-draft') ? [saveHtmlDraftDescriptor] : []),
-    PUBLISH_MARKDOWN_TOOL_DESCRIPTOR,
+    ...(owner?.documents ? [documentDescriptor(listDocumentTool)] : []),
+    ...(owner?.documents?.writable ? [documentDescriptor(rollbackDocumentTool)] : []),
+    owner?.documents?.writable
+      ? {
+          ...PUBLISH_MARKDOWN_TOOL_DESCRIPTOR,
+          description:
+            PUBLISH_MARKDOWN_TOOL_DESCRIPTOR.description +
+            ' Only for an explicitly requested replacement, supply documentId, revision and a fresh operationId. This replaces all images too.',
+          inputSchema: {
+            ...PUBLISH_MARKDOWN_TOOL_DESCRIPTOR.inputSchema,
+            properties: {
+              ...PUBLISH_MARKDOWN_TOOL_DESCRIPTOR.inputSchema.properties,
+              ...updateFieldsJson,
+            },
+          },
+          outputSchema: {
+            ...PUBLISH_MARKDOWN_TOOL_DESCRIPTOR.outputSchema,
+            properties: {
+              ...PUBLISH_MARKDOWN_TOOL_DESCRIPTOR.outputSchema.properties,
+              ...updateResultJson,
+            },
+          },
+        }
+      : PUBLISH_MARKDOWN_TOOL_DESCRIPTOR,
     ...(sites
       ? [sites.aliases.writable ? PUBLISH_HTML_WITH_SUBDOMAIN : PUBLISH_HTML_TOOL_DESCRIPTOR]
       : []),
@@ -293,6 +329,8 @@ async function prepareCall(
   if (!isRecord(params)) return rpcError(id, INVALID_PARAMS, 'invalid tool call');
   if (hasOperationId(envelope))
     return rpcError(id, INVALID_PARAMS, 'operationId belongs in arguments');
+  if (hasDocumentTarget(envelope))
+    return rpcError(id, INVALID_PARAMS, 'Management fields belong in arguments');
   const misplaced = misplacedSiteArgument(params);
   if (misplaced) return rpcError(id, INVALID_PARAMS, misplaced);
   const { arguments: args, ...fields } = params;
@@ -404,6 +442,88 @@ export async function handleMcp(
         const call = await prepareCall(message, request, recovery, size);
         if (call instanceof Response) return call;
         const { input, tracking } = call;
+        const args = input.arguments;
+        if (
+          input.name === listDocumentTool.name ||
+          input.name === rollbackDocumentTool.name ||
+          (input.name === PUBLISH_MARKDOWN_TOOL_NAME &&
+            isRecord(args) &&
+            ('documentId' in args || 'revision' in args))
+        ) {
+          const documents = owner?.documents;
+          const invalid = () =>
+            rpcError(message.id, INVALID_PARAMS, 'invalid document version arguments');
+          if (!documents || !isRecord(args) || new URL(request.url).search) return invalid();
+          if (input.name === listDocumentTool.name) {
+            const parsed = listDocumentTool.inputSchema.safeParse(args);
+            if (!parsed.success || size > MANAGEMENT_BYTES) return invalid();
+            const history = await listDocumentVersions(
+              documents,
+              parsed.data.documentId,
+              parsed.data.before,
+            );
+            return rpcResult(message.id, {
+              structuredContent: history,
+              content: [
+                {
+                  type: 'text',
+                  text:
+                    'Current v' +
+                    history.currentVersion +
+                    ' · revision ' +
+                    history.revision +
+                    ' · ' +
+                    history.state,
+                },
+              ],
+            });
+          }
+          if (!tracking || !documents.writable) return invalid();
+          const fields = { ...args, operationId: tracking.operationId };
+          if (input.name === rollbackDocumentTool.name) {
+            const parsed = rollbackDocumentTool.inputSchema.safeParse(fields);
+            if (!parsed.success || size > MANAGEMENT_BYTES) return invalid();
+            const result = await writeDocument(
+              env,
+              documents,
+              recovery,
+              parsed.data,
+              async () => parsed.data.version,
+              'rollback-document',
+              'mcp-http',
+            );
+            return rpcResult(message.id, {
+              structuredContent: result,
+              content: [{ type: 'text', text: describeDocumentReceipt(result) }],
+            });
+          }
+          const parsed = publishMarkdownInputSchema
+            .extend(documentWriteInput.shape)
+            .safeParse(fields);
+          if (!parsed.success) return invalid();
+          const result = await writeDocument(
+            env,
+            documents,
+            recovery,
+            parsed.data,
+            async () => {
+              const form = new FormData();
+              const entry = parsed.data.name ?? 'document.md';
+              form.set(
+                'document',
+                new File([parsed.data.markdown], entry, { type: 'text/markdown' }),
+              );
+              form.set('manifest', JSON.stringify({ version: 1, entry, assets: [] }));
+              return form;
+            },
+            'update-document',
+            'mcp-http',
+          );
+          return rpcResult(message.id, {
+            structuredContent: result,
+            content: [{ type: 'text', text: describeDocumentReceipt(result) }],
+          });
+        }
         const response = await handleOwnerCall(
           message.id,
           input,
@@ -415,6 +535,11 @@ export async function handleMcp(
         if (response) return response;
         return await handleToolCall(message.id, input, env, target, siteCall, tracking);
       } catch (error) {
+        if (error instanceof MissingDocument || error instanceof DocumentConflict)
+          return rpcResult(message.id, {
+            isError: true,
+            content: [{ type: 'text', text: 'Document unavailable or changed.' }],
+          });
         if (!(error instanceof PublishError)) throw error;
         return rpcResult(message.id, {
           isError: true,
