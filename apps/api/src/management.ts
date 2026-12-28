@@ -5,9 +5,9 @@ import {
   MANAGEMENT_BYTES,
   managementRequest,
   ManagementError,
+  managementStatuses,
   managementTools,
   type DraftRequest,
-  type ManagementCode,
   type ManagementTool,
 } from '@mote/protocol';
 import {
@@ -94,18 +94,6 @@ export function draftScope(
   if (scope && (action === 'list-drafts' || scope.writable)) return scope;
 }
 
-const statuses: Record<ManagementCode, number> = {
-  INVALID_ARGUMENT: 400,
-  UNAUTHORIZED: 401,
-  FORBIDDEN: 403,
-  TARGET_UNAVAILABLE: 404,
-  MANAGEMENT_UNAVAILABLE: 404,
-  REVISION_CONFLICT: 409,
-  DRAFT_STALE: 409,
-  SUBDOMAIN_UNAVAILABLE: 409,
-  STATE_CONFLICT: 409,
-  RESULT_UNKNOWN: 500,
-};
 export function managementFailure(error: unknown) {
   if (error instanceof InvalidAccess) return new ManagementError('INVALID_ARGUMENT');
   return error instanceof ManagementError ? error : new ManagementError('RESULT_UNKNOWN');
@@ -163,6 +151,9 @@ export async function handleManagement(
   } catch (error) {
     if (error instanceof PublishError) throw error;
     const { code, message } = managementFailure(error);
-    return Response.json({ error: { code, message } }, { status: statuses[code], headers });
+    return Response.json(
+      { error: { code, message } },
+      { status: managementStatuses[code], headers },
+    );
   }
 }

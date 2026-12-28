@@ -1,12 +1,16 @@
 import { legacyApi } from './legacy-api.js';
 import { execFileSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import {
+  cp,
   copyFile,
   lstat,
   mkdir,
   mkdtemp,
   readFile,
   readdir,
+  realpath,
+  rename,
   rm,
   symlink,
   writeFile,
@@ -86,6 +90,33 @@ it('rejects a tracked file or an effective re-inclusion without editing the igno
   await expect(link()).rejects.toMatchObject({ code: 'GIT_CONFLICT' });
   await expect(unlink()).rejects.toMatchObject({ code: 'GIT_CONFLICT' });
   expect(git('ls-files')).toContain('.mote/site.json');
+});
+
+it('requires explicit confirmation when a copy replaces the project at the same path', async () => {
+  await link();
+  const original = join(root, 'original');
+  await rename(projectRoot, original);
+  await cp(original, projectRoot, { recursive: true });
+  expect(await status()).toEqual({ status: 'unverified' });
+  await expect(link(other)).rejects.toMatchObject({ code: 'LINK_CONFLICT' });
+  expect(await link()).toMatchObject({ changed: true, status: 'linked' });
+  expect(await status()).toMatchObject({ status: 'linked' });
+  expect(await link()).toMatchObject({ changed: false });
+});
+
+it('does not upgrade a legacy path-only confirmation during a status check', async () => {
+  await link();
+  const record = JSON.parse(await readFile(filename, 'utf8'));
+  const registry = join(root, 'local', '.site-links');
+  const proof = join(registry, (await readdir(registry))[0]!);
+  const old = createHash('sha256')
+    .update(JSON.stringify([await realpath(projectRoot), record]))
+    .digest('hex');
+  await writeFile(proof, old);
+  expect(await status()).toEqual({ status: 'unverified' });
+  expect(await readFile(proof, 'utf8')).toBe(old);
+  expect(await link()).toMatchObject({ status: 'linked', changed: true });
+  expect(await readFile(proof, 'utf8')).not.toBe(old);
 });
 
 it('does not inherit parent targets and requires fresh confirmation after losing local state', async () => {

@@ -234,6 +234,24 @@ it('distinguishes an old API from a missing publication', async () => {
     expect(result.requests).toHaveLength(1);
   }
 });
+it.each([
+  [408, 'TARGET_UNAVAILABLE'],
+  [409, 'TARGET_UNAVAILABLE'],
+  [404, 'REVISION_CONFLICT'],
+  [400, 'DRAFT_STALE'],
+  [401, 'FORBIDDEN'],
+  [403, 'UNAUTHORIZED'],
+])(
+  'does not confirm a management write from contradictory HTTP %i and %s',
+  async (status, code) => {
+    const result = await execute(
+      ['access', 'expiry', 'clear', 'site', id, ...batch],
+      [Response.json({ error: { code } }, { status })],
+    );
+    expect(JSON.parse(result.err[0]!).error.code).toBe('RESULT_UNKNOWN');
+    expect(result.requests).toHaveLength(1);
+  },
+);
 it('rejects incorrect receipts and never retries after unknown results or conflicts', async () => {
   for (const response of [
     { ...named, revision: 10 },

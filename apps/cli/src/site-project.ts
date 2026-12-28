@@ -57,6 +57,15 @@ function hash(value: string) {
   return createHash('sha256').update(value).digest('hex');
 }
 
+/** @internal Bind both confirmations and pending operations to this directory, even if its path is reused. */
+export async function projectIdentity(projectRoot: string) {
+  const path = resolve(projectRoot);
+  const info = await stat(path);
+  if (!projectRoot || !info?.isDirectory()) fail('UNSAFE_PATH');
+  const root = await realpath(path);
+  return { root, digest: hash(JSON.stringify([root, info.dev, info.ino])) };
+}
+
 async function stat(path: string) {
   try {
     return await lstat(path);
@@ -250,9 +259,7 @@ async function projectOperation(
   } catch {
     fail('CONFIG_ERROR');
   }
-  const input = resolve(request.projectRoot);
-  if (!(await stat(input))?.isDirectory()) fail('UNSAFE_PATH');
-  const root = await realpath(input);
+  const { root, digest } = await projectIdentity(request.projectRoot);
   const requested: SiteLink | undefined = creating
     ? {
         schemaVersion: 1,
@@ -300,7 +307,7 @@ async function projectOperation(
     }
     const record = current ?? requested ?? fail('INVALID_LINK');
     const directoryExists = await checkDirectory(root, record.directory);
-    const proof = hash(JSON.stringify([root, record]));
+    const proof = hash(JSON.stringify([digest, record]));
     const trusted = current !== undefined && saved === proof;
     if (!creating) {
       return trusted

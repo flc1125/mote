@@ -258,6 +258,49 @@ it('rejects ambiguous or malformed management and MCP calls without changing the
   ).toMatchObject({ version: 1, revision: 2 });
 });
 
+it('keeps drafts manageable while alias reads are off and restores the binding on re-enable', async () => {
+  const env = await fixture();
+  const { siteId, url } = await seed(env);
+  const site = { kind: 'site', id: siteId };
+  const settings = { ...site, action: 'settings' };
+  const subdomain = 'paused-alias';
+  await manage(env, { ...site, action: 'set-subdomain', subdomain, revision: 2 });
+  const off = { ...env, MOTE_SITE_ALIASES: 'off' };
+  const hidden = await manage(off, settings);
+  expect(hidden).toMatchObject({ url, subdomain: null, revision: 3 });
+  expect(hidden).not.toHaveProperty('customUrl');
+  await manage(off, { ...site, action: 'remove-subdomain', revision: 3 }, 403);
+  const save = async () =>
+    draftSavedSchema.parse(await (await owner.fetch(upload(siteId), off)).json());
+  const first = await save();
+  const list = (await rpc(off, toolCall('list_site_drafts', { siteId }))).result;
+  expect(list.structuredContent).toMatchObject({ url, items: [{ version: first.version }] });
+  expect(JSON.stringify(list)).not.toContain(subdomain);
+  const select = ({ deploymentId, revision, version }: typeof first) => ({
+    ...site,
+    deploymentId,
+    revision,
+    version,
+  });
+  const live = await manage(off, { ...select(first), action: 'promote-draft' });
+  expect(live).toMatchObject({ status: 'live', url });
+  expect(live).not.toHaveProperty('customUrl');
+  const second = await save();
+  expect(
+    await manage(off, {
+      ...select(second),
+      action: 'discard-draft',
+      confirmDeploymentId: second.deploymentId,
+    }),
+  ).toMatchObject({ status: 'discarded' });
+  expect(await manage(env, settings)).toMatchObject({
+    url,
+    subdomain,
+    customUrl: 'https://paused-alias.mote.pub',
+    version: first.version,
+  });
+});
+
 it('saves complete snapshots and promotes the exact reviewed deployment without more writes', async () => {
   const env = await fixture();
   const { siteId } = await seed(env);

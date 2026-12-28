@@ -98,6 +98,18 @@ export const managementErrors = {
     'The result is unconfirmed. Check settings in Admin. Do not repeat the operation automatically.',
 } as const;
 export type ManagementCode = keyof typeof managementErrors;
+export const managementStatuses: Readonly<Record<ManagementCode, number>> = {
+  INVALID_ARGUMENT: 400,
+  UNAUTHORIZED: 401,
+  FORBIDDEN: 403,
+  TARGET_UNAVAILABLE: 404,
+  MANAGEMENT_UNAVAILABLE: 404,
+  REVISION_CONFLICT: 409,
+  DRAFT_STALE: 409,
+  SUBDOMAIN_UNAVAILABLE: 409,
+  STATE_CONFLICT: 409,
+  RESULT_UNKNOWN: 500,
+};
 export class ManagementError extends Error {
   constructor(readonly code: ManagementCode) {
     super(managementErrors[code]);

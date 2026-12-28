@@ -54,6 +54,22 @@ it('checks the exact upload, including missing pages, without executing scripts 
   expect(network).not.toHaveBeenCalled();
 });
 
+it.each([
+  ['<template><base href="https://assets.example/"></template>', 'missing.js'],
+  [
+    '<template><template></template><base href="/ignored/"></template><base href="/real/">',
+    'real/missing.js',
+  ],
+  ['<base href="/first/"><template><base href="/ignored/"></template>', 'first/missing.js'],
+])('ignores inert template bases when resolving scripts with %s', async (html, target) => {
+  await file('index.html', html + '<script src="missing.js"></script>');
+  expect(await checkSiteFiles(dir)).toMatchObject({
+    ok: false,
+    externalResources: 0,
+    issues: [{ code: 'MISSING_RESOURCE', target }],
+  });
+});
+
 it('uses the first base, srcset candidates, inline CSS and each nested stylesheet URL', async () => {
   await file(
     'index.html',

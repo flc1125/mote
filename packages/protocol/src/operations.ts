@@ -123,6 +123,7 @@ export const operationStatusSchema = z
     if (action === 'create-document')
       return Boolean(
         r.id &&
+        r.url &&
         !r.siteId &&
         !r.deploymentId &&
         !r.version &&

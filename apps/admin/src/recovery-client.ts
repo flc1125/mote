@@ -1,3 +1,5 @@
+import { RESERVED_SITE_ALIASES, SITE_ALIAS_PATTERN, SITE_ID_PATTERN } from '@mote/core';
+
 // Inline only this static script under the Admin page's nonce. The origin-local
 // record survives a new login and contains no URL, session data or raw target.
 export const recoveryClient = String.raw`
@@ -21,8 +23,14 @@ function promotionAccess(access) {
       (end !== null && (typeof end !== 'string' || new Date(end).toISOString() !== end))) throw new Error();
 }
 function promotionUrl(url, siteId) {
-  if (typeof url !== 'string' || !/^https:\/\/(?:[a-z0-9-]+\.)+[a-z0-9-]+$/.test(url) ||
-      (siteId && !url.startsWith('https://' + siteId + '.'))) throw new Error();
+  // Admin authentication requires the exact admin.<site domain> host.
+  const host = window.location.hostname;
+  if (!host.startsWith('admin.') || typeof url !== 'string') throw new Error();
+  const domain = host.slice('admin.'.length);
+  const label = siteId ?? url.slice('https://'.length).split('.')[0].toLowerCase();
+  if (url !== 'https://' + label + '.' + domain || label.length + 1 + domain.length > 253) throw new Error();
+  if (siteId === undefined && (!${SITE_ALIAS_PATTERN}.test(label) || ${SITE_ID_PATTERN}.test(label) ||
+      ${JSON.stringify(RESERVED_SITE_ALIASES)}.includes(label))) throw new Error();
 }
 function promotionCurrent(current, version) {
   promotionFields(current, 'state', 'expired', 'access', 'liveVersion', 'isCurrent', 'customUrl');
@@ -39,8 +47,27 @@ function promotionCurrent(current, version) {
   }
 }
 
+function checkPromotion(result, input, operationId) {
+  promotionFields(result, 'operationId', 'status', 'siteId', 'deploymentId', 'version', 'revision',
+    'access', 'expired', 'url', 'customUrl');
+  promotionAccess(result.access);
+  promotionUrl(result.url, input.id);
+  if ('customUrl' in result) promotionUrl(result.customUrl);
+  if (result.operationId !== operationId || result.status !== 'live' ||
+      result.siteId !== input.id || result.deploymentId !== input.deploymentId ||
+      result.version !== input.version || result.revision !== input.revision + 1 ||
+      typeof result.expired !== 'boolean' || (result.expired && !result.access.expiresAt)) throw new Error();
+}
 async function promoteDraft(input) {
-  if (recoveryMode === 'off') return api('sites/drafts', input);
+  if (recoveryMode === 'off') {
+    const result = await api('sites/drafts', input);
+    try {
+      checkPromotion(result, input);
+      return result;
+    } catch {
+      throw new Error('上线结果暂时无法确认，请关闭窗口并刷新列表核对。');
+    }
+  }
   if (recoveryMode !== 'write') throw new Error('当前仅可查询上线结果，未提交。');
   const operationId = crypto.randomUUID();
   const key = operationPrefix + operationId;
@@ -54,15 +81,7 @@ async function promoteDraft(input) {
   }
   try {
     const result = await api('sites/drafts', { ...input, operationId });
-    promotionFields(result, 'operationId', 'status', 'siteId', 'deploymentId', 'version', 'revision',
-      'access', 'expired', 'url', 'customUrl');
-    promotionAccess(result.access);
-    promotionUrl(result.url, input.id);
-    if ('customUrl' in result) promotionUrl(result.customUrl);
-    if (result.operationId !== operationId || result.status !== 'live' ||
-        result.siteId !== input.id || result.deploymentId !== input.deploymentId ||
-        result.version !== input.version || result.revision !== input.revision + 1 ||
-        typeof result.expired !== 'boolean' || (result.expired && !result.access.expiresAt)) throw new Error();
+    checkPromotion(result, input, operationId);
     localStorage.removeItem(key);
     return result;
   } catch (error) {
