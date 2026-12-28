@@ -1,3 +1,4 @@
+import { documentClient } from './document-client.js';
 import { recoveryClient } from './recovery-client.js';
 
 // Static nonce-authorized code only. Treat all catalog strings as plain text.
@@ -95,9 +96,11 @@ async function api(path, input) {
         409: '内容已发生变化，请关闭窗口，刷新列表后重试。',
       }[response.status] || '操作结果暂时无法确认，请先刷新列表。',
     );
+  if(path==='documents/preview-image')return response.blob();
   return response.json();
 }
 ${recoveryClient}
+${documentClient}
 const size = (n) =>
   n < 1024
     ? n + ' B'
@@ -378,6 +381,21 @@ async function loadVersions(item, token, before = null) {
   const more = $('moreVersions');
   more.hidden = true;
   try {
+    if (item.kind === 'document') {
+      const data = await api('documents/versions', { id: item.id, revision: item.revision, before });
+      if (detailToken !== token) return;
+      if (data.id !== item.id || data.revision !== item.revision)
+        throw new Error('请刷新并核对版本。');
+      item.version = data.currentVersion;
+      if (!before) {
+        $('versions').replaceChildren();
+        $('file').textContent = '当前 v' + data.currentVersion + ' · ' + $('file').textContent;
+      }
+      $('versions').append(...data.items.map(v => documentRow(item, v, token)));
+      more.hidden = !data.nextBefore;
+      more.onclick = () => loadVersions(item, token, data.nextBefore);
+      return;
+    }
     const data = await api('sites/details', { id: item.id, revision: item.revision, before });
     if (detailToken !== token) return;
     if (!before) $('versions').replaceChildren();
@@ -480,11 +498,12 @@ function openDetails(item) {
       : (site ? '当前正式版 v' + item.version + ' · ' + item.fileCount + ' 个文件' : item.filename) +
         ' · ' +
         size(item.bytes) +
+        (!site && item.createdAt ? ' · 首次发布于 ' + new Date(item.createdAt).toLocaleString() : '') +
         ' · 更新于 ' +
         new Date(item.updatedAt).toLocaleString();
   $('name').placeholder = site ? '留空使用站点 ID' : '留空使用公开标题';
   $('remove').textContent = site ? '永久删除整站' : '永久删除';
-  $('history').hidden = !site;
+  $('history').hidden = !site && documentMode === 'off';
   $('drafts').hidden = !site || draftMode === 'off';
   $('versions').textContent = '正在读取版本…';
   $('editor').hidden = item.state === 'deleting';
@@ -507,6 +526,7 @@ function openDetails(item) {
       if (draftMode !== 'off') loadDrafts(item, token);
       return loadVersions(item, token);
     }
+    if (documentMode !== 'off') loadVersions(item, token);
     api('documents/details', { id: item.id, revision: item.revision })
       .then((data) => {
         if (token === detailToken)
@@ -564,12 +584,14 @@ function confirmChange(kind, version) {
     ],
     rollback: [
       '确认回滚',
-      '将当前 ' + current + ' 切换到 ' + label + '。' + addresses + '不变，所有版本都会保留。',
+      '将当前 ' + current + ' 切换到 ' + label + '。' +
+        (site ? '' : '正文与上传图片一同切换，保留当前访问设置（' + $('policyLabel').textContent + '）。') +
+        addresses + '不变，所有版本都会保留。',
       '确认回滚',
     ],
     'delete-version': [
       '永久删除 ' + label,
-      '仅删除 ' +
+      (site ? '' : '文档 ' + editing.id + '。') + '仅删除 ' +
         label +
         '（' +
         size(version?.bytes || 0) +
@@ -588,7 +610,7 @@ function confirmChange(kind, version) {
         ]
       : [
           '永久删除文档',
-          '原链接将立即失效。正文、全部图片和管理信息将被永久清除，无法撤销。',
+          '原链接将立即失效。全部版本的正文、图片和管理信息将被永久清除，无法撤销。',
           '永久删除',
         ],
     disable: [
@@ -624,7 +646,11 @@ async function change(item, action, fields, message) {
   const draftAction = ['retry-draft', 'promote-draft', 'discard-draft'].includes(action);
   try {
     const versionAction = ['rollback', 'delete-version', 'retry-version'].includes(action);
-    const result = action === 'retry-draft'
+    const result = versionAction && item.kind === 'document'
+      ? action === 'rollback'
+        ? await rollbackDocument({ id: item.id, revision: item.revision, version: fields.version }, item.version)
+        : await api('documents/' + action, { id: item.id, revision: item.revision, ...fields })
+      : action === 'retry-draft'
       ? await api('sites/retry-draft', { id: item.id, revision: item.revision, ...fields })
       : action === 'promote-draft'
       ? await promoteDraft({ kind: 'site', id: item.id, revision: item.revision, action, ...fields })
@@ -660,7 +686,8 @@ async function change(item, action, fields, message) {
     await load();
   } catch (e) {
     if (dialog.open) {
-      if (draftAction) $('confirm').disabled = true;
+      if (draftAction || (item.kind === 'document' && action === 'rollback'))
+        $('confirm').disabled = true;
       $('issue').textContent = draftAction && e instanceof TypeError
         ? '操作结果暂时无法确认，请关闭窗口并刷新列表核对。' : e.message;
       load();
@@ -674,7 +701,7 @@ async function change(item, action, fields, message) {
     dialog.removeAttribute('aria-busy');
   }
 }
-dialog.addEventListener('close', () => { $('newPassword').value = $('repeatPassword').value = ''; });
+dialog.addEventListener('close', () => { $('versions').replaceChildren(); $('newPassword').value = $('repeatPassword').value = ''; });
 function policy(action, message, fields = {}) {
   if (busy || !window.confirm(message + (editing.state === 'disabled' ? ' 当前链接仍会保持停用。' : ''))) return;
   return change(editing, 'policy', {action, ...fields}, '访问权限已更新');
@@ -736,6 +763,13 @@ $('confirm').onclick = () => {
     return change(editing, 'subdomain', {subdomain: null}, '已恢复原始地址');
   if (selectedVersion) {
     const { deploymentId, version } = selectedVersion;
+    if (editing.kind === 'document') {
+      if (confirmAction === 'rollback')
+        return change(editing, 'rollback', { version }, '已回滚到 v' + version);
+      if (confirmAction === 'delete-version')
+        return change(editing, 'delete-version', { version, confirmVersion: version }, '已删除 v' + version);
+      return;
+    }
     if (confirmAction === 'promote-draft') {
       const deadline = selectedVersion.access.expiresAt;
       if ($('draftWarning').hidden && deadline && Date.parse(deadline) <= Date.now()) {

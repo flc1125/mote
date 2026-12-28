@@ -60,10 +60,14 @@ describe('MCP server (protocol level)', () => {
       'check_site_subdomain',
       'clear_publication_expiry',
       'discard_site_draft',
+      'get_document_link',
       'get_publication_operation',
       'get_publication_settings',
       'get_site_link',
+      'link_document',
       'link_site',
+      'list_document_links',
+      'list_document_versions',
       'list_pending_publication_operations',
       'list_site_drafts',
       'new_publication_operation_id',
@@ -81,11 +85,13 @@ describe('MCP server (protocol level)', () => {
       'remove_publication_password',
       'remove_site_subdomain',
       'revoke_publication_sessions',
+      'rollback_document',
       'save_html_draft',
       'save_site_draft',
       'set_publication_expiry',
       'set_publication_password',
       'set_site_subdomain',
+      'unlink_document',
       'unlink_site',
     ]);
   });
@@ -812,4 +818,147 @@ it('tracks a local draft save and promotion with distinct headers and the origin
     (await client.callTool({ name: 'list_pending_publication_operations', arguments: {} }))
       .structuredContent,
   ).toEqual({ operations: [] });
+});
+
+it('uses one Markdown history across local file MCP, remote text MCP and owner rollback', async () => {
+  const { openTestDatabase } = await import('../../../packages/storage/src/test-db.js');
+  const { createApiWorker } = await import('../../api/src/index.js');
+  const fixture = await openTestDatabase();
+  closers.push(fixture.close);
+  const root = await mkdtemp(join(tmpdir(), 'mote-version-mcp-'));
+  closers.push(() => rm(root, { recursive: true, force: true }));
+  const projectRoot = join(root, 'project');
+  await mkdir(projectRoot);
+  const file = 'guide.md',
+    path = join(projectRoot, file);
+  await writeFile(path, '# First');
+  const apiUrl = 'https://mote.example';
+  const worker = createApiWorker(async () => ({ kind: 'user', subject: 'owner' }));
+  const env = {
+    DOCUMENTS: fixture.bucket as unknown as R2Bucket,
+    CATALOG: fixture.db,
+    MOTE_AUTH_MODE: 'cloudflare-access',
+    MOTE_MANAGEMENT_MODE: 'write',
+    MOTE_MANAGEMENT_SUBJECT: 'owner',
+    MOTE_STORAGE_MODE: 'managed',
+    MOTE_DOCUMENT_VERSIONS: 'write',
+    MOTE_PUBLICATION_RECOVERY: 'write',
+    MOTE_PUBLISHERS: JSON.stringify({ spaceId: 'personal', actors: { 'user:owner': 'owner' } }),
+    VIEWER_BASE_URL: apiUrl,
+  };
+  const client = await connect({
+    ...realDeps,
+    projectConfigPath: join(root, 'private', 'config.json'),
+    resolveConfig: async () => ({ apiUrl, authMode: 'oauth' }),
+    prepareAuth: async () => ({ mode: 'oauth', headers: { Authorization: 'Bearer fake' } }),
+    fetchImpl: async (url, init) => worker.fetch(new Request(url, init), env),
+  });
+  const local = async (name: string, args: object) =>
+    (await client.callTool({ name, arguments: { ...args } })) as ToolResult;
+  const remote = async (name?: string, args?: object) => {
+    const request = new Request(apiUrl + '/api/mcp', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        jsonrpc: '2.0',
+        id: 1,
+        method: name ? 'tools/call' : 'tools/list',
+        params: name ? { name, arguments: args } : {},
+      }),
+    });
+    const res = await worker.fetch(request, env);
+    return (await res.json()) as {
+      result: ToolResult & {
+        tools: { name: string; inputSchema: { properties: Record<string, unknown> } }[];
+      };
+      error?: unknown;
+    };
+  };
+  const tools = (await remote()).result.tools;
+  expect(tools.map((t) => t.name)).toEqual(
+    expect.arrayContaining(['list_document_versions', 'rollback_document']),
+  );
+  expect(
+    tools.find((t) => t.name === 'publish_markdown')?.inputSchema.properties.documentId,
+  ).toBeTruthy();
+  expect(tools.map((t) => t.name)).not.toContain('link_document');
+  const create = await local('publish_markdown_file', { path });
+  const documentId = create.structuredContent!.id;
+  expect(
+    (await local('link_document', { projectRoot, file, documentId })).structuredContent,
+  ).toMatchObject({ status: 'linked' });
+  expect((await local('get_document_link', { projectRoot, file })).structuredContent).toMatchObject(
+    { documentId },
+  );
+  expect((await local('publish_markdown', { markdown: 'oops', documentId })).isError).toBe(true);
+  expect(
+    (await remote('publish_markdown', { markdown: 'oops', documentId, revision: 2 })).error,
+  ).toBeDefined();
+  const incomplete = { markdown: '![local][ref]\n\n[ref]: chart.png', documentId, revision: 2 };
+  expect(
+    (await local('publish_markdown', { ...incomplete, operationId: randomUUID() })).isError,
+  ).toBe(true);
+  expect(
+    (await remote('publish_markdown', { ...incomplete, operationId: randomUUID() })).result.isError,
+  ).toBe(true);
+  const text = await remote('publish_markdown', {
+    markdown: '# Next',
+    documentId,
+    revision: 2,
+    operationId: randomUUID(),
+  });
+  expect(text.result.structuredContent).toMatchObject({ id: documentId, version: 2, revision: 3 });
+  await writeFile(path, '# Third\n\n![image](img.png)');
+  await writeFile(
+    join(projectRoot, 'img.png'),
+    new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10, 1]),
+  );
+  const updated = await local('publish_markdown_file', {
+    path,
+    documentId,
+    revision: 3,
+    operationId: randomUUID(),
+  });
+  expect(updated.structuredContent).toMatchObject({ version: 3, revision: 4, assetCount: 1 });
+  expect(updated.content).toEqual([
+    expect.objectContaining({ text: expect.stringContaining('v2 → v3') }),
+  ]);
+  const list = await remote('list_document_versions', { documentId });
+  expect(list.result.structuredContent).toMatchObject({ currentVersion: 3, revision: 4 });
+  const rolled = await local('rollback_document', {
+    documentId,
+    revision: 4,
+    version: 1,
+    operationId: randomUUID(),
+  });
+  expect(rolled.structuredContent).toMatchObject({ version: 1, revision: 5 });
+  const again = await remote('rollback_document', {
+    documentId,
+    revision: 5,
+    version: 3,
+    operationId: randomUUID(),
+  });
+  expect(again.result.structuredContent).toMatchObject({ version: 3, revision: 6 });
+  expect((await local('list_document_versions', { documentId })).structuredContent).toMatchObject({
+    currentVersion: 3,
+    revision: 6,
+  });
+  expect(
+    (await local('unlink_document', { projectRoot, file, ifDocumentId: documentId }))
+      .structuredContent,
+  ).toMatchObject({ changed: true });
+  env.MOTE_DOCUMENT_VERSIONS = 'off';
+  expect(
+    (
+      await remote('publish_markdown', {
+        markdown: 'no fallback',
+        documentId,
+        revision: 6,
+        operationId: randomUUID(),
+      })
+    ).error,
+  ).toBeDefined();
+  expect(
+    await fixture.db.prepare("SELECT count(*) n FROM publications WHERE kind='document'").first(),
+  ).toEqual({ n: 1 });
 });

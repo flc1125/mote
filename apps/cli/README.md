@@ -41,7 +41,7 @@ https://mote.example.com/7Vk3mQ9x2NFaP4Ls
 
 Local images referenced by Markdown or supported HTML are uploaded automatically (deduplicated, opaque URLs). In a terminal, publishing shows scanning progress and a content summary on stderr before uploading. Use `--verbose` to include progress in redirected logs, `--json` for machine-readable output without progress, `--no-assets` to skip local-image uploads while retaining their references, and `--help` for everything else.
 
-Each Markdown publication gets a new URL. Stored Markdown and uploaded assets are immutable. By default, anyone with the URL can read the document while it is active.
+Ordinary Markdown publishing creates a new URL. Each version keeps an immutable copy of the document and its uploaded images. On a version-enabled instance, use `mote report.md --link` once and `mote report.md --update` for later revisions. Run `mote doc --help` for history, rollback and linking existing documents. Never repeat an uncertain write. By default, anyone with the URL can read the document while it is active.
 
 ## Passwords and expiration
 

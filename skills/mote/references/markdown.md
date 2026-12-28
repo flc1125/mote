@@ -1,6 +1,6 @@
 # 发布 Markdown
 
-每次发布都生成新的文档 ID 和 URL。不能用 Site 更新命令覆盖文档。用户需要交互脚本或始终沿用同一网址时，可说明 Site 的区别，先确认是否改用 Site。
+普通发布生成新的文档 ID 和 URL。明确要求更新原链接时先核对下文的目标和权限。需要交互脚本时可建议使用 Site。
 
 ## 选入口
 
@@ -33,3 +33,14 @@ MCP 的参数放在 `params.arguments`。例如分享本地周报 48 小时，�
 常用 Markdown、表格、任务列表、脚注、GitHub 风格 Alerts 和指定语言的代码高亮可用。数学公式限 TeX 子集。`mermaid` 仅支持六类静态图表子集，每篇最多尝试渲染四个图表。无效或超出预算的内容可能保留源码。
 
 原始 HTML 仅支持安全子集，不执行脚本、MDX 或交互嵌入。不能上传或直接嵌入原始 SVG。渲染器生成的图表 SVG 经独立清理。发布后按实际条件抽查图片、公式、连线和标签。未查看正文时只确认已创建，不能声称渲染正确。
+
+## 记住文件与更新原链接
+
+先看 `mote doc --help` 或目标 MCP 的 `tools/list`。仅当用户明确要求更新、恢复某版或持续维护时使用本节。没有版本能力、缺少授权、目标不明或旧客户端不支持字段时停止，不要另发副本。
+
+1. 新建且希望长期维护时，用 `mote report.md --link --json`。已有链接从本人后台或可信回执核实原始 ID，再用 `mote doc link report.md "$DOC_ID"`。本地 MCP 用 `link_document`。项目根默认当前目录，可用 `--project` 指定。保密 `.mote/documents.json`，不要上传、手改或提交。发布成功但关联失败时只补本地关联。
+2. `mote doc list` 和 `mote doc status report.md --json` 只查本地。对应本地工具 `list_document_links` 和 `get_document_link` 使用绝对 `projectRoot`，单条另传相对 `file`。只采信本机 `linked` 状态。解除用 `mote doc unlink report.md --if-document "$DOC_ID"` 或 `unlink_document` 加 `ifDocumentId`，不改变线上内容。
+3. 用 `mote doc versions report.md --json` 或 `list_document_versions` 加 `documentId` 查本人可见的历史。可通过 `before` 继续加载。核实实例、当前内容、`currentVersion`、`revision` 和访问限制。提醒原读者能看到新的正文和图片。过期或待设密不会因更新而解除，停用后不能更新。
+4. 用 `mote report.md --update --if-revision "$REVISION" --yes --json` 提交完整文档包。仅指定 ID 时用 `--document "$DOC_ID"` 替换 `--update`，不会改本地关联。MCP 在 `publish_markdown` 或本地 `publish_markdown_file` 的原参数中同时加入 `documentId`、`revision` 和预先保存的新 `operationId`。先确认三个字段均被支持。`*_with_access` 只用于新建。
+5. 回滚须经明确确认目标版。使用 `mote doc rollback report.md --version "$VERSION" --if-revision "$REVISION" --yes --json` 或 `rollback_document`（`documentId`、`version`、`revision`、`operationId`）。切换不会覆盖本地文件，也不会生成新版。本人可在后台预览或删除非当前版本。
+6. 核对版本、原链接和最新访问状态。并发冲突时重新核实意图，不能自动替换修订号。中断后按[恢复指引](recovery.md)核对操作，禁止重发。

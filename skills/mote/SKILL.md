@@ -1,6 +1,6 @@
 ---
 name: mote
-description: Publish Markdown, HTML or static builds with Mote, check static files offline, link a project, save or promote private Site drafts, update a Site at the same URL, recover a publication after a lost response, or manage an existing Mote link. 用于 Mote 离线检查、项目关联、Site 草稿预览与上线、断线后核对发布结果、分享文档或站点、同址更新、子域名、密码、读者会话与有效期管理。仅编辑、构建或本地预览时不发布。
+description: Publish Markdown, HTML or static builds with Mote, check static files offline, link a project, save or promote private Site drafts, update Markdown or a Site at the same URL, review or roll back a document version, recover a publication after a lost response, or manage an existing Mote link. 用于 Mote 离线检查、项目关联、Site 草稿预览与上线、断线后核对发布结果、分享文档或站点、同址更新、子域名、密码、读者会话与有效期管理。仅编辑、构建或本地预览时不发布。
 ---
 
 # Mote 发布与链接管理
@@ -14,7 +14,8 @@ description: Publish Markdown, HTML or static builds with Mote, check static fil
 | 用户想做什么                           | 行动                                                                                                      |
 | -------------------------------------- | --------------------------------------------------------------------------------------------------------- |
 | 检查能否发布、改稿、构建、先看预览     | 留在本地。只做检查时不登录、不发布、不改设置。需要用户看过预览再决定时，停在预览                          |
-| 分享 Markdown 或给改稿生成链接         | 新建不可变文档。要求保留旧文档网址时，先说明会生成新链接并确认是否接受                                    |
+| 分享 Markdown 或给改稿生成链接         | 默认生成独立链接。明确要求记住目标时再关联本地文件                                                        |
+| 更新原 Markdown 链接或切回指定版本     | 先用可信关联或用户确认的 ID 查询当前版本、修订号和访问规则。确认后仅执行一次，失败时不得改成新建          |
 | 新建网页或另发一份                     | 用获准使用的本地成品或用户提供的 HTML 新建，省略站点 ID。副本不占用原别名，原站受限时先确认副本的访问要求 |
 | 更新指定 Site 的内容                   | 先核实实例与 `siteId`，用完整产物替换该站当前版本。原别名和分享设置保留                                   |
 | 给已有站点保存线上草稿                 | 本人核对站点和成品后单独上传，给出本人预览入口和仍在线的版本，到此停下                                    |
@@ -30,7 +31,7 @@ description: Publish Markdown, HTML or static builds with Mote, check static fil
 
 只读相关文件。组合任务可选多份，例如给新站设限时读站点和访问限制，完成后读验收指引。
 
-- [Markdown](references/markdown.md) 说明文本与文件入口、相对图片和渲染限制。
+- [Markdown](references/markdown.md) 说明文本与文件入口、项目关联、同址更新、历史回滚、相对图片和渲染限制。
 - [HTML 与 Site](references/sites.md) 说明离线检查、项目关联、跨会话找回站点、草稿和整站更新。要用本地项目定位已有站点时也读这份。
 - [管理已有链接](references/management.md) 列出查询与变更命令、修订号和执行顺序。
 - [密码与有效期](references/access-control.md) 区分新建、修改、锁定和生成密码。
@@ -41,7 +42,7 @@ description: Publish Markdown, HTML or static builds with Mote, check static fil
 
 ## 执行边界
 
-1. 使用指定或已配置的 Mote 实例。按需检查 CLI 帮助或 MCP 的 `tools/list` 与参数。远程 MCP 只收文本，本地文件或目录用本地 MCP 或 CLI。每次发布选一个入口，提交一次。仅发布、保存草稿和上线支持追踪。提交前按[恢复指引](references/recovery.md)核对实例能力，保留本次编号或本地待核对记录。
+1. 使用指定或已配置的 Mote 实例。按需检查 CLI 帮助或 MCP 的 `tools/list` 与参数。远程 MCP 只收文本，本地文件或目录用本地 MCP 或 CLI。每次发布选一个入口，提交一次。发布、文档更新与回滚、保存草稿和上线支持追踪。提交前按[恢复指引](references/recovery.md)核对实例能力，保留本次编号或本地待核对记录。
 2. 默认持有链接即可阅读，Site 会执行 JavaScript。上传本地 Site 前优先用 `mote site check` 或 `check_site_files`，核对 `ok` 和问题清单。只在客户端缺少检查能力时手动检查。发现凭据、私有数据或缺失的必需文件时先停下。不要上传未经检查的源码目录。
 3. 新建时一次提交用户要求的全部保护。不得省略条件改发公开链接。自选密码由本人私下输入。仅在本人明确同意密码进入对话和工具历史后才用 MCP 生成，单独交付一次。
 4. 只有明确要求同址更新或保存线上草稿才带核实的站点 ID 上传。草稿只能用专用命令或工具，缺少能力就停下。项目关联只提供候选目标，通过它找回目标时还要核对同实例线上设置。不能失败后改为新建。管理写入先核对 `actions`，逐步使用最新 `revision`，非交互 CLI 带 `--if-revision <n> --yes --json`。先加保护，再改名或续期。

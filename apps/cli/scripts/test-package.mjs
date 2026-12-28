@@ -86,6 +86,13 @@ try {
     throw new Error(`mote --version returned ${versionResult.stdout.trim()}`);
   }
   await execFileAsync(bin, ['--help']);
+  const documentHelp = await execFileAsync(bin, ['doc', '--help'], { cwd: installDir });
+  if (
+    !['--link', '--document', '--update', 'doc versions', 'doc rollback', '--if-revision'].every(
+      (option) => documentHelp.stdout.includes(option),
+    )
+  )
+    throw new Error('Installed CLI did not expose document versions');
   for (const group of ['site', 'access']) {
     const { stdout } = await execFileAsync(bin, [group, '--help'], { cwd: installDir });
     if (
@@ -129,7 +136,20 @@ try {
   const linked = await localSite('link', siteId, '--directory', 'dist');
   if (!linked.changed || (await localSite('status')).link?.siteId !== siteId)
     throw new Error('Installed CLI did not retain the local association');
+  const localDoc = async (...args) =>
+    JSON.parse(
+      (await execFileAsync(bin, ['doc', ...args, '--json'], { cwd: project, env })).stdout,
+    );
+  await writeFile(join(project, 'weekly.md'), '# Package fixture');
+  const documentId = 'B'.repeat(16);
+  if (!(await localDoc('link', 'weekly.md', documentId)).changed)
+    throw new Error('Installed CLI could not link a Markdown file');
   await verifyMcpCommand(bin, installDir, expectedVersion);
+  if (
+    !(await localDoc('unlink', 'weekly.md', '--if-document', documentId)).changed ||
+    (await localDoc('list')).items.length
+  )
+    throw new Error('Installed CLI did not remove the document association');
   if (!(await localSite('unlink', '--if-site', siteId)).changed)
     throw new Error('Installed CLI did not remove the local association');
 

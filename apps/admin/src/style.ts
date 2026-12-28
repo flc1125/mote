@@ -1,4 +1,5 @@
 export const styles = `
+.snapshot-frame{width:100%;height:min(55vh,540px);border:1px solid var(--line);border-radius:8px}
 * {
   box-sizing: border-box;
 }

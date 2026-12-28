@@ -32,7 +32,7 @@
 
 ## ✨ 特性
 
-- 🔒 **Markdown 不可变**。每次发布生成全新 URL，已存储的正文和上传图片不可更新。
+- 🔒 **Markdown 版本**。默认新建独立链接。实例启用[文档版本管理](docs/zh-CN/cli.md#markdown-版本管理)后，可同址更新正文和图片、查看历史和回滚。
 - 🌐 **静态站点**。启用 Site 的实例支持发布 HTML、CSS、JavaScript 和静态资源，并在随机分配的固定子域名下持续更新。
 - 🔑 **分享权限**　默认凭链接阅读，已启用的实例可以为每篇 Markdown 或每个 Site 单独设置[密码和有效期](docs/zh-CN/cli.md#访问密码与分享有效期)
 - 🔗 **[管理已有链接](docs/zh-CN/cli.md#管理已有链接)** — 在启用管理的实例上，本人可用 CLI 或 MCP 更换站点子域名、改密、撤销读者会话和续期
@@ -64,7 +64,7 @@ https://mote.pub/7Vk3mQ9x2NFaP4Ls
 
 <sub>在线示例 → [包含图片、表格与代码的项目周报](https://mote.pub/MxNfTmvTNxMnrbkU) · [Markdown 源文件](docs/examples/weekly-report.md)</sub>
 
-打开返回的 URL 即可阅读页面。上方 URL 仅展示输出格式，每次发布 Markdown 都会生成新 ID。
+打开返回的 URL 即可阅读页面。上方 URL 仅展示输出格式，普通发布 Markdown 会生成新 ID。
 
 需要选择实例或了解登录步骤？见[首次发布教程](docs/zh-CN/quick-start.md)。自有 Access 实例使用 `mote login --api https://mote.example.com --auth-mode oauth` 登录；实例选择和其他鉴权模式见[鉴权指南](docs/zh-CN/authentication.md)。
 

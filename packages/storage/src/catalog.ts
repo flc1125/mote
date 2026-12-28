@@ -1,5 +1,6 @@
 import { readerPolicy, type ReaderPolicy } from './access.js';
 import { sha256Hex } from '@mote/core';
+import type { DocumentPointer } from './document-roots.js';
 
 // Keep the capability itself out of completed deletions, while still reserving its ID.
 export async function capabilityTombstone(id: string) {
@@ -11,6 +12,7 @@ export const documentTombstone = capabilityTombstone;
 // Structural types keep Worker globals out of the Node CLI and MCP adapters.
 interface WriteResult {
   meta: { changes: number };
+  results?: unknown[];
 }
 interface Statement {
   bind(...values: unknown[]): Statement;
@@ -48,7 +50,7 @@ export async function latestSiteChange(db: CatalogDatabase): Promise<number> {
 
 export type Layout = 'legacy' | 'managed';
 type Lookup =
-  | { status: 'active'; layout: Layout; policy?: ReaderPolicy }
+  | { status: 'active'; layout: Layout; policy?: ReaderPolicy; pointer?: DocumentPointer }
   | { status: 'missing' }
   | { status: 'hidden' };
 
@@ -61,11 +63,19 @@ export function createCatalog(db: Pick<CatalogDatabase, 'prepare'>) {
           ORDER BY state='deleted' DESC LIMIT 1`,
         )
         .bind(kind, id, await capabilityTombstone(id))
-        .first<ReaderPolicy & { state: string; layout: Layout }>();
+        .first<ReaderPolicy & DocumentPointer & { state: string; layout: Layout }>();
       if (row === null) return { status: 'missing' };
       if (row.state !== 'active') return { status: 'hidden' };
       if (row.layout !== 'legacy' && row.layout !== 'managed') throw new Error('Unknown layout');
-      return { status: 'active', layout: row.layout, ...readerPolicy(row) };
+      const { id: publicationId, document_version, document_max } = row;
+      return {
+        status: 'active',
+        layout: row.layout,
+        ...readerPolicy(row),
+        ...(document_version != null || document_max != null
+          ? { pointer: { id: publicationId, document_version, document_max } }
+          : {}),
+      };
     },
   };
 }

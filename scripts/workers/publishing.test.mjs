@@ -330,3 +330,24 @@ it('gates recovery and reconciliation together on the managed API and keeps read
     ).not.toHaveProperty('MOTE_PUBLICATION_RECOVERY');
   }
 });
+
+it('gates Markdown history and writes independently on API and Admin only', () => {
+  const target = targetFor('access-test');
+  for (const documentVersions of ['read', 'write']) {
+    const changes = { documentVersions, recovery: 'write', management: 'write' };
+    const { admin, site } = plan({}, changes);
+    const override = { ...target, storage: { ...storage, ...changes } };
+    expect(admin.vars.MOTE_DOCUMENT_VERSIONS).toBe(documentVersions);
+    expect(expectedConfig('api', 'access-test', override).vars.MOTE_DOCUMENT_VERSIONS).toBe(
+      documentVersions,
+    );
+    expect(site.vars).not.toHaveProperty('MOTE_DOCUMENT_VERSIONS');
+    expect(expectedConfig('viewer', 'access-test', override).vars).not.toHaveProperty(
+      'MOTE_DOCUMENT_VERSIONS',
+    );
+  }
+  expect(plan().admin.vars).not.toHaveProperty('MOTE_DOCUMENT_VERSIONS');
+  for (const recovery of ['read', 'off'])
+    expect(() => plan({}, { documentVersions: 'write', recovery, management: 'write' })).toThrow();
+  expect(() => plan({}, { documentVersions: 'unknown' })).toThrow();
+});

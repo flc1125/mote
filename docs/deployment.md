@@ -245,3 +245,13 @@ Preserve the active Workers Builds credential, npm Trusted Publishing, GitHub Re
 <a id="production-domain-cutover"></a>
 
 The [production domain cutover](migrations.md#production-domain-cutover) records the move to `mote.pub`. Clients still using the old default domain should follow [Moving to mote.pub](migrations.md#moving-to-motepub).
+
+## Markdown versions
+
+This is an opt-in feature. Both repository environments default to off. Deploying a branch runs no D1 migrations. Keep reads compatible during the entire rollout.
+
+1. In a local copy, rehearse backup and restoration of the catalog and content. Apply all migrations in order through [0010](../packages/storage/migrations/0010_document_versions.sql) separately per managed instance. Verify existing request counts, pending leases, old URLs and access controls. No Markdown re-upload or full backfill is needed.
+2. Deploy compatible Viewer, API and Admin builds before enabling writes. Confirm both managed readers and cleanup use version-aware storage, Worker execution precedes caching, and scheduled recovery is active. Check the active SHA of all four Workers. Do not assume a deployment order.
+3. Review Access coverage separately for `/api/v1/document-versions` and `/api/v1/document-versions/*` on the API host. Keep the existing owner mapping, audience and OAuth configuration. Check unauthenticated rejection, owner-only discovery and a read-only history lookup. Set `storage.documentVersions` in the environment target and matching API `MOTE_DOCUMENT_VERSIONS` to `read`. Admin uses the generated configuration.
+4. After read checks, use `write` only with owner management and recovery both writable. Use approved test material to verify same-address replacement, direct images, history, rollback, expiry, withdrawal, cleanup and interrupted writes. Repeat on the intended environment after checking its own migration and builds.
+5. To halt writes return to `read`, drain existing tasks and keep operation queries and cleanup running. Keep version-aware readers and storage. An older reader could expose a retired first version. Never revert only the database without reconciling R2.

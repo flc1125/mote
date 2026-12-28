@@ -241,3 +241,12 @@ Release 失败时，检查原 Actions 运行并保留 manifest、tarball 和结�
 <a id="生产域名切换"></a>
 
 迁至 `mote.pub` 的过程见[生产域名切换记录](migrations.md#生产域名切换)。仍使用旧默认域名的客户端请按[迁移到 mote.pub](migrations.md#迁移到-motepub)更新地址并重新授权。
+
+## 文档版本上线
+
+仓库中的两个环境均默认关闭此功能。分支部署不执行 D1 迁移。先在本地验证备份与恢复，再按测试、生产顺序分别核对。
+
+1. 逐个环境备份并按序执行至 [0010](../../packages/storage/migrations/0010_document_versions.sql)，核对旧操作数、待处理租约、历史链接与图片，无需搬迁原文。确认四个 Worker 的实际版本，确保 Viewer、API、Admin 和清理任务都已兼容。托管读取必须先执行 Worker 再决定访问权限。
+2. 独立评审 API 的 `/api/v1/document-versions` 和 `/api/v1/document-versions/*` 两条 Access 路径。保持原本人映射、受众和 OAuth 配置。将环境目标的 `storage.documentVersions` 与 API 变量 `MOTE_DOCUMENT_VERSIONS` 同步设为 `read`，后台使用生成配置。核对未登录拒绝、本人能力、历史列表和预览。
+3. 管理与结果恢复均可写、定时清理正常且只读验收通过后，再将两处设为 `write`。使用获准样本检查同址更新、旧图片撤回、回滚、密码和期限、停用、断线恢复及删除。不要依赖各 Worker 的构建顺序。
+4. 回退先恢复 `read` 并核对在途任务，保留结果查询、清理与兼容读路径。直接切回只识别原目录的旧 Viewer 可能暴露已撤回内容。恢复数据库时同步核对 R2。

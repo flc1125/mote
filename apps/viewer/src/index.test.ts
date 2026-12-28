@@ -450,6 +450,59 @@ describe('public homepage and branding', () => {
 
 describe('catalog visibility', () => {
   const db = (env as unknown as { TEST_CATALOG: D1Database }).TEST_CATALOG;
+  it('serves only the selected version, including images, and never falls back through a broken head', async () => {
+    const db = (env as unknown as { TEST_VERSIONS: D1Database }).TEST_VERSIONS;
+    const schema = (env as unknown as { TEST_SCHEMA: string }).TEST_SCHEMA;
+    await db.batch(
+      schema
+        .split(';')
+        .filter((s) => s.trim())
+        .map((s) => db.prepare(s)),
+    );
+    await seedBundle();
+    const ref = crypto.randomUUID();
+    const root = 'managed/document-versions/' + ID + '/' + ref;
+    const image = 'B'.repeat(12);
+    await env.DOCUMENTS.put(root + '/document.md', '# Corrected');
+    await env.DOCUMENTS.put(root + '/assets/' + image, PNG_BYTES);
+    await env.DOCUMENTS.put(
+      root + '/manifest.json',
+      JSON.stringify({ ...MANIFEST, assets: [{ ...MANIFEST.assets[0], id: image }] }),
+    );
+    await db
+      .prepare(
+        "INSERT INTO publications(kind,public_id,space_id,layout,state,document_version,document_max) VALUES('document',?,'personal','legacy','active',2,2)",
+      )
+      .bind(ID)
+      .run();
+    const read = (suffix = '', method = 'GET') =>
+      viewer.fetch(new Request('https://example.com/' + ID + suffix, { method }), {
+        DOCUMENTS: env.DOCUMENTS,
+        MOTE_STORAGE_MODE: 'managed',
+        CATALOG: db,
+      });
+    expect((await read()).status).toBe(503);
+    await db
+      .prepare(
+        `INSERT INTO document_versions(publication_id,version,ref,source,bytes,asset_count,committed_at)
+      VALUES(1,1,NULL,'unknown',20,1,'old'),(1,2,?,'rest',20,1,'new')`,
+      )
+      .bind(ref)
+      .run();
+    expect(await (await read('?version=1')).text()).toContain('Corrected');
+    for (const method of ['GET', 'HEAD']) {
+      expect((await read('/a/' + ASSET_ID, method)).status).toBe(404);
+      const current = await read('/a/' + image, method);
+      expect(current.status).toBe(200);
+      expect(current.headers.get('Cache-Control')).toBe('no-store');
+      await current.arrayBuffer();
+    }
+    await db.prepare('UPDATE publications SET document_version=1').run();
+    expect(await (await read()).text()).toContain('Hello Mote');
+    expect((await read('/a/' + image)).status).toBe(404);
+    await db.prepare("UPDATE document_versions SET state='deleted' WHERE version=1").run();
+    expect((await read('/a/' + ASSET_ID)).status).toBe(503);
+  });
   it('rechecks warmed documents, images and request variants through archive, withdrawal and deletion', async () => {
     const db = (env as unknown as { TEST_LIFECYCLE: D1Database }).TEST_LIFECYCLE;
     const schema = (env as unknown as { TEST_SCHEMA: string }).TEST_SCHEMA;

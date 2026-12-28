@@ -27,6 +27,7 @@ import { siteVersions, deleteVersion, retryVersion, rollbackVersion } from './ve
 import { page } from './page.js';
 import { draftAction, draftError, draftPreview, draftScope } from './drafts.js';
 import { adminOperation } from './operations.js';
+import { documentScope, documentAction } from './document-versions.js';
 import { json, privateHeaders } from './headers.js';
 
 async function readInput(request: Request, limit = 32768): Promise<Input> {
@@ -72,6 +73,7 @@ export function createAdminWorker(keys?: KeyResolver) {
         if (!env.CATALOG || !env.DOCUMENTS) return json(503);
         const { pathname, search } = new URL(request.url);
         const drafts = draftScope(env, owner);
+        const documents = documentScope(env, owner);
         const recovery = drafts ? operationMode(env.MOTE_PUBLICATION_RECOVERY) : 'off';
         if (pathname === '/draft-preview')
           return drafts && !search ? await draftPreview(request, owner, drafts) : json(404);
@@ -86,12 +88,13 @@ export function createAdminWorker(keys?: KeyResolver) {
               owner.accessWritable,
               drafts ? (drafts.writable ? 'write' : 'read') : 'off',
               recovery,
+              documents ? (documents.writable ? 'write' : 'read') : 'off',
             ),
             {
               headers: {
                 ...privateHeaders,
                 'Content-Type': 'text/html; charset=utf-8',
-                'Content-Security-Policy': `default-src 'none'; script-src 'nonce-${nonce}'; style-src 'nonce-${nonce}'; img-src data:; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'`,
+                'Content-Security-Policy': `default-src 'none'; script-src 'nonce-${nonce}'; style-src 'nonce-${nonce}'; img-src data:; ${documents ? "frame-src 'self';" : ''} connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'`,
               },
             },
           );
@@ -99,6 +102,19 @@ export function createAdminWorker(keys?: KeyResolver) {
         if (request.method !== 'POST') return json(404);
         if (!(await owner.allowsPost())) return json(403);
         if (request.headers.has(OPERATION_HEADER)) return json(400);
+        if (
+          /^\/api\/documents\/(versions|preview|preview-image|rollback|delete-version|retry-version|version-result)$/.test(
+            pathname,
+          )
+        ) {
+          if (!documents || search) return json(404);
+          return await documentAction(
+            owner,
+            documents,
+            pathname.slice('/api/documents/'.length),
+            await readInput(request, MANAGEMENT_BYTES),
+          );
+        }
         if (pathname === '/api/operations' || pathname === '/api/sites/drafts') {
           if (!drafts || search || (pathname === '/api/operations' && recovery === 'off'))
             return json(404);

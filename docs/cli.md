@@ -414,3 +414,29 @@ For more specific authentication errors:
 A timeout or server error can occur after the write commits. [Check the operation](#recover-a-publication) before doing anything else. For an untracked request, keep any trusted receipt and ask the administrator to check the instance and request time. A Site's current version alone cannot identify an earlier write. Never retry automatically. A second upload could create a duplicate document or replace someone else's work.
 
 Do not include credentials, operation IDs or private URLs in shared logs or bug reports. `mote auth status` only checks authentication.
+
+## Markdown versions
+
+Check `mote doc --help` and the instance's [rollout settings](deployment.md#markdown-versions). This feature requires a client built with document commands and a managed instance with owner OAuth and publication recovery. Plain `mote report.md` always creates an independent URL, even for a linked file.
+
+```sh
+# Create and link once
+mote report.md --link
+
+# In a later session, after reviewing the current version and your edits
+mote doc status report.md
+mote doc versions report.md
+mote report.md --update
+
+# Review history, then switch the original link back without changing local files
+mote doc versions report.md --before 10 --json
+mote doc rollback report.md --version 1
+```
+
+For an existing URL, verify the ID in Admin or the original receipt and run `mote doc link report.md "$DOC_ID"`. Use `mote doc list` to see local associations. `mote doc unlink report.md --if-document "$DOC_ID"` removes just that association. After a rename, unlink the old path and link the new one. These commands are offline. One private `.mote/documents.json` per project stores one API origin and relative paths mapped to document IDs. Keep it outside Git. It can coexist with `.mote/site.json`. The project root defaults to the working directory. Use `--project <root>` to select another root. Verify copied or edited records independently before relinking.
+
+For a one-time replacement use `mote report.md --document "$DOC_ID"`. For history or rollback without a file, replace the path with `--document "$DOC_ID"`. Commands support `--json`. In scripts read `revision` using `mote doc versions report.md --json` when reviewing the current content. Pass that exact number with `--if-revision "$REVISION" --yes` to update or roll back. A stale revision stops the write. Review the changes again before continuing.
+
+Each update replaces the full Markdown and uploaded images for existing readers. Existing passwords, sessions and deadlines stay in effect. An old image URL works only while its version is current. External resources can change independently. Admin provides private history previews and deletion of noncurrent versions. Rollback changes the current pointer. The next update uses a new version number above all previous versions.
+
+If publishing succeeded but linking failed, save the receipt and run only `mote doc link`. For an uncertain result use [publication recovery](#recover-a-publication). Never replay the upload automatically.

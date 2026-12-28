@@ -5,6 +5,7 @@ export * from './front-matter.js';
 export * from './hash.js';
 export * from './id.js';
 export * from './image-reference.js';
+export * from './scanner.js';
 export * from './limits.js';
 export * from './math-syntax.js';
 export * from './mime.js';

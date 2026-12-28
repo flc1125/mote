@@ -1,6 +1,12 @@
 import { aliasHostname, isDocumentId, isSiteId } from '@mote/core';
 import { isDocumentManifest } from '@mote/protocol';
-import { documentRoot, editPublication, type CatalogDatabase, type Target } from '@mote/storage';
+import {
+  currentDocumentRoot,
+  type DocumentPointer,
+  editPublication,
+  type CatalogDatabase,
+  type Target,
+} from '@mote/storage';
 import type { AdminBindings, Owner } from './auth.js';
 
 const pageSize = 20;
@@ -213,14 +219,16 @@ export async function updateMetadata(db: CatalogDatabase, target: Target, input:
 
 export async function documentDetails(env: AdminBindings, { id, spaceId, revision }: Target) {
   const row = await env.CATALOG.prepare(
-    `SELECT layout FROM publications WHERE kind='document'
+    `SELECT * FROM publications WHERE kind='document'
     AND public_id=? AND space_id=? AND revision=? AND state IN ('active','disabled')`,
   )
     .bind(id, spaceId, revision)
-    .first<{ layout: string }>();
+    .first<DocumentPointer & { layout: string }>();
   if (!row) return null;
   if (row.layout !== 'legacy' && row.layout !== 'managed') throw new Error('Unknown layout');
-  const file = await env.DOCUMENTS.get(documentRoot(row.layout, id) + '/manifest.json');
+  const file = await env.DOCUMENTS.get(
+    (await currentDocumentRoot(env.CATALOG, row.layout, id, row)) + '/manifest.json',
+  );
   const manifest = await file?.json<unknown>();
   if (!isDocumentManifest(manifest) || manifest.id !== id)
     throw new Error('Missing or invalid manifest');

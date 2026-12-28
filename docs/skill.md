@@ -89,7 +89,7 @@ For an existing Site, use [management tools](mcp.md#manage-existing-links) to bi
 
 Ask the agent to publish a document, share a self-contained HTML page, or publish a static build directory. The skill checks the configured instance, available tools, file limits and link privacy.
 
-- Markdown text uses `publish_markdown`. With local images, use the CLI or local `publish_markdown_file` and preserve relative paths. Edits require a new URL.
+- Markdown text uses `publish_markdown`. With local images, use the CLI or local `publish_markdown_file` and preserve relative paths. For explicit same-address changes, verify the association and revision first. See [Markdown versions](mcp.md#markdown-versions). Never create a substitute link when an update is unavailable.
 - HTML text uses `publish_html`. For a local file use `publish_html_file`. For a build with resources use `publish_site` on the directory containing `index.html`. Both path tools require local stdio or the corresponding CLI command. Scripts execute on the site. Inspect the full build for sensitive files.
 - A request to update a specific site requires its verified `siteId`. For example, ask “Publish the new `dist` directory at the same URL as the site we just created.” The CLI uses `mote ./dist --site "$SITE_ID" --json`. MCP tools take `siteId` inside `params.arguments` alongside `path` or `html`. Each update replaces the complete snapshot. Confirm an ambiguous target first and omit the ID only to create a new site.
 

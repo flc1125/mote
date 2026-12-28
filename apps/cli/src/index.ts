@@ -24,3 +24,12 @@ export { requestDraft } from './draft-client.js';
 export { pendingOperations } from './operation-store.js';
 /** @internal */
 export { queryOperation, OperationError } from './operation-client.js';
+export {
+  documentProject,
+  DocumentLinkError,
+  type DocumentLinkRequest,
+} from './document-project.js';
+/** @internal Share the owner-only API contract with the bundled MCP server. */
+export { documentVersions, writeDocumentVersion } from './document-client.js';
+/** @internal */
+export { historySummary } from './document-commands.js';

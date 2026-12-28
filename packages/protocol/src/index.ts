@@ -10,3 +10,4 @@ export * from './management-client.js';
 
 export * from './drafts.js';
 export * from './operations.js';
+export * from './document-versions.js';

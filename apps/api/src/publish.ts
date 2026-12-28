@@ -1,6 +1,7 @@
 import {
   detectImageMimeType,
   extractDocumentTitle,
+  extractLocalImageReferences,
   generateAssetId,
   generateDocumentId,
   MAX_BUNDLE_BYTES,
@@ -151,8 +152,9 @@ export async function prepareBundle(
   form: FormData,
   bucket: R2Bucket,
   random?: RandomSource,
+  targetId?: string,
 ): Promise<PreparedBundle> {
-  if (form.has('subdomain') || form.has('siteId'))
+  if (form.has('documentId') || form.has('revision') || form.has('subdomain') || form.has('siteId'))
     throw new PublishError(ErrorCode.MalformedRequest, 'Site options are invalid for Markdown');
   // --- document field ---
   const documentField = form.get('document');
@@ -224,8 +226,27 @@ export async function prepareBundle(
     throw new PublishError(ErrorCode.BundleTooLarge, sizeResult.issues.join('; '));
   }
 
+  if (targetId) {
+    // A replacement is a complete snapshot. A missing image must not silently
+    // disappear when an inline MCP call or a partial manifest omits its bytes.
+    const supplied = new Set<string>();
+    for (const { references } of assetEntries) {
+      for (const reference of references) {
+        if (supplied.has(reference))
+          throw new PublishError(ErrorCode.InvalidDocument, 'ambiguous document image reference');
+        supplied.add(reference);
+      }
+    }
+    const images = extractLocalImageReferences(new TextDecoder().decode(markdownBytes));
+    if (images.some((reference) => !supplied.has(reference)))
+      throw new PublishError(
+        ErrorCode.InvalidDocument,
+        'include all local images in the replacement',
+      );
+  }
+
   // --- IDs & hashes ---
-  const id = await allocateDocumentId(bucket, random);
+  const id = targetId ?? (await allocateDocumentId(bucket, random));
 
   const usedAssetIds = new Set<string>();
   const assets: PreparedAsset[] = [];
@@ -256,8 +277,8 @@ export async function commitBundle(
   layout: Layout = 'legacy',
   createdAt = new Date().toISOString(),
   operation?: OperationLease,
+  root = documentRoot(layout, bundle.id),
 ): Promise<void> {
-  const root = documentRoot(layout, bundle.id);
   for (const asset of bundle.assets) {
     checkOperationWrite(operation);
     await bucket.put(`${root}/assets/${asset.id}`, asset.bytes, {
@@ -364,4 +385,29 @@ export async function publishDocument(
 export function isDefinitelyTooLarge(contentLength: number): boolean {
   // 1 MiB slack for multipart boundaries, headers and the manifest part.
   return contentLength > MAX_BUNDLE_BYTES + 1024 * 1024;
+}
+
+export async function publicationForm(request: Request) {
+  // Early reject before buffering the body (§14).
+  const contentLength = Number(request.headers.get('Content-Length') ?? '0');
+  if (isDefinitelyTooLarge(contentLength)) {
+    throw new PublishError(ErrorCode.BundleTooLarge, 'request body exceeds the bundle limit');
+  }
+
+  const contentType = request.headers.get('Content-Type') ?? '';
+  if (!contentType.toLowerCase().startsWith('multipart/form-data')) {
+    throw new PublishError(
+      ErrorCode.UnsupportedMediaType,
+      'Content-Type must be multipart/form-data',
+    );
+  }
+
+  let form: FormData;
+  try {
+    form = await request.formData();
+  } catch {
+    throw new PublishError(ErrorCode.MalformedRequest, 'could not parse multipart body');
+  }
+
+  return form;
 }

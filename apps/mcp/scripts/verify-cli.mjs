@@ -25,10 +25,14 @@ export async function verifyMcpCommand(command, cwd, version) {
       'check_site_subdomain',
       'clear_publication_expiry',
       'discard_site_draft',
+      'get_document_link',
       'get_publication_operation',
       'get_publication_settings',
       'get_site_link',
+      'link_document',
       'link_site',
+      'list_document_links',
+      'list_document_versions',
       'list_pending_publication_operations',
       'list_site_drafts',
       'new_publication_operation_id',
@@ -46,11 +50,13 @@ export async function verifyMcpCommand(command, cwd, version) {
       'remove_publication_password',
       'remove_site_subdomain',
       'revoke_publication_sessions',
+      'rollback_document',
       'save_html_draft',
       'save_site_draft',
       'set_publication_expiry',
       'set_publication_password',
       'set_site_subdomain',
+      'unlink_document',
       'unlink_site',
     ]);
     for (const tool of tools.filter(
@@ -61,6 +67,9 @@ export async function verifyMcpCommand(command, cwd, version) {
     }
     for (const tool of tools.filter((t) => !t.name.startsWith('publish_'))) {
       const readOnly = [
+        'get_document_link',
+        'list_document_links',
+        'list_document_versions',
         'get_publication_operation',
         'get_publication_settings',
         'check_site_subdomain',
@@ -72,7 +81,15 @@ export async function verifyMcpCommand(command, cwd, version) {
       ].includes(tool.name);
       assert.equal(tool.annotations?.readOnlyHint, readOnly, tool.name);
       assert.equal(tool.inputSchema.properties?.password, undefined, tool.name);
-      if (['link_site', 'unlink_site'].includes(tool.name)) {
+      if (['link_document', 'unlink_document'].includes(tool.name)) {
+        assert.equal(tool.annotations?.openWorldHint, false);
+        for (const key of [
+          'projectRoot',
+          'file',
+          tool.name === 'link_document' ? 'documentId' : 'ifDocumentId',
+        ])
+          assert.ok(tool.inputSchema.required?.includes(key));
+      } else if (['link_site', 'unlink_site'].includes(tool.name)) {
         assert.equal(tool.annotations?.openWorldHint, false);
         assert.ok(tool.inputSchema.required?.includes('projectRoot'));
         assert.ok(
@@ -89,6 +106,28 @@ export async function verifyMcpCommand(command, cwd, version) {
       } else if (!readOnly) assert.ok(tool.inputSchema.required?.includes('revision'), tool.name);
     }
     const projectRoot = join(cwd, 'project');
+    const links = await client.callTool({
+      name: 'list_document_links',
+      arguments: { projectRoot },
+    });
+    assert.deepEqual(links.structuredContent, {
+      items: [
+        {
+          status: 'linked',
+          api: 'https://package.example',
+          documentId: 'B'.repeat(16),
+          file: 'weekly.md',
+          fileExists: true,
+        },
+      ],
+    });
+    for (const tool of tools.filter(
+      (t) => t.name === 'publish_markdown' || t.name === 'publish_markdown_file',
+    )) {
+      assert.equal(tool.inputSchema.properties.documentId.type, 'string');
+      assert.equal(tool.inputSchema.properties.revision.type, 'integer');
+      assert.equal(tool.outputSchema.properties.version.type, 'integer');
+    }
     const pending = await client.callTool({
       name: 'list_pending_publication_operations',
       arguments: { projectRoot },

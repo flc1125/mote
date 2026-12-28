@@ -75,6 +75,18 @@ export function draftVars(storage, preview = false) {
 }
 
 export function recoveryVars(storage) {
+  const versions = storage.documentVersions ?? 'off';
+  assert(['off', 'read', 'write'].includes(versions), 'Unknown Markdown version mode');
+  assert(
+    versions === 'off' ||
+      (['read', 'write'].includes(storage.management) &&
+        ['read', 'write'].includes(storage.recovery)),
+    'Markdown versions require owner management and publication recovery',
+  );
+  assert(
+    versions !== 'write' || (storage.management === 'write' && storage.recovery === 'write'),
+    'Markdown writes require writable management and recovery',
+  );
   const { recovery = 'off' } = storage;
   assert(['off', 'read', 'write'].includes(recovery), 'Unknown publication recovery mode');
   if (recovery === 'off') return {};
@@ -82,7 +94,10 @@ export function recoveryVars(storage) {
     storage.api === 'managed' && storage.viewer === 'managed',
     'Publication recovery requires managed storage',
   );
-  return { MOTE_PUBLICATION_RECOVERY: recovery };
+  return {
+    MOTE_PUBLICATION_RECOVERY: recovery,
+    ...(versions === 'off' ? {} : { MOTE_DOCUMENT_VERSIONS: versions }),
+  };
 }
 
 export function accessVars(storage) {

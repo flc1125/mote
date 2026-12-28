@@ -24,6 +24,7 @@ import { publication, type Tracking } from './recovery.js';
 import { saveDraftRequest } from './sites.js';
 
 export interface ManagementBindings {
+  MOTE_DOCUMENT_VERSIONS?: string;
   MOTE_MANAGEMENT_MODE?: string;
   MOTE_MANAGEMENT_SUBJECT?: string;
   MOTE_SITE_DRAFTS?: string;
@@ -31,6 +32,7 @@ export interface ManagementBindings {
 
 export interface OwnerScope extends ManagementScope {
   drafts?: DraftScope;
+  documents?: import('@mote/storage').DocumentScope;
 }
 
 // The API Access assertion and a server-side publisher mapping have already
@@ -65,9 +67,19 @@ export function managementScope(
     aliases,
   };
   const drafts = env.MOTE_SITE_DRAFTS;
+  const versions = env.MOTE_DOCUMENT_VERSIONS;
   return {
     ...scope,
     sites,
+    documents:
+      versions === 'write' || versions === 'read'
+        ? {
+            ...scope,
+            bucket: env.DOCUMENTS,
+            writable:
+              mode === 'write' && versions === 'write' && env.MOTE_PUBLICATION_RECOVERY === 'write',
+          }
+        : undefined,
     drafts:
       sites && (drafts === 'read' || drafts === 'write')
         ? { ...scope, bucket: env.DOCUMENTS, writable: mode === 'write' && drafts === 'write' }
