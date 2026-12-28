@@ -2,48 +2,44 @@
 
 [简体中文](zh-CN/deployment.md)
 
-This guide is for maintainers of production Workers connected to Cloudflare Workers Builds. For a new instance, complete [self-hosting](self-hosting.md) first.
+This guide is for maintainers of Workers connected to Cloudflare Workers Builds. For a new instance, complete [self-hosting](self-hosting.md) first.
 
 ## Deployment and release triggers
 
-| Event               | Owner                                                          | Result                                                                                        |
-| ------------------- | -------------------------------------------------------------- | --------------------------------------------------------------------------------------------- |
-| Pull request        | GitHub Actions CI                                              | Documentation checks, lint, type checks, tests, Worker dry-runs and CLI package verification  |
-| Push to `main`      | GitHub Actions CI and Cloudflare Workers Builds, independently | CI checks the commit. The API and Viewer build connections deploy separately                  |
-| Stable `vX.Y.Z` tag | GitHub Actions Release                                         | Publish the verified CLI package through npm Trusted Publishing and create the GitHub Release |
-| Retry or rollback   | Maintainer in Cloudflare Dashboard                             | An explicitly selected Worker build or version                                                |
+| Event               | Outcome                                                                                                   |
+| ------------------- | --------------------------------------------------------------------------------------------------------- |
+| Pull request        | GitHub Actions runs CI. For PRs targeting `main`, `check` rejects `develop` as the source before checkout |
+| Push to `main`      | Deploy the production API, Viewer, Admin and Site                                                         |
+| Push to `develop`   | Deploy all four Workers to `access-test`                                                                  |
+| Stable `vX.Y.Z` tag | Verify and publish the CLI package and GitHub Release                                                     |
 
-Merging to `main` can deploy production before its push CI finishes. Require successful PR checks before merging; a green GitHub check alone does not prove deployment success. Tags do not deploy Workers or wait for a Worker rollout. The old GitHub Deploy and diagnostic workflows have been removed; do not rerun historical deployment jobs.
+Start each change from the latest `main`. Merge the change branch into `develop` for integration testing. Open the production PR from the original change branch. **Never merge `develop` into `main`**, including by squash, rebase or an intermediate branch. Port individual reviewed fixes from `develop` to a fresh branch from `main` when needed. Shared changes can flow from `main` to `develop`.
+
+Routine branch deployments need no additional approval. GitHub Actions CI and Cloudflare Workers Builds run independently on both pushes. Deployment may finish before CI. Require the GitHub Actions `check` on PRs to `main`. Test branch checks use `check-develop`. Deployments do not apply D1 migrations. Split order-sensitive upgrades into compatible stages.
 
 ## Expected Workers Builds settings
 
-In each Worker's **Settings → Build**, review these production settings. Forks must substitute their own repository, resources and identity configuration.
+Under **Settings → Build**, connect each Worker to the repository with only its listed branch. Use root `/`, an empty build command, caching enabled, watch path `*` with no exclusions, and no preview builds for other branches. Documentation-only pushes also deploy. Each Site deployment invalidates earlier private preview tickets and sessions. Reopen the draft from Admin to continue reviewing it.
 
-| Setting                      | `mote-api`                                                         | `mote-viewer`                                              |
-| ---------------------------- | ------------------------------------------------------------------ | ---------------------------------------------------------- |
-| Repository                   | `flc1125/mote`                                                     | `flc1125/mote`                                             |
-| Production branch            | `main`                                                             | `main`                                                     |
-| Root directory               | `/`                                                                | `/`                                                        |
-| Build command                | Empty                                                              | Empty                                                      |
-| Deploy command               | `pnpm --filter @mote/api exec wrangler deploy --env=""`            | `pnpm --filter @mote/viewer exec wrangler deploy --env=""` |
-| Non-production branch builds | Disabled                                                           | Disabled                                                   |
-| Build watch paths            | Include `*`; no exclusions                                         | Include `*`; no exclusions                                 |
-| Build cache                  | Enabled                                                            | Enabled                                                    |
-| `NODE_VERSION`               | `24`                                                               | `24`                                                       |
-| `PNPM_VERSION`               | Match `packageManager` in the root [package.json](../package.json) | Same as API                                                |
+| Branch    | Worker             | Deploy command                                                                                                                                           |
+| --------- | ------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `main`    | `mote-api`         | `pnpm --filter @mote/api exec wrangler deploy --env=""`                                                                                                  |
+| `main`    | `mote-viewer`      | `pnpm --filter @mote/viewer exec wrangler deploy --env=""`                                                                                               |
+| `main`    | `mote-admin`       | `node scripts/workers/prepare.mjs admin production && pnpm --filter @mote/admin exec wrangler deploy --config .wrangler/mote-production.json --env=""`   |
+| `main`    | `mote-site`        | `node scripts/workers/prepare.mjs site production && pnpm --filter @mote/site exec wrangler deploy --config .wrangler/mote-production.json --env=""`     |
+| `develop` | `mote-test-api`    | `pnpm --filter @mote/api exec wrangler deploy --env access-test`                                                                                         |
+| `develop` | `mote-test-viewer` | `pnpm --filter @mote/viewer exec wrangler deploy --env access-test`                                                                                      |
+| `develop` | `mote-test-admin`  | `node scripts/workers/prepare.mjs admin access-test && pnpm --filter @mote/admin exec wrangler deploy --config .wrangler/mote-access-test.json --env=""` |
+| `develop` | `mote-test-site`   | `node scripts/workers/prepare.mjs site access-test && pnpm --filter @mote/site exec wrangler deploy --config .wrangler/mote-access-test.json --env=""`   |
 
-When upgrading pnpm, separately review both Workers' build variables and confirm that the version in their build logs matches the root `package.json`. With the default Corepack settings, the `packageManager` field in the root `package.json` takes precedence over `PNPM_VERSION`. This table records the expected configuration; editing this guide does not update Cloudflare settings.
+Manage build credentials and build variables in Cloudflare. Use `NODE_VERSION=24` and pin `PNPM_VERSION` to `packageManager` in the root [package.json](../package.json). On upgrades, review all eight triggers and verify the effective version in the logs. Corepack may prefer the project pin. Keep build credentials separate from runtime secrets. Never use Access or publishing credentials for builds. See [Cloudflare build configuration](https://developers.cloudflare.com/workers/ci-cd/builds/configuration/).
 
-The root stays at the workspace root for dependency installation; `pnpm --filter` executes Wrangler in the selected app. Explicit `--env=""` selects top-level production configuration. Wrangler bundles TypeScript during deploy, so there is no separate build command. Watching all paths includes shared packages, the lockfile, root configuration and documentation-only commits.
-
-Use a dedicated Cloudflare build credential, managed in Cloudflare. Build variables and secrets are separate from Worker runtime configuration. Keep Worker names, routes, R2 bindings and non-secret runtime variables in `apps/api/wrangler.toml` and `apps/viewer/wrangler.toml`; manage runtime secrets separately. Access Service Tokens and Mote publishing credentials are not Cloudflare build credentials. See [Cloudflare build configuration](https://developers.cloudflare.com/workers/ci-cd/builds/configuration/).
-
-Neither production connection deploys `access-test`. Test resources and the local probe remain separate. This setup uses no Deploy Hook.
+API and Viewer use the top-level production config or `--env access-test`. Admin and Site generate a single-environment config on every build and always use its top-level settings. The test TLS binding and local probe remain separate from these eight connections.
 
 ## Validate a rollout
 
-1. Record the expected full `main` SHA and its GitHub CI result.
-2. Open **Deployments** for both Workers. Record each Build ID, source SHA, outcome, resulting Worker version and active traffic percentage. Both must match the expected commit and serve the intended production traffic.
+1. Record the target branch, full commit SHA and GitHub CI result.
+2. For each of the four Workers in that environment, verify the Build ID, branch, source SHA, outcome and version ID against the active deployment and traffic split.
 3. Check `/health` and `/api/health`, then an existing document and its image. Verify successful responses, expected cache behavior, security headers and unchanged image bytes.
 4. For authentication or publishing changes, verify anonymous publication rejection, OAuth discovery and the [authenticated capability check](self-hosting.md#access-enabled-deployments). Use only approved non-sensitive samples for user or service writes. A Markdown upload creates a document. A Site update replaces the live snapshot at an existing address. For documentation-only changes, reuse read-only samples and the established authentication baseline.
 
@@ -59,7 +55,7 @@ Production Site serves stable URLs and version previews on `*.mote.pub/*`. Keep 
 
 Each environment's [publisher Access application](self-hosting.md#access-enabled-deployments) protects `/api/mcp`, `/api/auth/*` and `/api/v1/*` on its API host. When replacing individual v1 paths, save the original destinations and edit the existing application. Keep its audience, policies and Managed OAuth settings. Verify `test.mote.pub` before changing `mote.pub`. Read back the destinations and test a nested v1 path, a newly covered path, CLI authentication, MCP discovery and public `/api/health`. If verification fails, restore the original destinations in that environment.
 
-API and Viewer builds do not deploy Admin or Site. For changes that span these Workers, check each active version and follow the [separate deployment steps](#preparing-each-worker). A merge alone does not apply D1 migrations or turn on the corresponding features.
+A manual deployment updates only the selected Worker. See [preparing each Worker](#preparing-each-worker) for initial setup and manual recovery.
 
 In `access-test`, API, Viewer, Admin and Site share the managed `mote-test-catalog` database and `mote-test-documents` bucket. Both environments enable Site publishing, owner management, private drafts and publication recovery. Each environment's API reconciles publication requests every five minutes.
 
@@ -104,7 +100,7 @@ node scripts/workers/prepare.mjs admin access-test && \
   pnpm --filter @mote/admin exec wrangler deploy --config .wrangler/mote-access-test.json --env="" --dry-run
 ```
 
-The commands below deploy generated Admin and Site configurations after separate approval. If you choose to automate them, review [a separate Workers Builds connection for each](https://developers.cloudflare.com/workers/ci-cd/builds/advanced-setups/). Use the repository root, `main`, no preview builds and the pinned pnpm. Leave the build command empty. Use one deploy command per connection. Follow the initial rollout order above.
+Use these production commands for initial setup or approved manual recovery. The independent build connections above already perform routine branch deployments.
 
 ```sh
 node scripts/workers/prepare.mjs admin production && pnpm --filter @mote/admin exec wrangler deploy --config .wrangler/mote-production.json --env=""
@@ -199,7 +195,7 @@ the [Markdown reference](markdown.md) describes the complete supported format.
 - [ ] Prepare the CLI release version before tagging.
       Move relevant `Unreleased` entries into a dated version section. Match the CLI package version and stable tag.
       Explain the client/Viewer upgrade order and rendering changes to existing documents.
-- [ ] Verify both Worker rollouts independently using [Validate a rollout](#validate-a-rollout).
+- [ ] Verify all four Worker rollouts independently using [Validate a rollout](#validate-a-rollout).
       Record the installed publisher version used for publication checks.
       A merged PR, successful dry-run or CLI release does not prove the production revisions or behavior.
 

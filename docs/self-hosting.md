@@ -268,15 +268,15 @@ The app-specific Wrangler dry-runs in step 5 can check bundling without these pr
 
 ## Deployment automation
 
-Production `mote-api` and `mote-viewer` deploy independently through Cloudflare Workers Builds whenever `main` is pushed. GitHub Actions runs CI on PRs and `main`; stable `vX.Y.Z` tags publish only the CLI package and GitHub Release. There is no GitHub manual Worker deployment workflow.
+Mote deploys production from `main` and `access-test` from `develop`. Open production PRs from a dedicated change branch. Never merge `develop` into `main`. GitHub Actions handles CI and stable releases.
 
-Connect each production Worker to your repository only after its resources, routes and authentication have been reviewed. Use the [Workers Builds settings](deployment.md#expected-workers-builds-settings): workspace root `/`, an empty build command, and the app-specific filtered Wrangler deploy command. Configure build credentials and build-only variables in Cloudflare; runtime secrets remain separate. The commands in step 5 remain available for initial self-hosting and explicitly approved manual work.
+After reviewing resources, routing and authentication, follow the [Workers Builds settings](deployment.md#expected-workers-builds-settings). Create one connection per enabled Worker per environment. Choose each branch, command and set of bindings explicitly. Keep build credentials separate from runtime secrets.
 
 Adapt the [fork build checks](#fork-build-checks) before enabling CI.
 The CLI release code also fixes the repository and package names to `flc1125/mote` and `mote-cli`.
 Review `scripts/release/` and npm Trusted Publishing before enabling package releases in a fork.
 
-API and Viewer must converge on the same expected source SHA. Verify Admin and Site separately for [managed publishing](deployment.md#preparing-each-worker). Use backward-compatible changes while they roll out independently, and follow [deployment operations](deployment.md) for verification, failures, retries and rollback. Workers Builds does not provision your DNS, R2 or Access policies. This production setup does not automatically deploy the separate `access-test` environment.
+All enabled Workers in an environment should converge on the same commit. Keep changes compatible during rollout. Follow [deployment operations](deployment.md) for verification and recovery. Provision DNS, R2, D1 and Access separately.
 
 ## Next steps
 

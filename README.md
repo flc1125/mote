@@ -161,7 +161,7 @@ use separately sanitized, generated SVG.
 - [Migration notes](docs/migrations.md) · [Changelog](CHANGELOG.md)
 - [Contributing](CONTRIBUTING.md) · [Security policy](SECURITY.md)
 
-> Cloudflare Workers Builds deploys the production API and Viewer from `main`. Admin and Site have separate [deployment steps](docs/deployment.md#preparing-each-worker). GitHub Actions runs CI and publishes the CLI and GitHub Release on stable version tags.
+> Cloudflare Workers Builds deploys production from `main` and the test environment from `develop`. Each environment has [independent builds](docs/deployment.md#expected-workers-builds-settings) for API, Viewer, Admin and Site. Never merge `develop` into `main`. Stable tags publish the CLI and GitHub Release.
 
 ## 📄 License
 

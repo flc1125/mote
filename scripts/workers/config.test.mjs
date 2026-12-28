@@ -1,3 +1,4 @@
+import { spawnSync } from 'node:child_process';
 import { access, readFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import { join } from 'node:path';
@@ -348,6 +349,29 @@ describe('Worker source configuration allowlist', () => {
 });
 
 describe('Workers Builds migration contract', () => {
+  it('keeps the test check separate and rejects develop as a source for main before checkout', async () => {
+    const ci = await readFile(join(root, '.github/workflows/ci.yml'), 'utf8');
+    expect(ci).toContain('branches: [main, develop]');
+    expect(ci).toContain('types: [opened, synchronize, reopened, edited]');
+    expect(ci).toContain(
+      "(github.base_ref || github.ref_name) == 'develop' && 'check-develop' || 'check'",
+    );
+    const guard = ci.split('      - uses: actions/checkout')[0].split('        run: |\n')[1];
+    expect(guard).toBeTruthy();
+    for (const [head, base, status] of [
+      ['develop', 'main', 1],
+      ['main', 'develop', 0],
+      ['fix/site', 'main', 0],
+      ['fix/site', 'develop', 0],
+      ['', '', 0],
+    ]) {
+      const result = spawnSync('sh', ['-c', guard], {
+        env: { GITHUB_BASE_REF: base, GITHUB_HEAD_REF: head },
+      });
+      expect(result.status, head + ' -> ' + base).toBe(status);
+    }
+  });
+
   it('keeps CI quality checks, Worker dry-runs and CLI package verification', async () => {
     const ci = await readFile(join(root, '.github/workflows/ci.yml'), 'utf8');
     for (const command of [

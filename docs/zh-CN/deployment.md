@@ -2,52 +2,48 @@
 
 [English](../deployment.md)
 
-本手册面向已接入 Cloudflare Workers Builds 的生产 Worker 维护者。新实例先完成[自托管配置](self-hosting.md)。
+本手册面向已接入 Cloudflare Workers Builds 的 Worker 维护者。新实例先完成[自托管配置](self-hosting.md)。
 
 ## 部署与发布触发方式
 
-| 事件               | 执行方                                                  | 结果                                                                   |
-| ------------------ | ------------------------------------------------------- | ---------------------------------------------------------------------- |
-| Pull request       | GitHub Actions CI                                       | 文档检查、lint、类型检查、测试、Worker dry-run 与 CLI 包验证           |
-| 推送 `main`        | GitHub Actions CI 与 Cloudflare Workers Builds 独立执行 | CI 检查提交。API 和 Viewer 各自构建、部署                              |
-| 稳定 `vX.Y.Z` 标签 | GitHub Actions Release                                  | 通过 npm Trusted Publishing 发布已验证的 CLI 包，并创建 GitHub Release |
-| 重试或回退         | 维护者在 Cloudflare Dashboard 操作                      | 明确选定的 Worker Build 或版本                                         |
+| 事件               | 结果                                                                                   |
+| ------------------ | -------------------------------------------------------------------------------------- |
+| Pull request       | GitHub Actions 执行 CI。目标为 `main` 时，`check` 在检出代码前拒绝来自 `develop` 的 PR |
+| 推送 `main`        | 自动部署生产环境的 API、Viewer、Admin 和 Site                                          |
+| 推送 `develop`     | 自动部署 `access-test` 的四个 Worker                                                   |
+| 稳定 `vX.Y.Z` 标签 | 验证并发布 CLI 包和 GitHub Release                                                     |
 
-合并到 `main` 后，生产部署可能早于该提交的 push CI 完成。合并前应要求 PR 检查通过；GitHub 检查成功本身不代表部署成功。标签不部署 Worker，也不等待 Worker 上线。旧 GitHub Deploy 与诊断工作流已移除，不要重跑历史部署 job。
+从最新 `main` 创建独立开发分支。需要集成测试时，把该分支的改动合入 `develop`。向 `main` 提交 PR 时仍用原开发分支。**禁止将 `develop` 合并到 `main`**，包括压缩合并、变基和借其他分支整体带回。若修复仅存在于测试分支，将核实过的单独提交移植到基于 `main` 的新分支。允许从 `main` 向 `develop` 同步。
+
+常规分支部署无需另行确认。两个分支的推送都会独立触发 CI 与 Cloudflare Workers Builds。部署可能先于 CI 完成，合并前检查 PR 结果。在 GitHub 为 `main` 要求 GitHub Actions 的 `check`，测试分支的检查名为 `check-develop`。部署不执行 D1 迁移。需要先后顺序的升级应拆分成兼容步骤。
 
 ## Workers Builds 预期设置
 
-在每个 Worker 的**设置 → 构建**中核对以下生产设置。fork 必须换成自己的仓库、资源与身份配置。
+每个 Worker 在 Cloudflare 的**设置 → 构建**中单独连接仓库，只包括下表指定的分支。构建目录为 `/`，构建命令留空，开启构建缓存，监听 `*` 且无排除项，关闭其他分支的预览构建。仅修改文档也会触发部署。Site 重新部署会使此前签发的私有预览票据和会话失效，可从后台重新打开草稿。
 
-| 设置                         | `mote-api`                                                               | `mote-viewer`                                              |
-| ---------------------------- | ------------------------------------------------------------------------ | ---------------------------------------------------------- |
-| Repository                   | `flc1125/mote`                                                           | `flc1125/mote`                                             |
-| Production branch            | `main`                                                                   | `main`                                                     |
-| Root directory               | `/`                                                                      | `/`                                                        |
-| Build command                | 留空                                                                     | 留空                                                       |
-| Deploy command               | `pnpm --filter @mote/api exec wrangler deploy --env=""`                  | `pnpm --filter @mote/viewer exec wrangler deploy --env=""` |
-| Non-production branch builds | 关闭                                                                     | 关闭                                                       |
-| Build watch paths            | Include `*`；Exclude 留空                                                | Include `*`；Exclude 留空                                  |
-| Build cache                  | 开启                                                                     | 开启                                                       |
-| `NODE_VERSION`               | `24`                                                                     | `24`                                                       |
-| `PNPM_VERSION`               | 与根目录 [package.json](../../package.json) 的 `packageManager` 版本一致 | 同 API                                                     |
+| 分支      | Worker             | 部署命令                                                                                                                                                 |
+| --------- | ------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `main`    | `mote-api`         | `pnpm --filter @mote/api exec wrangler deploy --env=""`                                                                                                  |
+| `main`    | `mote-viewer`      | `pnpm --filter @mote/viewer exec wrangler deploy --env=""`                                                                                               |
+| `main`    | `mote-admin`       | `node scripts/workers/prepare.mjs admin production && pnpm --filter @mote/admin exec wrangler deploy --config .wrangler/mote-production.json --env=""`   |
+| `main`    | `mote-site`        | `node scripts/workers/prepare.mjs site production && pnpm --filter @mote/site exec wrangler deploy --config .wrangler/mote-production.json --env=""`     |
+| `develop` | `mote-test-api`    | `pnpm --filter @mote/api exec wrangler deploy --env access-test`                                                                                         |
+| `develop` | `mote-test-viewer` | `pnpm --filter @mote/viewer exec wrangler deploy --env access-test`                                                                                      |
+| `develop` | `mote-test-admin`  | `node scripts/workers/prepare.mjs admin access-test && pnpm --filter @mote/admin exec wrangler deploy --config .wrangler/mote-access-test.json --env=""` |
+| `develop` | `mote-test-site`   | `node scripts/workers/prepare.mjs site access-test && pnpm --filter @mote/site exec wrangler deploy --config .wrangler/mote-access-test.json --env=""`   |
 
-升级 pnpm 时，单独审核两个 Worker 的构建变量，并从构建日志确认实际版本与根 `package.json` 一致。在默认 Corepack 设置下，根 `package.json` 中的 `packageManager` 优先于 `PNPM_VERSION`。表格记录的是预期配置，修改本文不会更新 Cloudflare 中的设置。
+在 Cloudflare 配置构建凭据和构建变量。使用 `NODE_VERSION=24`，按根目录 [package.json](../../package.json) 的 `packageManager` 固定 `PNPM_VERSION`。升级时检查八个触发器并核实日志实际使用的版本，Corepack 可能优先采用项目版本。构建凭据与 Worker 运行时密钥分开管理。请勿把 Access 身份或发布凭据用于构建。参阅 [Cloudflare 构建配置](https://developers.cloudflare.com/workers/ci-cd/builds/configuration/)。
 
-根目录保持为 workspace 根目录以安装依赖；`pnpm --filter` 在选定应用目录执行 Wrangler。显式 `--env=""` 选择顶层生产配置。Wrangler 在部署阶段打包 TypeScript，因此无需独立 build command。监听所有路径可覆盖共享包、锁文件、根配置，也会触发纯文档提交的构建。
-
-使用由 Cloudflare 管理的专用构建凭据。构建变量和 Secret 与 Worker 运行时配置分离。Worker 名称、Route、R2 binding 和非秘密运行时变量保存在 `apps/api/wrangler.toml`、`apps/viewer/wrangler.toml`，运行时 Secret 单独管理。Access Service Token 和 Mote 发布凭据不能用作 Cloudflare 构建凭据。参考 [Cloudflare 构建配置](https://developers.cloudflare.com/workers/ci-cd/builds/configuration/)。
-
-两条生产连接都不部署 `access-test`。测试资源与本地探针保持独立。本方案不使用 Deploy Hook。
+生产 API 和 Viewer 使用顶层配置，测试使用 `--env access-test`。Admin 与 Site 的配置每次按环境生成，始终使用生成文件的顶层配置。测试 TLS 绑定和本地探针独立于这八条连接。
 
 ## 验收部署
 
-1. 记录预期的完整 `main` SHA 及其 GitHub CI 结果。
-2. 打开两个 Worker 的**部署**页面，分别记录 Build ID、来源 SHA、结果、新 Worker 版本及当前流量比例。两者都须匹配预期提交并承接预期生产流量。
+1. 记录目标分支、完整提交 SHA 和 GitHub CI 结果。
+2. 分别核实目标环境四个 Worker 的 Build ID、分支、来源 SHA、构建结果和版本 ID。逐一与当前承接流量的版本及流量比例核对。
 3. 检查 `/health`、`/api/health`，再读取既有文档和图片，核对成功响应、缓存行为、安全响应头和未改变的图片字节。
 4. 鉴权或发布相关变更还须验证匿名发布被拒绝、OAuth 发现和[登录后的能力查询](self-hosting.md#access-部署)。用户或机器身份的真实写入只使用明确获准的非敏感样本。Markdown 上传会创建新文档，Site 更新会替换原地址的正式版本。纯文档变更可复用只读样本和已有鉴权基线。
 
-两个 Worker 独立部署，短暂混合版本窗口属于预期情况；单个 Build 成功不能代表整组验收通过。跨 API/CLI/Viewer 的变更采用两阶段兼容：先同时支持新旧行为，待两个 Worker 与受支持客户端均迁移后再移除旧行为。服务端上线可能早于对应 CLI 版本发布。
+四个 Worker 独立部署，短暂混合版本窗口属于预期情况；单个 Build 成功不能代表整组验收通过。跨 API/CLI/Viewer 的变更采用两阶段兼容：先同时支持新旧行为，待两个 Worker 与受支持客户端均迁移后再移除旧行为。服务端上线可能早于对应 CLI 版本发布。
 
 ## 托管模式上线检查
 
@@ -59,7 +55,7 @@
 
 每个环境的[发布端 Access 应用](self-hosting.md#access-部署)保护各自 API 主机上的 `/api/mcp`、`/api/auth/*` 和 `/api/v1/*`。将单列的 v1 路径合并为通配符时，先保存原目标列表，在现有应用中修改并保留 AUD、授权策略和 Managed OAuth 配置。先验证 `test.mote.pub`，通过后再改 `mote.pub`。逐环境读回目标，检查多层 v1 路径、新纳入的路径、CLI 鉴权、MCP 发现及公开的 `/api/health`。若验收失败，在受影响的环境还原原目标列表。
 
-API 和 Viewer 的构建不会部署 Admin 或 Site。涉及多个 Worker 的变更需核对各自的活动版本，并按[独立部署步骤](#逐个准备-worker)处理。合并本身不会应用 D1 迁移或开启对应功能。
+手动部署单个 Worker 时只会更新该服务。首次配置和人工恢复见[逐个准备 Worker](#逐个准备-worker)。
 
 `access-test` 的 API、Viewer、Admin 和 Site 已切换到 `managed`，共用 `mote-test-catalog` 和 `mote-test-documents`。测试和生产环境均已开启 Site 发布、本人管理、私有草稿和发布结果恢复。每个环境的 API 每 5 分钟对账一次。
 
@@ -104,7 +100,7 @@ node scripts/workers/prepare.mjs admin access-test && \
   pnpm --filter @mote/admin exec wrangler deploy --config .wrangler/mote-access-test.json --env="" --dry-run
 ```
 
-下方命令用于获批后部署生成的 Admin 和 Site 配置。如需自动化，另行评审[每个 Worker 的独立构建连接](https://developers.cloudflare.com/workers/ci-cd/builds/advanced-setups/)。使用仓库根目录、`main` 和项目锁定的 pnpm，关闭预览构建。构建命令留空，每条连接只配置对应的部署命令。首次上线遵循上方顺序。
+首次安装或获准手动恢复时使用下列生产命令。常规分支部署由上方的独立构建连接执行，无需重复运行。
 
 ```sh
 node scripts/workers/prepare.mjs admin production && pnpm --filter @mote/admin exec wrangler deploy --config .wrangler/mote-production.json --env=""
@@ -198,7 +194,7 @@ Markdown 语法或阅读交互变更使用以下清单。版本差异与升级�
 - [ ] 推送标签前，准备 CLI 发布版本。
       将相关 `Unreleased` 条目移入带日期的版本章节，确保 CLI 包版本与稳定标签匹配。
       说明客户端/Viewer 的升级顺序及既有文档的呈现变化。
-- [ ] 按[验收部署](#验收部署)分别核实两个 Worker 的上线结果。
+- [ ] 按[验收部署](#验收部署)分别核实四个 Worker 的上线结果。
       记录发布验证所用的客户端版本。
       PR 合并、dry-run 通过或 CLI 发布，都不能证明生产版本与行为。
 
