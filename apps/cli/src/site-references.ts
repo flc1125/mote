@@ -71,12 +71,17 @@ export function htmlReferences(html: string, visit: Visit) {
   // The document base applies to the whole page, including earlier attributes.
   if (/<base[\s/>]/i.test(html)) {
     let found = false;
+    let templateDepth = 0;
     new Parser({
       onopentag(name, attrs) {
-        if (!found && name === 'base' && attrs.href !== undefined) {
+        if (name === 'template') templateDepth++;
+        if (!found && templateDepth === 0 && name === 'base' && attrs.href !== undefined) {
           found = true;
           visit(attrs.href, 'base');
         }
+      },
+      onclosetag(name) {
+        if (name === 'template') templateDepth--;
       },
     }).end(html);
   }
