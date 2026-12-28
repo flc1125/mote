@@ -14,7 +14,7 @@ const intent = {
 };
 const operationId = 'e22a7830-463b-4907-84a3-688966042044';
 const receipt = { siteId: intent.id, deploymentId: intent.deploymentId, version: 5, revision: 10 };
-function page(api, storage = new Map()) {
+function page(api, storage = new Map(), recovery = 'write', hostname = 'admin.example.com') {
   const node = (tag, cls, textContent) => ({
     tag,
     cls,
@@ -44,9 +44,9 @@ function page(api, storage = new Map()) {
     localStorage,
     crypto: { randomUUID: () => operationId, subtle: webcrypto.subtle },
     TextEncoder: globalThis.TextEncoder,
-    document: { body: { dataset: { recovery: 'write' } } },
+    document: { body: { dataset: { recovery } } },
     load: vi.fn(),
-    window: { addEventListener: vi.fn() },
+    window: { addEventListener: vi.fn(), location: { hostname } },
   };
   const promote = runInNewContext(recoveryClient + '\nrenderOperations(); promoteDraft;', context);
   const buttons = () =>
@@ -118,12 +118,45 @@ it('retains a contradictory live acknowledgement and clears a complete one', asy
     expired: false,
     url: 'https://' + intent.id + '.example.com',
   };
-  const damaged = page(async () => ({ ...live, error: 'DRAFT_STALE' }));
-  await expect(damaged.promote(intent)).rejects.toThrow(/核对/);
-  expect(damaged.storage.size).toBe(1);
+  for (const change of [
+    { error: 'DRAFT_STALE' },
+    { url: 'https://' + intent.id + '.other.example' },
+    { url: live.url + '.other.example' },
+    { url: live.url + ':443' },
+    { customUrl: 'https://reports.other.example' },
+    { customUrl: 'https://reports.extra.example.com' },
+    { customUrl: 'https://admin.example.com' },
+    { customUrl: 'https://Reports.example.com' },
+    { customUrl: 'https://v-preview.example.com' },
+    { customUrl: live.url },
+  ]) {
+    const damaged = page(async () => ({ ...live, ...change }));
+    await expect(damaged.promote(intent)).rejects.toThrow(/核对/);
+    expect(damaged.storage.size).toBe(1);
+  }
   const valid = page(async () => live);
   await expect(valid.promote(intent)).resolves.toEqual(live);
   expect(valid.storage.size).toBe(0);
+});
+
+it('verifies the entire instance domain even without operation tracking', async () => {
+  const result = {
+    ...receipt,
+    status: 'live',
+    access: { mode: 'link', expiresAt: null },
+    expired: false,
+    url: 'https://' + intent.id + '.test.example.com',
+    customUrl: 'https://reports.test.example.com',
+  };
+  const api = vi
+    .fn()
+    .mockResolvedValueOnce(result)
+    .mockResolvedValueOnce({ ...result, url: 'https://' + intent.id + '.example.com' });
+  const p = page(api, new Map(), 'off', 'admin.test.example.com');
+  await expect(p.promote(intent)).resolves.toEqual(result);
+  await expect(p.promote(intent)).rejects.toThrow(/核对/);
+  expect(api).toHaveBeenCalledWith('sites/drafts', intent);
+  expect(p.storage.size).toBe(0);
 });
 
 it('keeps malformed and contradictory promotion results unresolved', async () => {
@@ -142,6 +175,11 @@ it('keeps malformed and contradictory promotion results unresolved', async () =>
     { status: 'committed', receipt, error: { code: 'DRAFT_STALE' } },
     { status: 'committed', receipt: { ...receipt, generatedPassword: 'private' } },
     { status: 'committed', receipt: { ...receipt, url: 'broken' } },
+    {
+      status: 'committed',
+      receipt: { ...receipt, url: 'https://' + intent.id + '.example.com.other.example' },
+    },
+    { status: 'committed', receipt, current: { customUrl: 'https://reports.other.example' } },
     { status: 'committed', receipt, current: { access: { mode: 'link' } } },
     { status: 'committed', receipt, current: { liveVersion: 'private' } },
     { status: 'committed', receipt, current: { liveVersion: 6, isCurrent: true } },

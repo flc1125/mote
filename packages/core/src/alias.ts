@@ -1,6 +1,7 @@
 import { isSiteDomain, isSiteId } from './site.js';
 
-const reserved = new Set([
+export const SITE_ALIAS_PATTERN = /^(?!v-|xn--)[a-z0-9][a-z0-9-]{1,61}[a-z0-9]$/i;
+export const RESERVED_SITE_ALIASES = Object.freeze([
   'admin',
   'api',
   'www',
@@ -16,11 +17,9 @@ const reserved = new Set([
 
 // Validate the original spelling, before case folding or URL/IDNA conversion.
 export function siteAlias(input: unknown): string | null {
-  if (typeof input !== 'string' || !/^[A-Za-z0-9][A-Za-z0-9-]{1,61}[A-Za-z0-9]$/.test(input))
-    return null;
+  if (typeof input !== 'string' || !SITE_ALIAS_PATTERN.test(input)) return null;
   const label = input.toLowerCase();
-  if (reserved.has(label) || label.startsWith('v-') || label.startsWith('xn--') || isSiteId(label))
-    return null;
+  if (RESERVED_SITE_ALIASES.includes(label) || isSiteId(label)) return null;
   return label;
 }
 

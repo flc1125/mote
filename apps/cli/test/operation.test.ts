@@ -172,6 +172,20 @@ it('records a private pending target before the first upload and resolves only a
   }
   expect((await execute(pending)).result.operations).toEqual([]);
 });
+it('keeps a document without its URL pending until the server confirms a withdrawn receipt', async () => {
+  await execute([markdown, ...explicit], disconnected());
+  const committed = { operationId, action: 'create-document', status: 'committed' };
+  const partial = await execute(status, async () =>
+    Response.json({ ...committed, receipt: { id: doc.id } }),
+  );
+  expect(partial.code).toBe(2);
+  expect((await execute(pending)).result.operations).toMatchObject([{ operationId }]);
+  const withdrawn = { ...committed, receiptAvailable: false };
+  const checked = await execute(status, async () => Response.json(withdrawn));
+  expect(checked.code).toBe(0);
+  expect(checked.result).toEqual(withdrawn);
+  expect((await execute(pending)).result.operations).toEqual([]);
+});
 it('auto-allocates one UUID before uploading, verifies the echo and removes only confirmed operations', async () => {
   const fetchImpl = vi
     .fn<typeof fetch>()

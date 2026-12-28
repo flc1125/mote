@@ -262,7 +262,7 @@ documents/{document-id}/
 
 成功返回 200。设置回执包含 `kind`、`id`、原始 `url`、`revision`、`state`、`expired`、`access`（`mode` 及 UTC `expiresAt` 或 null）和 `actions`。站点另含内容 `version`、`subdomain`（可为 null），绑定后附 `customUrl`。写入另含 `changed`，实际变更时修订号加一，无变化时不变。仅 `generate` 在成功响应中包含一次性 `generatedPassword`。MCP 不接受自选密码，回执剔除 `password` 动作。
 
-参数错误返回 400，未认证或无权返回 401 或 403。目标不存在、已删除或跨空间统一为 404 `TARGET_UNAVAILABLE`。409 可为 `REVISION_CONFLICT`、`SUBDOMAIN_UNAVAILABLE` 或 `STATE_CONFLICT`。服务端错误、断线或回执不符时按 `RESULT_UNKNOWN` 处理，只读核对后再决定是否继续。旧版服务未提供此路由时不能据此判断原链接已删除。
+参数错误返回 400，未认证或无权返回 401 或 403。目标不存在、已删除或跨空间统一为 404 `TARGET_UNAVAILABLE`。409 可为 `REVISION_CONFLICT`、`SUBDOMAIN_UNAVAILABLE` 或 `STATE_CONFLICT`。HTTP 状态与管理错误码必须匹配。例如，408 搭配 `TARGET_UNAVAILABLE` 不能证明目标不可用。客户端遇到这类矛盾、服务端错误、断线或回执不符时按 `RESULT_UNKNOWN` 处理，只读核对后再决定是否继续。旧版服务未提供此路由时不能据此判断原链接已删除。
 
 ## Site 草稿
 
@@ -321,6 +321,8 @@ documents/{document-id}/
 | `pending`   | 正在处理或待核实，可含 `retryAfterSeconds`                                                                                                                                                       |
 | `failed`    | 已确认未提交，含 `error.code`                                                                                                                                                                    |
 | `unknown`   | 编号未登记、不属于该身份和空间、已过查询期或缺少充分证据。仅含编号和状态                                                                                                                         |
+
+可用的文档回执必须同时包含 `id` 和该实例对应的完整 `url`。Site 上线回执中的原始地址与可选别名地址也必须属于当前实例。文档缺少地址或任一地址不符时，客户端保留待核对记录。已撤回的回执以 `receiptAvailable: false` 确认提交，不包含地址。
 
 查询从不返回 `generatedPassword`。创建时生成过密码的回执以 `generatedPasswordLost: true` 提醒调用方，原响应丢失时需本人单独重设。查询失败或状态未确认时不能自动换入口、改保护条件或重发。
 

@@ -149,6 +149,13 @@ describe('MCP server (protocol level)', () => {
     });
     expect(JSON.stringify(result.content)).not.toContain(generatedPassword);
     expect(fetchImpl).toHaveBeenCalledTimes(1);
+    fetchImpl.mockResolvedValueOnce(
+      Response.json({ error: { code: 'TARGET_UNAVAILABLE' } }, { status: 408 }),
+    );
+    const uncertain = await call({ allowPasswordInChat: true });
+    expect(uncertain.isError).toBe(true);
+    expect(JSON.stringify(uncertain.content)).toContain('RESULT_UNKNOWN');
+    expect(fetchImpl).toHaveBeenCalledTimes(2);
   });
 
   it('publish_markdown returns the URL in text and structured content', async () => {
@@ -576,6 +583,22 @@ it('shares operation recovery between local tools and fresh clients without repl
     operations: [{ operationId, action: 'create-document' }],
   });
   expect(prepareAuth).toHaveBeenCalledTimes(1);
+  fetchImpl.mockResolvedValueOnce(
+    Response.json({
+      operationId,
+      status: 'committed',
+      action: 'create-document',
+      receipt: { id: DOC_ID },
+    }),
+  );
+  const partial = await next.callTool({
+    name: 'get_publication_operation',
+    arguments: { operationId },
+  });
+  expect(partial.isError).toBe(true);
+  expect((await next.callTool(pending)).structuredContent).toMatchObject({
+    operations: [{ operationId, action: 'create-document' }],
+  });
   for (const state of [
     { status: 'unknown' },
     { status: 'pending', action: 'create-document' },
@@ -591,7 +614,7 @@ it('shares operation recovery between local tools and fresh clients without repl
     expect(checked.structuredContent).toEqual({ ...state, operationId });
   }
   expect((await next.callTool(pending)).structuredContent).toEqual({ operations: [] });
-  expect(fetchImpl).toHaveBeenCalledTimes(6);
+  expect(fetchImpl).toHaveBeenCalledTimes(7);
 });
 
 it('probes the instance before local publication and only uses the ordinary route when allowed', async () => {
