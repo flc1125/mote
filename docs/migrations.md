@@ -23,6 +23,7 @@ The base catalog uses 0001–0004. Back up D1 and rehearse restoration in isolat
 | [`0006_publication_access.sql`](../packages/storage/migrations/0006_publication_access.sql)     | [Passwords and expiration](deployment.md#publication-access) | Reader policies and sessions for documents and Sites                 |
 | [`0007_site_drafts.sql`](../packages/storage/migrations/0007_site_drafts.sql)                   | [Private Site drafts](deployment.md#private-site-drafts)     | Drafts, preview grants and a counter for changes to the live version |
 | [`0008_publication_requests.sql`](../packages/storage/migrations/0008_publication_requests.sql) | [Publication recovery](deployment.md#publication-recovery)   | Operation records, cleanup jobs and usage limits                     |
+| [`0009_pending_site_uploads.sql`](../packages/storage/migrations/0009_pending_site_uploads.sql) | [Publication recovery](deployment.md#publication-recovery)   | Partial index for pending Site uploads                               |
 
 [Owner management](deployment.md#owner-management) uses the schema through 0006. Keep each feature off until its Workers and access checks are ready. When pausing writes, retain the tables, reader checks and outstanding cleanup jobs.
 

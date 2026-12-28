@@ -13,7 +13,7 @@ import {
 import { advanceSiteChange, capabilityTombstone, type CatalogDatabase } from './catalog.js';
 import { mutatePublication } from './management.js';
 import type { PublicationActor } from './documents.js';
-import type { OperationLease } from './recovery.js';
+import { checkOperationWrite, LEASE, type OperationLease } from './recovery.js';
 import { bindOperation, commitOperation, committedOperation } from './recovery-transaction.js';
 
 export { deploymentRoot, readSnapshotManifest, type PreparedSiteFile } from './snapshots.js';
@@ -366,8 +366,13 @@ interface SiteChange {
   operation?: OperationLease;
 }
 
+// Without a public request ID, the audit itself is the lease. Start the
+// local clock before reserving so R2 puts stop no later than D1's deadline.
+export const uploadHeld = `created_at>strftime('%Y-%m-%dT%H:%M:%fZ','now','-${LEASE / 1000} seconds')`;
+
 export async function reserveChange(db: CatalogDatabase, change: SiteChange) {
   const { target, operationId, deploymentId, action } = change;
+  const lease = change.operation ?? { until: Date.now() + LEASE };
   const { actor, siteId, hostname, revision, current } = target;
   const insert = db
     .prepare(
@@ -408,7 +413,7 @@ export async function reserveChange(db: CatalogDatabase, change: SiteChange) {
         target.nextVersion,
       ),
     ]);
-    return write?.meta.changes === 1;
+    return write?.meta.changes === 1 ? lease : null;
   }
   const write = await insert.run().catch(async (error) => {
     // D1 may have reserved the upload even if the reply was lost. Only
@@ -422,17 +427,18 @@ export async function reserveChange(db: CatalogDatabase, change: SiteChange) {
       .run();
     throw error;
   });
-  return write.meta.changes === 1;
+  return write.meta.changes === 1 ? lease : null;
 }
 
 export async function failChange(db: CatalogDatabase, operationId: string) {
-  await db
+  const result = await db
     .prepare(
       `UPDATE operations SET result='failed',finished_at=?
-    WHERE operation_id=? AND result='pending'`,
+    WHERE operation_id=? AND result='pending' AND (action='rollback' OR ${uploadHeld})`,
     )
     .bind(new Date().toISOString(), operationId)
     .run();
+  return result.meta.changes === 1;
 }
 
 interface NewSnapshot {
@@ -460,6 +466,7 @@ async function deploymentWrites(
       .prepare(
         `UPDATE operations SET result='committed',finished_at=?
       WHERE operation_id=? AND result='pending' AND previous_version=? AND next_version=?
+      ${snapshot && !change.operation ? `AND ${uploadHeld}` : ''}
       AND EXISTS (SELECT 1 FROM publications p JOIN sites s ON s.site_id=p.public_id AND s.kind=p.kind
         WHERE p.id=operations.publication_id AND p.revision=operations.expected_revision
         AND p.state='active' AND p.layout='managed' AND p.space_id=?
@@ -579,11 +586,14 @@ export async function updateSite(
   const { siteId, hostname, nextVersion } = target;
   const deploymentId = generateSiteId();
   const change: SiteChange = { target, operationId, deploymentId, action: 'deploy', operation };
-  if (!(await reserveChange(db, change))) return null;
+  const lease = await reserveChange(db, change);
+  if (!lease) return null;
   try {
-    await writeSnapshot(bucket, { siteId, deploymentId }, files, undefined, operation);
+    await writeSnapshot(bucket, { siteId, deploymentId }, files, undefined, lease);
+    checkOperationWrite(lease);
   } catch (error) {
-    if (!operation) await failChange(db, operationId);
+    // Once the writer expires, maintenance owns the entire upload prefix.
+    if (!operation && Date.now() < lease.until) await failChange(db, operationId);
     throw error;
   }
   const switched = await switchDeployment(db, change, {

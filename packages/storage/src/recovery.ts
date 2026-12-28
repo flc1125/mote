@@ -30,7 +30,7 @@ export interface OperationLease {
 export class OperationReused extends Error {}
 export class OperationLimited extends Error {}
 
-const LEASE = 15 * 60_000;
+export const LEASE = 15 * 60_000;
 export const RETENTION = 30 * DAY;
 export const DRAIN = 15 * 60_000;
 
@@ -89,7 +89,7 @@ export async function reserveOperation(
 
 // Each upload checks its deadline before starting another R2 put. D1 also
 // fences reservations and commits against its own clock and current executor.
-export function checkOperationWrite(operation?: OperationLease) {
+export function checkOperationWrite(operation?: Pick<OperationLease, 'until'>) {
   if (operation && Date.now() >= operation.until) throw new Error('Publication lease expired');
 }
 
