@@ -283,7 +283,7 @@ mote site status --json
 
 `link` stores the local association only. Use a relative output directory without symlinks or parent traversal. Reserve `.` for a dedicated static root. Repeating a confirmed association returns `changed: false`. To replace a different association, verify the old target and explicitly run `mote site unlink --if-site "$SITE_ID" --json` first. This leaves the live site, custom name and access policy intact.
 
-- `unlinked` means there is no project record. `unverified` means this profile cannot confirm the record. After copying, moving or editing a project, verify the original receipt independently before explicitly linking it again.
+- `unlinked` means there is no project record. `unverified` means this profile cannot confirm the record. This includes older confirmations based on the path alone, copied or moved projects, a replacement directory at the same path and edited records. Verify the Site ID and instance against the original receipt before running `mote site link` again. A status check never renews a confirmation.
 - For `linked`, check `link.api`, `link.siteId` and `link.directory`. If `directoryExists` is false, rebuild the missing output. A saved association grants no permissions. An agent using it to recover a target must read current owner settings with `mote access show site "$SITE_ID" --json` before updating. If that read fails, stop automatic target selection.
 - **Only an explicit `mote ./dist --site "$SITE_ID" --json` updates the Site.** `mote ./dist` still creates another Site. Neither command saves or replaces the association. If publication succeeds but linking fails, keep the receipt and repair only the link.
 

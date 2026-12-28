@@ -278,7 +278,7 @@ mote site status --json
 
 `link` 只保存本地关联。产物目录相对项目根，不允许软链接或上级路径。仅专用静态目录用 `.`。重复关联同一目标返回 `changed: false`。要更换目标，先核实原 ID，再显式执行 `mote site unlink --if-site "$SITE_ID" --json`。解除本地关联不影响线上站点、别名和访问策略。
 
-- `unlinked` 表示没有记录。`unverified` 表示本机当前配置无法确认记录。复制、移动或手改项目后，需独立核实原回执再显式关联。
+- `unlinked` 表示没有记录。`unverified` 表示本机当前配置无法确认记录。旧版仅按路径确认的关联、复制或移动的项目、替换原路径的目录以及手改的记录都需要重新核实。请先用原发布回执核对站点 ID 和实例，再执行 `mote site link`。查询状态不会自动确认关联。
 - `linked` 时核对 `link.api`、`link.siteId` 与 `link.directory`。`directoryExists: false` 表示产物目录缺失，应先构建。关联不授予权限。Agent 自动找回目标后须通过 `mote access show site "$SITE_ID" --json` 核对线上设置。无法读取时停止自动选择。
 - **只有显式执行 `mote ./dist --site "$SITE_ID" --json` 才更新原站。** `mote ./dist` 仍会新建，两条命令都不会自动改写关联。若发布成功但保存关联失败，保留回执，只修复关联。
 
