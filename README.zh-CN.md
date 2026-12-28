@@ -162,7 +162,7 @@ Markdown 不支持上传 SVG 图片或直接嵌入 SVG。Mermaid 图表使用单
 - [迁移记录](docs/zh-CN/migrations.md) · [Changelog（英文）](CHANGELOG.md)
 - [贡献指南（英文）](CONTRIBUTING.md) · [漏洞报告政策](SECURITY.md#中文)
 
-> Cloudflare Workers Builds 随 `main` 部署生产 API 和 Viewer。Admin 与 Site 有[独立部署步骤](docs/zh-CN/deployment.md#逐个准备-worker)。GitHub Actions 负责 CI，稳定版本标签触发 CLI 和 GitHub Release 发布。
+> Cloudflare Workers Builds 随 `main` 自动部署生产环境，随 `develop` 自动部署测试环境。每个环境的 API、Viewer、Admin 和 Site [独立构建](docs/zh-CN/deployment.md#workers-builds-预期设置)。禁止从 `develop` 合并到 `main`。稳定版本标签触发 CLI 和 GitHub Release 发布。
 
 ## 📄 License
 
