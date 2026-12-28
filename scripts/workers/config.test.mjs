@@ -244,6 +244,7 @@ describe('Worker source configuration allowlist', () => {
     if (role === 'viewer') {
       expect(config.triggers).toBeUndefined();
       expect(config.vars).not.toHaveProperty('MOTE_PUBLICATION_RECOVERY');
+      expect(config.vars).not.toHaveProperty('MOTE_DOCUMENT_VERSIONS');
       expect(config.cache.enabled).toBe(false);
       expect(config.vars).not.toHaveProperty('MOTE_SITE_DRAFTS');
       expect(config.vars).not.toHaveProperty('MOTE_SITE_DOMAIN');
@@ -255,6 +256,8 @@ describe('Worker source configuration allowlist', () => {
       expect(storage.accessWrites).toBe(true);
       expect(storage.drafts).toBe('write');
       expect(storage.recovery).toBe('write');
+      expect(storage.documentVersions).toBe('read');
+      expect(config.vars.MOTE_DOCUMENT_VERSIONS).toBe('read');
       expect(config.vars.MOTE_PUBLICATION_RECOVERY).toBe('write');
       expect(config.triggers).toEqual({ crons: ['*/5 * * * *'] });
       expect(config.vars.MOTE_SITE_DRAFTS).toBe('write');
@@ -420,7 +423,14 @@ it('keeps owner management off unless the managed API explicitly enables it', ()
     const config = (role, management, extra = {}) =>
       expectedConfig(role, env, {
         ...base,
-        storage: { ...base.storage, drafts: 'off', recovery: 'off', management, ...extra },
+        storage: {
+          ...base.storage,
+          drafts: 'off',
+          recovery: 'off',
+          documentVersions: 'off',
+          management,
+          ...extra,
+        },
       }).vars;
     expect(config('api', 'off')).not.toHaveProperty('MOTE_MANAGEMENT_MODE');
     for (const mode of ['read', 'write']) {

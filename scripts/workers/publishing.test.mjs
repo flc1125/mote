@@ -59,6 +59,7 @@ it('keeps production Admin on its exact hostname alongside the Site wildcard', (
     MOTE_SITE_ALIASES: 'write',
     MOTE_SITE_DRAFTS: 'write',
     MOTE_PUBLICATION_RECOVERY: 'write',
+    MOTE_DOCUMENT_VERSIONS: 'read',
     MOTE_ACCESS_WRITES: 'enabled',
     MOTE_ACCESS_HOSTNAME: 'admin.mote.pub',
     MOTE_ACCESS_ISSUER: targets.issuer,
@@ -90,6 +91,7 @@ it('can prepare a read-only production Admin before enabling Site', () => {
   delete vars.MOTE_ACCESS_WRITES;
   delete vars.MOTE_SITE_DRAFTS;
   delete vars.MOTE_PUBLICATION_RECOVERY;
+  delete vars.MOTE_DOCUMENT_VERSIONS;
   expect(fallback).toEqual({
     admin: { ...admin, vars },
     site: null,
@@ -347,6 +349,11 @@ it('gates Markdown history and writes independently on API and Admin only', () =
     );
   }
   expect(plan().admin.vars).not.toHaveProperty('MOTE_DOCUMENT_VERSIONS');
+  for (const disabled of [{ management: 'off' }, { recovery: 'off' }]) {
+    expect(() =>
+      plan({}, { documentVersions: 'read', management: 'read', recovery: 'read', ...disabled }),
+    ).toThrow('Markdown versions require owner management and publication recovery');
+  }
   for (const recovery of ['read', 'off'])
     expect(() => plan({}, { documentVersions: 'write', recovery, management: 'write' })).toThrow();
   expect(() => plan({}, { documentVersions: 'unknown' })).toThrow();
