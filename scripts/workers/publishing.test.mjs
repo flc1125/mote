@@ -59,7 +59,7 @@ it('keeps production Admin on its exact hostname alongside the Site wildcard', (
     MOTE_SITE_ALIASES: 'write',
     MOTE_SITE_DRAFTS: 'write',
     MOTE_PUBLICATION_RECOVERY: 'write',
-    MOTE_DOCUMENT_VERSIONS: 'read',
+    MOTE_DOCUMENT_VERSIONS: 'write',
     MOTE_ACCESS_WRITES: 'enabled',
     MOTE_ACCESS_HOSTNAME: 'admin.mote.pub',
     MOTE_ACCESS_ISSUER: targets.issuer,
@@ -354,7 +354,17 @@ it('gates Markdown history and writes independently on API and Admin only', () =
       plan({}, { documentVersions: 'read', management: 'read', recovery: 'read', ...disabled }),
     ).toThrow('Markdown versions require owner management and publication recovery');
   }
-  for (const recovery of ['read', 'off'])
-    expect(() => plan({}, { documentVersions: 'write', recovery, management: 'write' })).toThrow();
+  for (const mode of ['read', 'off']) {
+    const message =
+      mode === 'read'
+        ? 'Markdown writes require writable management and recovery'
+        : 'Markdown versions require owner management and publication recovery';
+    expect(() =>
+      plan({}, { documentVersions: 'write', recovery: mode, management: 'write' }),
+    ).toThrow(message);
+    expect(() =>
+      plan({}, { documentVersions: 'write', recovery: 'write', management: mode }),
+    ).toThrow(message);
+  }
   expect(() => plan({}, { documentVersions: 'unknown' })).toThrow();
 });

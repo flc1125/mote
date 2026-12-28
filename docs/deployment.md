@@ -248,7 +248,7 @@ The [production domain cutover](migrations.md#production-domain-cutover) records
 
 ## Markdown versions
 
-Production enables owner-only history and Admin previews in `read` mode. Updates, rollbacks and deletion of individual versions remain disabled. `access-test` keeps document versions off. Apply D1 migrations separately from branch deployments and keep readers compatible throughout the rollout.
+Production uses `write` mode so owners can update Markdown at the same URL and roll back to earlier versions. Admin also lets owners preview versions privately and delete non-current versions. `access-test` keeps document versions off. Apply D1 migrations separately from branch deployments and keep readers compatible throughout the rollout.
 
 1. In a local copy, rehearse backup and restoration of the catalog and content. Apply all migrations in order through [0010](../packages/storage/migrations/0010_document_versions.sql) separately per managed instance. Verify existing request counts, pending leases, old URLs and access controls. No Markdown re-upload or full backfill is needed.
 2. Deploy compatible Viewer, API and Admin builds before enabling writes. Confirm both managed readers and cleanup use version-aware storage, Worker execution precedes caching, and scheduled recovery is active. Check the active SHA of all four Workers. Do not assume a deployment order.

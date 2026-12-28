@@ -256,8 +256,8 @@ describe('Worker source configuration allowlist', () => {
       expect(storage.accessWrites).toBe(true);
       expect(storage.drafts).toBe('write');
       expect(storage.recovery).toBe('write');
-      expect(storage.documentVersions).toBe('read');
-      expect(config.vars.MOTE_DOCUMENT_VERSIONS).toBe('read');
+      expect(storage.documentVersions).toBe('write');
+      expect(config.vars.MOTE_DOCUMENT_VERSIONS).toBe('write');
       expect(config.vars.MOTE_PUBLICATION_RECOVERY).toBe('write');
       expect(config.triggers).toEqual({ crons: ['*/5 * * * *'] });
       expect(config.vars.MOTE_SITE_DRAFTS).toBe('write');
