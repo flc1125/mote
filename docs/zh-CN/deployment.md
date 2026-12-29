@@ -152,6 +152,7 @@ node scripts/workers/prepare.mjs site production && pnpm --filter @mote/site exe
 1. 保持 `storage.shareLinks` 和 `MOTE_SHARE_LINKS` 未设置。先部署兼容的 API、Admin、Viewer 和 Site。备份 D1 并演练恢复后，在 0010 之后应用 `packages/storage/migrations/0011_share_links.sql`。确认三张新表为空，原有作品、密码、R2 文件和网址无须转换。
 2. 确认实例根域及所有正式 Site 主机都有可用的 HTTPS。`GET /s` 和 `POST /s` 应直达 Viewer，禁止重定向、缓存、Access 登录拦截和请求体日志。`POST /api/v1/management` 沿用本人保护。HTTPS 不完整时保持关闭。
 3. 在 `scripts/workers/targets.json` 为目标环境设置 `storage.shareLinks` 为 `"read"`。在 API 和 Viewer 对应环境的 Wrangler 变量中同步 `MOTE_SHARE_LINKS = "read"`。Viewer 还需设置 `MOTE_SITE_DOMAIN` 为实例主机名，并同步 API 的别名配置。Admin 和 Site 使用生成配置。核对两个读取端及本人的 `share-link-capabilities` 响应。此阶段支持查询和兑换，具备访问权限写入能力的本人仍可撤销链接。
+   用全新浏览器会话访问带虚构片段的 `/s`，检查经过 CDN 的响应和网络请求。确认 `Cache-Control: no-store, no-transform` 生效，页面只运行由 SHA-256 哈希授权的单个内联脚本，没有统计或检测脚本，并在提交表单前清除片段。检查不通过时保持签发关闭。
 4. 确认四个构建都生效后，再把上述三处模式切至 `"write"`。签发要求托管存储、本人管理写入、访问权限写入和发布结果追踪写入均已启用。用获准样本验证受保护创建、别名切换、重新生成、密码与链接会话隔离、到期和撤回。日志和截图不得包含凭据。
 
 回退时先退至 `"read"`，保留撤销能力。若需恢复旧版策略写入方，先撤销已有链接并确认旧授权和在途交接均失效，再关闭兑换。保留数据表和托管读取校验。
