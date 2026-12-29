@@ -145,7 +145,9 @@ node scripts/workers/prepare.mjs site production && pnpm --filter @mote/site exe
 
 ## 一键访问链接
 
-默认关闭签发和兑换。四个 Worker 使用同一环境的 D1，分阶段开启。
+生产环境采用 `read` 模式，读者可兑换已有链接，本人可查询状态和撤销链接。生成和重新生成仍关闭。`access-test` 保持关闭。
+
+新环境分阶段启用时，四个 Worker 使用同一环境的 D1。
 
 1. 保持 `storage.shareLinks` 和 `MOTE_SHARE_LINKS` 未设置。先部署兼容的 API、Admin、Viewer 和 Site。备份 D1 并演练恢复后，在 0010 之后应用 `packages/storage/migrations/0011_share_links.sql`。确认三张新表为空，原有作品、密码、R2 文件和网址无须转换。
 2. 确认实例根域及所有正式 Site 主机都有可用的 HTTPS。`GET /s` 和 `POST /s` 应直达 Viewer，禁止重定向、缓存、Access 登录拦截和请求体日志。`POST /api/v1/management` 沿用本人保护。HTTPS 不完整时保持关闭。

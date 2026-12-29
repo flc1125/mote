@@ -25,6 +25,7 @@ MOTE_MANAGEMENT_MODE = "write"
 MOTE_SITE_DRAFTS = "write"
 MOTE_PUBLICATION_RECOVERY = "write"
 MOTE_DOCUMENT_VERSIONS = "write"
+MOTE_SHARE_LINKS = "read"
 VIEWER_BASE_URL = "https://mote.pub"
 MOTE_AUTH_MODE = "cloudflare-access"
 # Production Access application; these identifiers are not credentials.

@@ -36,6 +36,7 @@ it('keeps production Admin on its exact hostname alongside the Site wildcard', (
   expect(site.vars).toEqual({
     MOTE_STORAGE_MODE: 'managed',
     MOTE_SITE_DOMAIN: 'mote.pub',
+    MOTE_SHARE_LINKS: 'read',
     MOTE_SITE_ALIASES: 'write',
     MOTE_SITE_DRAFTS: 'write',
     MOTE_SITE_DRAFTS_EPOCH: expect.stringMatching(/^\d{13}$/),
@@ -56,6 +57,7 @@ it('keeps production Admin on its exact hostname alongside the Site wildcard', (
   expect(admin.vars).toEqual({
     MOTE_STORAGE_MODE: 'managed',
     MOTE_SITE_DOMAIN: 'mote.pub',
+    MOTE_SHARE_LINKS: 'read',
     MOTE_SITE_ALIASES: 'write',
     MOTE_SITE_DRAFTS: 'write',
     MOTE_PUBLICATION_RECOVERY: 'write',
@@ -84,6 +86,7 @@ it('can prepare a read-only production Admin before enabling Site', () => {
       aliases: 'off',
       accessWrites: false,
       drafts: 'off',
+      shareLinks: 'off',
     },
   );
   const vars = { ...admin.vars, MOTE_STORAGE_MODE: 'migrating' };
@@ -92,6 +95,7 @@ it('can prepare a read-only production Admin before enabling Site', () => {
   delete vars.MOTE_SITE_DRAFTS;
   delete vars.MOTE_PUBLICATION_RECOVERY;
   delete vars.MOTE_DOCUMENT_VERSIONS;
+  delete vars.MOTE_SHARE_LINKS;
   expect(fallback).toEqual({
     admin: { ...admin, vars },
     site: null,
