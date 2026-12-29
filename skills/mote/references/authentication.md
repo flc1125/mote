@@ -2,10 +2,11 @@
 
 ## 先检查能力
 
-- CLI 先用 `mote --version`、`mote --help` 核对版本和命令。0.9.0 起支持 Site 和本地 MCP，0.9.1 起支持创建时指定别名、密码与有效期。0.10.0 起支持离线检查、项目关联、已有链接管理、私有草稿和发布结果恢复。按需查 `mote site --help`、`mote access --help` 和 `mote operation --help`。
+- CLI 先用 `mote --version`、`mote --help` 核对版本和命令。0.9.0 起支持 Site 和本地 MCP，0.9.1 起支持创建时指定别名、密码与有效期。0.10.0 起支持 Site 离线检查与项目关联、已有链接管理、私有草稿和发布结果恢复。0.11.0 起支持 Markdown 关联、历史查询、同址更新和回滚。按需查 `mote doc --help`、`mote site --help`、`mote access --help` 和 `mote operation --help`。
 - 更新 Skill 不会升级客户端。旧版缺少命令时，全局安装的用户可用 `npm install -g mote-cli@latest` 升级。沿用原实例和账号，核对所需能力后再继续。仅更新客户端不会让旧的未追踪上传获得操作编号。
 - 已连接 MCP 时用 `tools/list` 查看实际工具和输入字段。本地 MCP 的启动命令为 `mote`，参数为 `["mcp"]`。`mote mcp` 等待 stdio 请求，不能拿来直接上传。升级后重启本地 MCP 并刷新工具列表。
 - 远程 MCP 接收 Markdown 或 HTML 文本，不读本地路径。只有实例支持 Site 时才会提供 `publish_html`。本地 MCP 注册了工具也不代表目标实例已启用或身份有权使用。
+- 版本管理要求本人 OAuth。先确认 `list_document_versions` 可用。只有列表中的 `actions` 允许对应操作、工具声明所需字段且支持 `get_publication_operation` 时才用 MCP 更新或回滚。只读实例能查历史，不能据此认定可以写入。
 - 旧版仍可发普通 Markdown。缺少必需能力时，在尚未提交且身份与实例一致的前提下，选具备相应能力的入口或说明如何升级。管理已有链接需要本人 OAuth、实例授权和对应管理工具，缺失时使用 Admin。
 
 ## 登录边界

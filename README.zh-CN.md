@@ -9,7 +9,7 @@
 
 <p align="center">
   <strong>Files in, URL out.</strong><br>
-  发布一份 Markdown 快照，或在同一网址持续更新静态站点。
+  发布 Markdown 或静态站点，在原网址持续更新。
 </p>
 
 <p align="center">
@@ -65,6 +65,16 @@ https://mote.pub/7Vk3mQ9x2NFaP4Ls
 <sub>在线示例 → [包含图片、表格与代码的项目周报](https://mote.pub/MxNfTmvTNxMnrbkU) · [Markdown 源文件](docs/examples/weekly-report.md)</sub>
 
 打开返回的 URL 即可阅读页面。上方 URL 仅展示输出格式，普通发布 Markdown 会生成新 ID。
+
+要继续使用刚分享的地址，请在已启用 [Markdown 版本管理](docs/zh-CN/cli.md#markdown-版本管理)的实例上使用 `mote-cli` 0.11.0 或更新版本，通过本人 OAuth 登录。从自己的回执或后台核对文档 ID，赋给 `DOC_ID`。
+
+```sh
+mote doc link hello.md "$DOC_ID"  # 在本地关联已有文档
+mote doc versions hello.md        # 核对当前版本
+mote hello.md --update            # 修改文件后，替换原链接的正文和图片
+```
+
+新文件可用 `mote report.md --link` 一次完成发布和关联。请勿将 `.mote/documents.json` 提交到 Git。
 
 需要选择实例或了解登录步骤？见[首次发布教程](docs/zh-CN/quick-start.md)。自有 Access 实例使用 `mote login --api https://mote.example.com --auth-mode oauth` 登录；实例选择和其他鉴权模式见[鉴权指南](docs/zh-CN/authentication.md)。
 

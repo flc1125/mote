@@ -1,6 +1,6 @@
 # Mote Skill
 
-The `mote` skill helps an agent check a static build, publish Markdown or HTML, update a Site at its existing URL and manage a link's sharing settings. It uses the CLI or MCP tools configured for your instance.
+The `mote` skill helps an agent publish Markdown and static sites, update them at the same URL and manage sharing settings. It uses the CLI or MCP tools configured for your instance.
 
 Skills are installable via the [skills](https://github.com/vercel-labs/skills) ecosystem CLI.
 
@@ -38,7 +38,7 @@ after changing it. The existing brand check also verifies the skill's icon copie
 
 Installing the skill gives the agent instructions. Choose an available publishing tool for the content you want to share.
 
-Use `mote-cli` 0.10.0 or later for offline Site checks, project links, owner management, private drafts and recovery. Remote MCP can also provide management, drafts and recovery when the instance and account allow them. Updating the Skill leaves the CLI and MCP servers unchanged.
+Use `mote-cli` 0.11.0 or later for Markdown file associations, history, updates and rollback. Version 0.10.0 introduced offline Site checks, Site project links, owner management, private drafts and recovery. Updating the Skill leaves the CLI and MCP servers unchanged.
 
 Check `mote --version`, `mote site --help` and `mote operation --help`. For MCP, inspect the tool and its input fields with `tools/list`. Drafts and tracking also require support on the instance. See [publication recovery](mcp.md#publication-recovery) for project filters and missing records.
 
@@ -57,6 +57,14 @@ Ask “Check `dist` locally and show me the preview before publishing.” The ag
 The agent checks `mote site --help` or the local MCP tool list. When available, it runs `mote site check` or `check_site_files` against the exact upload, even for a single HTML file. A failed or interrupted check stops the upload. With older clients the agent can inspect a build manually and tell you what it verified.
 
 For example, if `index.html` references `site.css`, `app.js` and `/help/`, a folder with just the HTML and CSS can still be packaged. The [Site guide](../skills/mote/references/sites.md) tells the agent to flag the missing script and `help/index.html` before uploading. This review covers the files the agent inspected. Runtime requests and interactions need separate checks.
+
+## Update a Markdown document
+
+Ask “Publish `report.md` and remember it for future updates.” For an existing document, ask “Link `report.md` to the document in this receipt without uploading anything.” The agent keeps the mapping in `.mote/documents.json`. Keep this file private.
+
+Later, ask “Show me the versions of `report.md`.” This only reads history. To replace the document, ask “Update the same link with the edited report and its images.” The agent verifies the instance, document ID, revision and permitted actions before uploading. If the association is missing or unverified, it needs an independently verified ID.
+
+To restore an earlier snapshot, ask “Roll back the published report to version 2.” The agent checks the selected version and preserves the link's current access settings. Local files stay unchanged. Previewing or deleting individual versions requires Admin. See the [CLI commands](cli.md#markdown-versions) and [MCP tools](mcp.md#markdown-versions).
 
 ## Reuse a Site across conversations
 

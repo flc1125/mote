@@ -3,6 +3,8 @@
 Mote offers remote and local MCP integrations. Both publish Markdown. Site-enabled instances can also accept standalone HTML.
 Local MCP reuses the CLI publishing pipeline. Remote MCP reuses the API Worker's validation and storage pipeline.
 
+For [Markdown updates and rollback](#markdown-versions), use `mote-cli` 0.11.0 or later locally. Remote MCP follows the deployed API. Check `tools/list` with owner OAuth on the target instance.
+
 |          | Remote MCP                                            | Local MCP (stdio)                                            |
 | -------- | ----------------------------------------------------- | ------------------------------------------------------------ |
 | Endpoint | `POST https://mote.pub/api/mcp`                       | `mote mcp` process (stdio)                                   |
@@ -94,7 +96,7 @@ Verify the deployment ID and `status: "live"` before giving readers the returned
 
 ## Publication recovery
 
-On [enabled instances](deployment.md#publication-recovery), use `tools/list` to verify that the chosen write tool accepts `operationId` and that `get_publication_operation` is available. This covers publishing Markdown and HTML, updating a Site, saving a draft and promoting it, including supported file and protected creation tools. Local tool registration alone does not prove that a server supports tracking.
+On [enabled instances](deployment.md#publication-recovery), use `tools/list` to verify that the chosen write tool accepts `operationId` and that `get_publication_operation` is available. Tracking covers new publications, Markdown and Site updates, Markdown rollback, draft saves and promotions. Local tool registration alone does not prove that a server supports tracking.
 
 1. Generate a fresh lowercase UUID v4 or call `new_publication_operation_id` with `{}`. The latter only generates an ID. Save it in private task state before the write, especially on remote MCP.
 2. Supply it in `params.arguments.operationId`. Leave the JSON-RPC request ID and progress token separate. A successful tracked write echoes the ID. Never send the same write twice.
@@ -107,7 +109,7 @@ On [enabled instances](deployment.md#publication-recovery), use `tools/list` to 
 }
 ```
 
-Read `structuredContent.status` even when the tool succeeds. [Interpret the result](cli.md#recover-a-publication) before continuing. A committed draft save does not authorize promotion. Generated passwords cannot be recovered. Treat `unknown`, query failures and mismatched receipts as unresolved. A remote call without an ID uses the original untracked protocol.
+Read `structuredContent.status` even when the tool succeeds. [Interpret the result](cli.md#recover-a-publication) before continuing. A committed draft save does not authorize promotion. Generated passwords cannot be recovered. Treat `unknown`, query failures and mismatched receipts as unresolved. Markdown updates and rollbacks require an operation ID on both servers. Other remote publications can omit it and remain untracked.
 
 Local MCP shares the CLI's pending records. For ordinary writes, omit `operationId` to let the client track automatically when supported. If the instance explicitly reports recovery is off, the client can publish without tracking. An explicit ID requires tracking. A read-only response or failed capability check stops the write.
 
@@ -178,14 +180,16 @@ OAuth authorization sessions belong to Access, not the MCP Worker.
 
 ### Tool: `publish_markdown`
 
-| Parameter     | Type   | Required | Description                                                   |
-| ------------- | ------ | -------- | ------------------------------------------------------------- |
-| `markdown`    | string | ✅       | Markdown content (≤ 2 MiB of UTF-8 bytes; remote images only) |
-| `name`        | string | no       | Logical file name (default `document.md`)                     |
-| `operationId` | string | no       | Require [tracking](#publication-recovery) when advertised     |
-| `projectRoot` | string | no       | Local MCP only, absolute root for pending records             |
+| Parameter     | Type    | Required | Description                                                    |
+| ------------- | ------- | -------- | -------------------------------------------------------------- |
+| `markdown`    | string  | ✅       | Markdown content (≤ 2 MiB of UTF-8 bytes; remote images only)  |
+| `name`        | string  | no       | Logical file name (default `document.md`)                      |
+| `documentId`  | string  | update   | Verified target ID from [document history](#markdown-versions) |
+| `revision`    | integer | update   | Reviewed revision of the target document                       |
+| `operationId` | string  | update   | Fresh UUID v4. Also supply it to track a remote creation       |
+| `projectRoot` | string  | no       | Local MCP only, absolute root for pending records              |
 
-Returns `{ id, url }` plus `operationId` for a tracked publication.
+Creation returns `{ id, url }` plus `operationId` for a tracked publication. An update also returns `previousVersion`, `version`, `revision` and `access`.
 
 ### Codex
 
@@ -278,14 +282,16 @@ For unattended publishing, explicitly select `service` and inject the three serv
 
 ### Tool: `publish_markdown_file`
 
-| Parameter     | Type    | Required | Description                                               |
-| ------------- | ------- | -------- | --------------------------------------------------------- |
-| `path`        | string  | ✅       | Path to a local Markdown file                             |
-| `noAssets`    | boolean | no       | Publish without uploading local images (default `false`)  |
-| `operationId` | string  | no       | Require [tracking](#publication-recovery) when advertised |
-| `projectRoot` | string  | no       | Absolute local root for pending records                   |
+| Parameter     | Type    | Required | Description                                                    |
+| ------------- | ------- | -------- | -------------------------------------------------------------- |
+| `path`        | string  | ✅       | Path to a local Markdown file                                  |
+| `noAssets`    | boolean | no       | Skip local image uploads on creation only (default `false`)    |
+| `documentId`  | string  | update   | Verified target ID from [document history](#markdown-versions) |
+| `revision`    | integer | update   | Reviewed revision of the target document                       |
+| `operationId` | string  | update   | Fresh UUID v4. Local creation can assign one automatically     |
+| `projectRoot` | string  | no       | Absolute local root for pending records                        |
 
-Returns `{ id, url, markdownBytes, assetCount, totalBytes }` plus `operationId` for a tracked publication.
+Returns `{ id, url, markdownBytes, assetCount, totalBytes }` plus `operationId` for a tracked publication. Updates also return `previousVersion`, `version`, `revision` and `access`.
 
 ## Troubleshooting
 
@@ -299,7 +305,7 @@ Returns `{ id, url, markdownBytes, assetCount, totalBytes }` plus `operationId` 
 
 ## Markdown versions
 
-Check `tools/list` on the chosen endpoint. Use these operations only for an explicit owner request to update or restore an existing document. The default publication tools still create separate documents when no target is given.
+Use `list_document_versions` to review a document without changing it. Only update or roll back on the owner's explicit request. Require `update-document` or `rollback-document` in the returned `actions` for the chosen write. Passing no target to a publication tool creates a separate document, even for a linked file.
 
 | Tool                                                  | Arguments and result                                                                                                                                                                |
 | ----------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |

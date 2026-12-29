@@ -10,7 +10,7 @@ npm install -g mote-cli
 
 Requires Node.js 20.19.0 or newer.
 
-Version 0.10.0 adds offline Site checks, project links, owner management, private drafts and publication recovery. Run `mote --version` after upgrading. Restart any local `mote mcp` process and refresh its tool list.
+Version 0.11.0 adds [Markdown updates and rollback](#update-markdown-at-the-same-url) to the CLI and bundled MCP server. Run `mote --version` and `mote doc --help` after upgrading. Restart `mote mcp` and refresh its tool list.
 
 ## Usage
 
@@ -41,7 +41,19 @@ https://mote.example.com/7Vk3mQ9x2NFaP4Ls
 
 Local images referenced by Markdown or supported HTML are uploaded automatically (deduplicated, opaque URLs). In a terminal, publishing shows scanning progress and a content summary on stderr before uploading. Use `--verbose` to include progress in redirected logs, `--json` for machine-readable output without progress, `--no-assets` to skip local-image uploads while retaining their references, and `--help` for everything else.
 
-Ordinary Markdown publishing creates a new URL. Each version keeps an immutable copy of the document and its uploaded images. On a version-enabled instance, use `mote report.md --link` once and `mote report.md --update` for later revisions. Run `mote doc --help` for history, rollback and linking existing documents. Never repeat an uncertain write. By default, anyone with the URL can read the document while it is active.
+Ordinary Markdown publishing creates a new URL, even when a file is linked. By default, anyone with the URL can read the active document.
+
+## Update Markdown at the same URL
+
+Sign in with owner OAuth on a [version-enabled instance](https://github.com/flc1125/mote/blob/v0.11.0/docs/cli.md#markdown-versions). For a new report, run `mote report.md --link` once. For an existing document, verify its ID in Admin or the original receipt and run `mote doc link report.md "$DOC_ID"`. Keep the project's `.mote/documents.json` private.
+
+```sh
+mote doc status report.md
+mote doc versions report.md
+mote report.md --update
+```
+
+Each update replaces the entire document and its uploaded images. To restore a reviewed version, run `mote doc rollback report.md --version 1` with the desired number. The URL, password and deadline stay in place. Rollback leaves your local file unchanged. If the response is lost, check the original operation before doing anything else.
 
 ## Passwords and expiration
 
@@ -108,6 +120,8 @@ Writes ask for confirmation. Scripts must pass `--if-revision <n> --yes` using t
 ## Local MCP
 
 Run `mote login` in a terminal, then configure your MCP client to launch the installed command over stdio. The server shares the CLI login and can publish Markdown, HTML and local directories.
+
+For [Markdown updates](https://github.com/flc1125/mote/blob/v0.11.0/docs/mcp.md#markdown-versions), read `list_document_versions` first. Supply `documentId`, the reviewed `revision` and a fresh `operationId` to `publish_markdown_file` for a local file or `publish_markdown` for text. Use `rollback_document` to restore a selected version.
 
 For a new protected share, use the matching [`_with_access` tool](https://github.com/flc1125/mote/blob/main/docs/mcp.md#protected-creation). Choose `passwordMode: "pending"` to keep the password out of chat. To update a Site, use its regular tool with `siteId`.
 
