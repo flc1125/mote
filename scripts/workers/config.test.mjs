@@ -234,6 +234,10 @@ describe('Worker source configuration allowlist', () => {
     const { storage } = targetFor('production');
     expect(config.compatibility_flags).toContain('nodejs_compat');
     expect(storage.spaceId).toBe('mote-production');
+    expect(storage.shareLinks).toBe('read');
+    expect(config.vars.MOTE_SHARE_LINKS).toBe('read');
+    expect(config.vars.MOTE_SITE_DOMAIN).toBe('mote.pub');
+    expect(config.vars.MOTE_SITE_ALIASES).toBe('write');
     expect(storage.databaseId).not.toBe(targetFor('access-test').storage.databaseId);
     expect(config.vars.MOTE_STORAGE_MODE).toBe('managed');
     expect(config.vars).not.toHaveProperty('MOTE_SITE_DRAFTS_EPOCH');
@@ -247,8 +251,6 @@ describe('Worker source configuration allowlist', () => {
       expect(config.vars).not.toHaveProperty('MOTE_DOCUMENT_VERSIONS');
       expect(config.cache.enabled).toBe(false);
       expect(config.vars).not.toHaveProperty('MOTE_SITE_DRAFTS');
-      expect(config.vars).not.toHaveProperty('MOTE_SITE_DOMAIN');
-      expect(config.vars).not.toHaveProperty('MOTE_SITE_ALIASES');
       expect(config.vars).not.toHaveProperty('MOTE_ACCESS_WRITES');
     } else {
       expect(storage.sites).toBe(true);
@@ -262,8 +264,6 @@ describe('Worker source configuration allowlist', () => {
       expect(config.triggers).toEqual({ crons: ['*/5 * * * *'] });
       expect(config.vars.MOTE_SITE_DRAFTS).toBe('write');
       expect(config.vars.MOTE_ACCESS_WRITES).toBe('enabled');
-      expect(config.vars.MOTE_SITE_ALIASES).toBe('write');
-      expect(config.vars.MOTE_SITE_DOMAIN).toBe('mote.pub');
     }
   });
 
@@ -271,6 +271,7 @@ describe('Worker source configuration allowlist', () => {
     'keeps %s on the managed test catalog with only its canonical route',
     (role) => {
       const config = sourceConfig(role).env['access-test'];
+      expect(config.vars).not.toHaveProperty('MOTE_SHARE_LINKS');
       const suffix = role === 'api' ? '/api/*' : '/*';
       expect(config.routes).toEqual([{ pattern: 'test.mote.pub' + suffix, zone_name: 'mote.pub' }]);
       expect(config.vars.MOTE_STORAGE_MODE).toBe('managed');
@@ -428,6 +429,7 @@ it('keeps owner management off unless the managed API explicitly enables it', ()
           drafts: 'off',
           recovery: 'off',
           documentVersions: 'off',
+          shareLinks: 'off',
           management,
           ...extra,
         },

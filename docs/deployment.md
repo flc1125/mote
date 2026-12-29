@@ -145,7 +145,9 @@ To pause writes, switch both settings back to `"read"`. To disable management, o
 
 ## One-click links
 
-Issuance and redemption are off by default. Use the same environment and D1 database for all four Workers. Deploy in this order.
+Production uses `read` for one-click links. Readers can redeem existing links and the owner can check status and revoke links. Creation and rotation remain disabled. `access-test` keeps the feature off.
+
+For a new rollout, use the same environment and D1 database for all four Workers. Deploy in this order.
 
 1. Keep `storage.shareLinks` and `MOTE_SHARE_LINKS` unset. Deploy compatible API, Admin, Viewer and Site builds. Back up D1, rehearse restoration and apply `packages/storage/migrations/0011_share_links.sql` after 0010. Verify that the three new tables are empty. Existing publications, passwords, R2 objects and URLs need no conversion.
 2. Verify HTTPS at the instance root and on every live Site host. Confirm that `GET /s` and `POST /s` reach Viewer without redirects, caching, Access login or request body logging. Keep the existing owner protection on `POST /api/v1/management`. Leave the feature off where HTTPS is incomplete.
