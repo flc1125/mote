@@ -36,7 +36,7 @@ it('keeps production Admin on its exact hostname alongside the Site wildcard', (
   expect(site.vars).toEqual({
     MOTE_STORAGE_MODE: 'managed',
     MOTE_SITE_DOMAIN: 'mote.pub',
-    MOTE_SHARE_LINKS: 'read',
+    MOTE_SHARE_LINKS: 'write',
     MOTE_SITE_ALIASES: 'write',
     MOTE_SITE_DRAFTS: 'write',
     MOTE_SITE_DRAFTS_EPOCH: expect.stringMatching(/^\d{13}$/),
@@ -57,7 +57,7 @@ it('keeps production Admin on its exact hostname alongside the Site wildcard', (
   expect(admin.vars).toEqual({
     MOTE_STORAGE_MODE: 'managed',
     MOTE_SITE_DOMAIN: 'mote.pub',
-    MOTE_SHARE_LINKS: 'read',
+    MOTE_SHARE_LINKS: 'write',
     MOTE_SITE_ALIASES: 'write',
     MOTE_SITE_DRAFTS: 'write',
     MOTE_PUBLICATION_RECOVERY: 'write',
@@ -117,7 +117,9 @@ it('keeps disabled production Workers out of the deployment plan', () => {
     drafts: 'off',
   };
   expect(() => publishingPlan('production', off, storage)).toThrow(/access requires managed Admin/);
-  expect(publishingPlan('production', off, { ...storage, accessWrites: false })).toEqual({
+  const noWrites = { ...storage, accessWrites: false, shareLinks: 'write' };
+  expect(() => publishingPlan('production', off, noWrites)).toThrow(/Issuing links requires/);
+  expect(publishingPlan('production', off, { ...noWrites, shareLinks: 'off' })).toEqual({
     admin: null,
     site: null,
   });

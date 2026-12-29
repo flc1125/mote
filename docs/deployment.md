@@ -145,7 +145,7 @@ To pause writes, switch both settings back to `"read"`. To disable management, o
 
 ## One-click links
 
-Production uses `read` for one-click links. Readers can redeem existing links and the owner can check status and revoke links. Creation and rotation remain disabled. `access-test` keeps the feature off.
+Production uses `write` for one-click links. The owner can issue, rotate, check and revoke links for password-protected Markdown documents and Sites. A tracked publish request for a new document or Site issues a link only when the owner explicitly requests one. Existing publications keep their current access settings. `access-test` keeps the feature off.
 
 For a new rollout, use the same environment and D1 database for all four Workers. Deploy in this order.
 

@@ -234,8 +234,8 @@ describe('Worker source configuration allowlist', () => {
     const { storage } = targetFor('production');
     expect(config.compatibility_flags).toContain('nodejs_compat');
     expect(storage.spaceId).toBe('mote-production');
-    expect(storage.shareLinks).toBe('read');
-    expect(config.vars.MOTE_SHARE_LINKS).toBe('read');
+    expect(storage.shareLinks).toBe('write');
+    expect(config.vars.MOTE_SHARE_LINKS).toBe('write');
     expect(config.vars.MOTE_SITE_DOMAIN).toBe('mote.pub');
     expect(config.vars.MOTE_SITE_ALIASES).toBe('write');
     expect(storage.databaseId).not.toBe(targetFor('access-test').storage.databaseId);
