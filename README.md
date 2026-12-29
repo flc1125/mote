@@ -9,7 +9,7 @@
 
 <p align="center">
   <strong>Files in, URL out.</strong><br>
-  Publish a Markdown snapshot or update a static site at the same URL.
+  Publish Markdown and static sites, then update them at the same URL.
 </p>
 
 <p align="center">
@@ -64,7 +64,17 @@ https://mote.pub/7Vk3mQ9x2NFaP4Ls
 
 <sub>Live sample → [a project update with images, tables, and code](https://mote.pub/MxNfTmvTNxMnrbkU) · [Markdown source](docs/examples/weekly-report.md)</sub>
 
-Open the returned URL to read your page. The example shows the output format. Each Markdown upload gets a new ID.
+Open the returned URL to read your page. Repeating `mote hello.md` creates a new URL.
+
+To keep the address you just shared, use [Markdown versions](docs/cli.md#markdown-versions) with `mote-cli` 0.11.0 or later and owner OAuth on an enabled instance. Set `DOC_ID` to the ID from your own receipt or Admin.
+
+```sh
+mote doc link hello.md "$DOC_ID"  # Remember the existing document locally
+mote doc versions hello.md        # Review the current version
+mote hello.md --update            # After editing, replace the document and its images
+```
+
+For a new file, `mote report.md --link` publishes and links it in one step. Keep `.mote/documents.json` out of Git.
 
 Need an instance or help signing in? Follow [Publish your first document](docs/quick-start.md). For your own Access-enabled instance, log in with `mote login --api https://mote.example.com --auth-mode oauth`. Instance selection and other authentication modes are covered in [authentication](docs/authentication.md).
 

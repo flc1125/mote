@@ -89,6 +89,11 @@ export async function verifyMcpCommand(command, cwd, version) {
           tool.name === 'link_document' ? 'documentId' : 'ifDocumentId',
         ])
           assert.ok(tool.inputSchema.required?.includes(key));
+      } else if (tool.name === 'rollback_document') {
+        for (const key of ['documentId', 'version', 'revision', 'operationId'])
+          assert.ok(tool.inputSchema.required?.includes(key), key);
+        for (const key of ['previousVersion', 'version', 'revision', 'operationId', 'access'])
+          assert.ok(tool.outputSchema.required?.includes(key), key);
       } else if (['link_site', 'unlink_site'].includes(tool.name)) {
         assert.equal(tool.annotations?.openWorldHint, false);
         assert.ok(tool.inputSchema.required?.includes('projectRoot'));
@@ -126,6 +131,8 @@ export async function verifyMcpCommand(command, cwd, version) {
     )) {
       assert.equal(tool.inputSchema.properties.documentId.type, 'string');
       assert.equal(tool.inputSchema.properties.revision.type, 'integer');
+      for (const key of ['documentId', 'revision', 'operationId'])
+        assert.ok(!tool.inputSchema.required?.includes(key), tool.name);
       assert.equal(tool.outputSchema.properties.version.type, 'integer');
     }
     const pending = await client.callTool({
@@ -157,6 +164,7 @@ export async function verifyMcpCommand(command, cwd, version) {
     for (const tool of tools.filter((tool) => tool.name.endsWith('_with_access'))) {
       assert.ok(tool.inputSchema.required?.includes('access'), tool.name);
       assert.equal(tool.inputSchema.properties?.siteId, undefined, tool.name);
+      assert.equal(tool.inputSchema.properties?.documentId, undefined, tool.name);
       assert.ok(tool.outputSchema?.required?.includes('access'), tool.name);
     }
   } finally {
