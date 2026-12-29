@@ -145,7 +145,7 @@ node scripts/workers/prepare.mjs site production && pnpm --filter @mote/site exe
 
 ## 一键访问链接
 
-生产环境采用 `read` 模式，读者可兑换已有链接，本人可查询状态和撤销链接。生成和重新生成仍关闭。`access-test` 保持关闭。
+生产环境采用 `write` 模式，本人可为受密码保护的 Markdown 文档和 Site 生成或重新生成一键访问链接，也可查询状态和撤销链接。新建作品时，只有通过受追踪的发布入口显式请求，才会随发布签发链接。已有作品的访问设置保持不变。`access-test` 保持关闭。
 
 新环境分阶段启用时，四个 Worker 使用同一环境的 D1。
 
