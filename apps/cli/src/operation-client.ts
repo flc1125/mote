@@ -14,6 +14,7 @@ import {
   operationPath,
   operationStatusSchema,
   receiptShape,
+  requestShareLinkCapabilities,
   type OperationAction,
   type OperationStatus,
   type OperationReceipt,
@@ -184,6 +185,21 @@ function matches(record: PendingRecord, receipt: OperationReceipt) {
 /** @internal Prepare after validation, immediately before the single authorized write. */
 export async function beginOperation(options: PublishClientOptions, input: Target) {
   const tracking = options.recovery;
+  if (options.access?.shareLink) {
+    if (
+      !tracking ||
+      options.authMode !== 'oauth' ||
+      !options.headers ||
+      (input.action !== 'create-document' && input.action !== 'create-site')
+    )
+      throw new CliError('One-click share links require a tracked creation with owner OAuth.');
+    const capability = await requestShareLinkCapabilities(options);
+    const kind = input.action === 'create-document' ? 'document' : 'site';
+    if (capability.mode !== 'write' || !capability.create.includes(kind))
+      throw new CliError(
+        'One-click share links are unavailable for this publication. No upload attempted.',
+      );
+  }
   if (!tracking) return;
   if (
     tracking.operationId !== undefined &&
@@ -195,7 +211,7 @@ export async function beginOperation(options: PublishClientOptions, input: Targe
     await post(options, undefined, versions),
   );
   if (!probe.success) throw unavailable();
-  if (probe.data.mode === 'off' && !tracking.operationId) {
+  if (probe.data.mode === 'off' && !tracking.operationId && !options.access?.shareLink) {
     tracking.warn?.(
       'This instance cannot recover publication results. The upload will be untracked.',
     );

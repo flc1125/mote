@@ -264,6 +264,20 @@ documents/{document-id}/
 
 参数错误返回 400，未认证或无权返回 401 或 403。目标不存在、已删除或跨空间统一为 404 `TARGET_UNAVAILABLE`。409 可为 `REVISION_CONFLICT`、`SUBDOMAIN_UNAVAILABLE` 或 `STATE_CONFLICT`。HTTP 状态与管理错误码必须匹配。例如，408 搭配 `TARGET_UNAVAILABLE` 不能证明目标不可用。客户端遇到这类矛盾、服务端错误、断线或回执不符时按 `RESULT_UNKNOWN` 处理，只读核对后再决定是否继续。旧版服务未提供此路由时不能据此判断原链接已删除。
 
+## 一键访问链接
+
+使用 [一键访问链接部署流程](zh-CN/deployment.md#一键访问链接) 后，本人先向 `POST /api/v1/management` 发送 `{"action":"share-link-capabilities"}`。响应中的 `mode` 为 `off`、`read` 或 `write`，`create` 列出可随新建一起签发的作品类型，`actions` 列出可用管理操作。旧版 `settings` 和发布结果查询的响应结构不变。能力不明时停止，禁止降级重发。
+
+新建时使用[受追踪的发布入口](#发布结果查询)，REST 传 `Mote-Operation-Id` 请求头，MCP 传 `operationId`。在版本 2 的 `access` 中显式传 `shareLink: true`。只允许 `passwordMode` 为 `provided` 或 `generate`，[MCP](mcp.md#one-click-share-links) 只支持后者。链接默认跟随作品截止，可选 `shareLinkExpiresIn` 或 `shareLinkExpiresAt` 指定不晚于作品截止的独立期限。成功回执额外包含 `shareUrl` 和实际截止 `shareLinkExpiresAt`（UTC 时间或 null）。更新、回滚、草稿和未请求链接的发布均不签发。
+
+管理操作沿用同一端点，按 `kind` 与 `id` 查询 `share-link-status`。返回 `status`（`none`、`active`、`expired`、`revoked`）、`revision`、`issuedAt`、`followsPublication`、`independentExpiresAt`、有效截止 `expiresAt` 和 `actions`。所有写入都要求已核对的 `revision`，成功后修订号加一。冲突返回 409，不能自动重试。
+
+- `create-share-link` 要求作品已设密且没有有效链接。可用 `expiresIn` 或 `expiresAt` 指定链接期限。
+- `rotate-share-link` 原子替换现有链接并撤销它授予的会话。省略新期限时沿用当前跟随方式或独立截止时刻。
+- `revoke-share-link` 仅撤销链接及其授权。`revoke` 仍只撤销读者会话，保留链接和密码。
+
+仅签发和重新生成返回完整 `shareUrl`。断线后按原操作编号确认发布结果，再查询链接状态。两项查询都不能找回凭据，当前状态也不能证明某次超时的重新生成已经提交。
+
 ## Site 草稿
 
 草稿仅面向已有正式版的 managed Site，需启用[本人草稿权限](zh-CN/deployment.md#site-私有草稿)。`POST /api/v1/sites/<siteId>/drafts` 使用完整 Site multipart 快照。先验身份、空间和活动站点，再读正文。只接收 `version`、`entry` 和 `files` 的上传清单。拒绝查询参数、别名和创建时的保护选项。沿用 Site 上传限制，上传超限返回 413。示例为 HTTP 201 的响应，所有 ID 和域名均为虚构值。

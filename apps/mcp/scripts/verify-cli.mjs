@@ -24,10 +24,12 @@ export async function verifyMcpCommand(command, cwd, version) {
       'check_site_files',
       'check_site_subdomain',
       'clear_publication_expiry',
+      'create_share_link',
       'discard_site_draft',
       'get_document_link',
       'get_publication_operation',
       'get_publication_settings',
+      'get_share_link_status',
       'get_site_link',
       'link_document',
       'link_site',
@@ -50,7 +52,9 @@ export async function verifyMcpCommand(command, cwd, version) {
       'remove_publication_password',
       'remove_site_subdomain',
       'revoke_publication_sessions',
+      'revoke_share_link',
       'rollback_document',
+      'rotate_share_link',
       'save_html_draft',
       'save_site_draft',
       'set_publication_expiry',
@@ -72,6 +76,7 @@ export async function verifyMcpCommand(command, cwd, version) {
         'list_document_versions',
         'get_publication_operation',
         'get_publication_settings',
+        'get_share_link_status',
         'check_site_subdomain',
         'get_site_link',
         'check_site_files',
@@ -166,6 +171,9 @@ export async function verifyMcpCommand(command, cwd, version) {
       assert.equal(tool.inputSchema.properties?.siteId, undefined, tool.name);
       assert.equal(tool.inputSchema.properties?.documentId, undefined, tool.name);
       assert.ok(tool.outputSchema?.required?.includes('access'), tool.name);
+      assert.ok(tool.inputSchema.properties.access.properties.shareLink, tool.name);
+      assert.ok(tool.outputSchema.properties.shareUrl, tool.name);
+      assert.ok(tool.outputSchema.properties.shareLinkExpiresAt, tool.name);
     }
   } finally {
     await client.close();

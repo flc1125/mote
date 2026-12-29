@@ -4,6 +4,7 @@ import { dirname, join, relative } from 'node:path';
 import {
   aliasVars,
   accessVars,
+  shareVars,
   draftVars,
   recoveryVars,
   expectedConfig,
@@ -88,6 +89,7 @@ export function publishingPlan(
       MOTE_STORAGE_MODE: adminMode,
       MOTE_SITE_DOMAIN: target.hostname,
       ...aliasVars(storage),
+      ...shareVars(storage),
       ...draftVars(storage, role === 'site'),
     },
   });

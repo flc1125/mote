@@ -1,5 +1,6 @@
 import { documentClient } from './document-client.js';
 import { recoveryClient } from './recovery-client.js';
+import { shareLinkClient } from './share-link-client.js';
 
 // Static nonce-authorized code only. Treat all catalog strings as plain text.
 export const client = String.raw`
@@ -87,6 +88,8 @@ async function api(path, input) {
     if (result.error === 'STATE_CONFLICT')
       throw new Error('当前无法执行该操作，请重新核对站点和草稿。');
   }
+  if (!response.ok && path === 'publications/share-link')
+    throw Object.assign(new Error(), { status: response.status });
   if (!response.ok)
     throw new Error(
       {
@@ -101,6 +104,7 @@ async function api(path, input) {
 }
 ${recoveryClient}
 ${documentClient}
+${shareLinkClient}
 const size = (n) =>
   n < 1024
     ? n + ' B'
@@ -484,7 +488,7 @@ function openDetails(item) {
   showDomains(item);
   $('protection').open = false;
   $('policyLabel').textContent = accessLabel(item) + (item.expired ? ' · 已到期' : '') + (item.state === 'disabled' ? ' · 已停用' : '');
-  $('deadline').textContent = (item.expiresAt ? '截止 ' + new Date(item.expiresAt).toLocaleString() : '长期有效') + '。验证后记住 24 小时，分享提前到期时同时失效。';
+  $('deadline').textContent = (item.expiresAt ? '作品截止 ' + localTime(item.expiresAt) : '作品长期有效') + '。验证后最多记住 24 小时，作品提前到期时同时失效。';
   $('setExpiry').textContent = item.expired ? '续期' : '设置有效期';
   $('clearExpiry').hidden = !item.expiresAt;
   $('revoke').hidden = item.accessMode !== 'password';
@@ -522,6 +526,7 @@ function openDetails(item) {
   $('access').textContent = item.state === 'active' ? '停用链接' : '恢复链接';
   if (!dialog.open) dialog.showModal();
   if (item.state !== 'deleting') {
+    loadShareLink(item, token);
     if (site) {
       if (draftMode !== 'off') loadDrafts(item, token);
       return loadVersions(item, token);
@@ -630,7 +635,8 @@ function confirmChange(kind, version) {
     ? '输入站点 ID 确认删除整站 · ' + editing.id
     : '输入文档 ID 确认删除';
   $('heading').textContent = heading;
-  $('impact').textContent = impact;
+  $('impact').textContent = impact + (shareLinks && (kind === 'disable' || remove)
+    ? ' 一键链接和全部读者会话将失效。' + (remove ? '' : '恢复原地址后也不会恢复这些授权。') : '');
   $('confirm').textContent = submit;
   $('confirm').classList.toggle('danger', remove || kind === 'delete-version' || kind === 'discard-draft');
   $('confirm').disabled = remove;
@@ -643,6 +649,7 @@ async function change(item, action, fields, message) {
   $('issue').textContent = '';
   dialog.setAttribute('aria-busy', 'true');
   dialog.inert = true;
+  const token = detailToken;
   const draftAction = ['retry-draft', 'promote-draft', 'discard-draft'].includes(action);
   try {
     const versionAction = ['rollback', 'delete-version', 'retry-version'].includes(action);
@@ -656,6 +663,8 @@ async function change(item, action, fields, message) {
       ? await promoteDraft({ kind: 'site', id: item.id, revision: item.revision, action, ...fields })
       : draftAction
       ? await api('sites/drafts', { kind: 'site', id: item.id, revision: item.revision, action, ...fields })
+      : action === 'share-link'
+      ? await api('publications/share-link', {kind:item.kind,id:item.id,revision:item.revision,...fields})
       : action === 'policy'
       ? await api('publications/access', {kind:item.kind,id:item.id,revision:item.revision,...fields})
       : action === 'subdomain'
@@ -668,7 +677,12 @@ async function change(item, action, fields, message) {
           action,
           ...fields,
         });
-    if (result.generatedPassword) window.prompt('密码已保存，仅显示这一次。请单独复制并妥善保管。', result.generatedPassword);
+    if (action === 'share-link' && fields.action !== 'revoke-share-link') {
+      if (dialog.open && detailToken === token) showShareReceipt(item, result);
+      load();
+      return;
+    }
+    if (action === 'policy' && result.generatedPassword) window.prompt('密码已保存，仅显示这一次。请单独复制并妥善保管。', result.generatedPassword);
     if (dialog.open) dialog.close();
     feedback(
       action === 'promote-draft' && result.expired
@@ -685,6 +699,14 @@ async function change(item, action, fields, message) {
     );
     await load();
   } catch (e) {
+    if (action === 'share-link') {
+      clearShareLink();
+      $('shareIssue').textContent = e.status === 409
+        ? '作品或链接状态已变更，请关闭窗口并刷新列表核对。'
+        : '一键链接操作结果暂时无法确认，请关闭窗口并刷新列表核对。请勿重复提交。';
+      load();
+      return;
+    }
     if (dialog.open) {
       if (draftAction || (item.kind === 'document' && action === 'rollback'))
         $('confirm').disabled = true;
@@ -699,10 +721,21 @@ async function change(item, action, fields, message) {
     busy = false;
     dialog.inert = false;
     dialog.removeAttribute('aria-busy');
+    if (shareLinks && !$('shareReceipt').hidden) $('copyShare').focus();
   }
 }
-dialog.addEventListener('close', () => { $('versions').replaceChildren(); $('newPassword').value = $('repeatPassword').value = ''; });
+dialog.addEventListener('close', () => {
+  clearShareLink();
+  $('versions').replaceChildren();
+  $('newPassword').value = $('repeatPassword').value = '';
+});
 function policy(action, message, fields = {}) {
+  if (shareLinks && editing.accessMode === 'password') {
+    if (['password','generate','remove-password'].includes(action))
+      message += ' 原有一键链接和全部读者会话会立即失效。';
+    if (action === 'revoke' && (!shareStatus || shareStatus.status === 'active'))
+      message += ' 一键链接仍会有效。若链接泄露，请单独撤销一键链接。';
+  }
   if (busy || !window.confirm(message + (editing.state === 'disabled' ? ' 当前链接仍会保持停用。' : ''))) return;
   return change(editing, 'policy', {action, ...fields}, '访问权限已更新');
 }
@@ -713,18 +746,17 @@ $('setPassword').onclick = () => {
   policy('password', '保存密码并撤销已有会话？', {password});
 };
 $('generate').onclick = () => policy('generate','生成新密码并撤销已有会话？新密码仅显示一次。');
-$('revoke').onclick = () => policy('revoke','撤销全部会话？读者可以使用当前密码重新验证。');
+$('revoke').onclick = () => policy('revoke','撤销全部读者会话？读者可以使用当前密码重新验证。');
 $('unprotect').onclick = () => policy('remove-password','移除密码后，在有效期内任何持有链接的人都可以访问。确认继续？');
 $('duration').onchange = () => { $('until').hidden = $('duration').value !== 'custom'; };
 $('setExpiry').onclick = () => {
   const duration = $('duration').value;
   const date = new Date(duration === 'custom' ? $('until').value : Date.now() + ({'1h':1,'24h':24,'7d':168})[duration]*3600000);
   if (!(date.getTime() > Date.now())) return $('issue').textContent = '请选择将来的时间。';
-  const label = date.toLocaleString(undefined,{dateStyle:'medium',timeStyle:'long'});
-  policy('expiry','分享将在 ' + label + ' 到期。原链接持有者可按现有权限访问，确认保存？',
+  policy('expiry','作品将在 ' + localTime(date) + ' 到期。缩短期限会同时缩短现有会话，延长期限不会为已有会话续时。' + shareExpiryImpact(date.getTime()) + ' 确认保存？',
     duration === 'custom' ? {expiresAt:date.toISOString()} : {expiresIn:duration});
 };
-$('clearExpiry').onclick = () => policy('clear-expiry','取消期限后，原链接持有者可按现有权限长期访问。确认取消？');
+$('clearExpiry').onclick = () => policy('clear-expiry','取消期限后，作品将按现有权限长期开放，已有会话不会续时。' + shareExpiryImpact(null) + ' 确认取消？');
 $('confirmId').oninput = () => {
   $('confirm').disabled = $('confirmId').value !== editing.id;
 };

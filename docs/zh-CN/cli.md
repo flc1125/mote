@@ -149,6 +149,7 @@ Waiting for authorization…
 | `--auth-mode`        | 选择 `token`、`oauth` 或 `service`，不隐式回退         |
 | `--api`              | API 基础地址，覆盖 `MOTE_API_URL`                      |
 | `--link`             | 新建 Markdown 并[关联本地文件](#markdown-版本管理)     |
+| `--share-link`       | 为新建的设密作品签发[一键访问链接](#一键访问链接)      |
 | `--update`           | 在原链接更新当前文件关联的 Markdown                    |
 | `--document <id>`    | 按已核实的文档 ID 更新一次，保留本地关联               |
 | `--subdomain <name>` | 为新站点申请子域名前缀，与 `--site` 互斥               |
@@ -208,6 +209,39 @@ mote report.html --expires-at 2030-01-15T18:00:00+08:00
 - 已发布的链接可用[管理命令](#管理已有链接)或在后台设密、改密、撤销全部会话和续期。到期保留文件及原链接。站点原始地址、自定义地址、各版本预览和静态资源共用相同的权限。`--site` 更新保留权限，不能带上述创建参数。
 
 若实例未启用此功能或返回结果不明确，先在后台核对。不要删除限制参数后重试。
+
+## 一键访问链接
+
+**持有完整链接的人都能直接阅读当前正式内容，也能转发和重复使用。** 复制时要包括 `#` 后的凭证。解锁后地址栏只保留正常网址，换一个没有会话的浏览器打开该网址仍需密码。需要分渠道告知密码时，省略 `--share-link`，只分享原地址。
+
+先在 `mote --help` 中确认有 `--share-link`，再用本人 OAuth 登录。实例必须启用 HTTPS、一键链接和[发布结果查询](#发布结果查询)。CLI 上传前会核对支持情况。以下两条命令分别新建一份作品。
+
+```sh
+mote ./dist --generate-password --share-link --expires-in 7d
+mote report.md --link --password --share-link --share-link-expires-in 24h
+```
+
+第一条的一键链接随站点在七天后到期。第二条的文档长期有效，一键链接单独有效 24 小时。`--link` 只记住 Markdown 本地关联。也可以用 `--share-link-expires-at` 指定带时区的绝对时间。两种链接期限参数互斥，不能晚于作品截止时间。作品和链接都未设限时，一键链接长期有效，直到撤销或保护策略失效。
+
+新建时 `--share-link` 只能搭配 `--password` 或 `--generate-password`。签发时仅在交互终端显示一次完整链接，管道、重定向或 `--json` 都会在发送请求前被拒绝。一键链接只授权当前正式版本和对应资源，更新、回滚、上线草稿和变更别名后继续有效，不能访问历史预览或草稿。
+
+### 管理一键链接
+
+已设密的作品无需重新发布。按需选择下面一条命令，每条都可以用 `document "$DOC_ID"` 或 `site "$SITE_ID"`。
+
+```sh
+mote access share-link show site "$SITE_ID" --json
+mote access share-link create document "$DOC_ID" --expires-in 24h
+mote access share-link rotate site "$SITE_ID"
+mote access share-link revoke site "$SITE_ID"
+```
+
+- `show` 只读查询状态、期限、签发时间、修订号和可用操作，不能取回凭证。每份作品最多一条有效链接。
+- `create` 和 `rotate` 需要在交互终端确认。此处 `--expires-in` 或 `--expires-at` 只控制链接期限。重新生成会使原链接及其会话失效，未指定新期限时保留原绝对截止时刻或继续跟随作品。
+- 链接泄露时选 `revoke`，使链接和相应会话失效，保留密码及其独立会话。自动化先用 `show` 核对修订号，再加 `--if-revision "$REVISION" --yes --json` 撤销。单独撤销全部读者会话后，有效的一键链接仍可再次打开。
+- 改密、移除密码、停用或作品到期后，旧链接永久失效。在作品到期前续期可能同时延长跟随作品的一键链接。
+
+上传中断时先查原操作，再用 `show` 核对。两种查询都不能找回密码或链接。重新生成时若响应丢失，不能仅凭当前状态有效就判断轮换成功。确认需要替换丢失的链接后再办理。如果还需要重设密码，先改密再签发。
 
 ## 管理已有链接
 

@@ -38,6 +38,7 @@ import {
 } from './recovery.js';
 import {
   accessFields,
+  documentReceipt,
   publishDocument,
   publicationForm,
   type PublishTarget,
@@ -75,13 +76,7 @@ async function handlePublish(
 ): Promise<PublishResponse> {
   const form = await publicationForm(request);
   const bundle = await publishDocument(form, env.DOCUMENTS, target, 'rest', operation);
-  return {
-    id: bundle.id,
-    ...(bundle.access
-      ? { access: bundle.access, generatedPassword: bundle.generatedPassword }
-      : {}),
-    url: `${env.VIEWER_BASE_URL}/${bundle.id}`,
-  };
+  return documentReceipt(bundle, env.VIEWER_BASE_URL);
 }
 
 async function handleRequest(
@@ -170,19 +165,22 @@ async function handleRequest(
       'Publication options are not allowed in the query',
     );
 
+  const owner = managementScope(env, publisher, target, url);
+  if (target.mode === 'managed')
+    target.shareEnabled = owner?.shareCapabilities.create.includes('document');
   const domain = env.MOTE_SITE_DOMAIN;
   const sites =
     target.mode === 'managed' && isSiteDomain(domain) && env.VIEWER_BASE_URL === 'https://' + domain
       ? {
           db: target.db,
           accessEnabled: target.accessEnabled,
+          shareEnabled: owner?.shareCapabilities.create.includes('site'),
           actor: target.actor,
           domain,
           bucket: env.DOCUMENTS,
           aliases: aliasPolicy(env),
         }
       : undefined;
-  const owner = managementScope(env, publisher, target, url);
   const recovery = () => recoveryFor(env, publisher, target, url, owner);
   if (versionRoute)
     return Response.json(

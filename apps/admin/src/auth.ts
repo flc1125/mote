@@ -6,6 +6,7 @@ export interface AdminBindings extends AccessConfig, AliasBindings {
   MOTE_SITE_DRAFTS?: string;
   MOTE_PUBLICATION_RECOVERY?: string;
   MOTE_ACCESS_WRITES?: string;
+  MOTE_SHARE_LINKS?: string;
   MOTE_SITE_DOMAIN?: string;
   MOTE_ADMIN_SUBJECT?: string;
   MOTE_SPACE_ID?: string;

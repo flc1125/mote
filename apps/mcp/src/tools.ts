@@ -49,9 +49,11 @@ export const realDeps: McpDeps = {
 // Type aliases (not interfaces) so results get implicit index signatures and
 // stay assignable to the MCP SDK's structuredContent: { [x: string]: unknown }.
 export type PublishMarkdownResult = {
-  operationId?: string;
   access?: AccessReceipt['access'];
   generatedPassword?: string;
+  shareUrl?: string;
+  shareLinkExpiresAt?: string | null;
+  operationId?: string;
   id: string;
   url: string;
 };

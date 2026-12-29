@@ -6,6 +6,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Added
+
+- Share a password-protected Site or Markdown document with a [one-click link](docs/cli.md#one-click-share-links). Readers open the current publication at its normal address. The password stays out of the URL.
+- Issue links during protected creation in the CLI or either MCP server. Use Admin, the CLI or MCP to create, rotate or revoke a link for an existing publication. Each link can expire before the publication. Revoking it preserves independent password sessions.
+- Self-hosted instances need [migration 0011 and a staged rollout](docs/deployment.md#one-click-links). The feature defaults to off.
+
 ## [0.11.0] - 2026-12-29
 
 **Keep the Markdown URL you've already shared.** Mote 0.11.0 lets you replace a report and its images, review earlier versions and roll back at the original address. You can start with a new file or bring an existing Mote document under version management.

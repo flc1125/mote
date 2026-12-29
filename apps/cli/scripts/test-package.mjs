@@ -85,7 +85,10 @@ try {
   if (versionResult.stdout.trim() !== expectedVersion) {
     throw new Error(`mote --version returned ${versionResult.stdout.trim()}`);
   }
-  await execFileAsync(bin, ['--help']);
+  const help = await execFileAsync(bin, ['--help']);
+  for (const flag of ['--share-link', '--share-link-expires-in', '--share-link-expires-at']) {
+    if (!help.stdout.includes(flag)) throw new Error('Installed CLI missing ' + flag);
+  }
   const documentHelp = await execFileAsync(bin, ['doc', '--help'], { cwd: installDir });
   if (
     !['--link', '--document', '--update', 'doc versions', 'doc rollback', '--if-revision'].every(
@@ -109,6 +112,7 @@ try {
         'access password',
         'access expiry',
         'access sessions',
+        'access share-link',
         '--if-revision',
       ].every((flag) => stdout.includes(flag))
     )

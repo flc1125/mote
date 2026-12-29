@@ -1,8 +1,12 @@
 import { env } from 'cloudflare:workers';
 import { beforeAll, expect, it } from 'vitest';
-import { sha256Hex } from '@mote/core';
+import { aliasPolicy, sha256Hex } from '@mote/core';
 import {
   createSite,
+  prepareAccess,
+  shareEntry,
+  unlock,
+  manageShareLink,
   setSiteAlias,
   changeAccess,
   deleteHistoricalVersion,
@@ -372,4 +376,118 @@ it('serves aliases directly and follows deployments, rollback and withdrawal wit
   await changeAccess(db, { ...scoped, revision: 6 }, 'restore');
   expect((await report('/', { method: 'HEAD' })).status).toBe(200);
   expect((await alias()).status).toBe(404);
+});
+
+it('serves only live files with a one-click session and invalidates the cookie on rotation', async () => {
+  const domain = 'mote.pub';
+  const origin = 'https://' + domain;
+  const actor = { actorId: 'actor', spaceId: 'personal', actorKind: 'user' as const };
+  const bytes = new TextEncoder().encode('Private');
+  const cfg = {
+    ...env,
+    MOTE_STORAGE_MODE: 'managed',
+    MOTE_SITE_DOMAIN: domain,
+    MOTE_SHARE_LINKS: 'read',
+    MOTE_SITE_ALIASES: 'read',
+  };
+  const aliases = aliasPolicy(cfg);
+  const site = await createSite(
+    db,
+    env.DOCUMENTS,
+    actor,
+    domain,
+    crypto.randomUUID(),
+    await Promise.all(
+      ['index.html', 'docs/index.html', 'info.css'].map(async (path) => ({
+        path,
+        size: bytes.length,
+        contentType: path.endsWith('css') ? 'text/css' : 'text/html',
+        bytes,
+        sha256: await sha256Hex(bytes),
+      })),
+    ),
+    'rest',
+    'team-weekly',
+    await prepareAccess({ passwordMode: 'generate', shareLink: true }, undefined, domain),
+  );
+  const host = site.customUrl!;
+  const get = (url: string, cookie = '') =>
+    new Request(url, { headers: { Cookie: cookie, 'Sec-Fetch-Dest': 'document' } });
+  const post = (url: string, cookie: string, data: Record<string, string>) =>
+    new Request(url, {
+      method: 'POST',
+      headers: {
+        Cookie: cookie,
+        Origin: origin,
+        'Content-Type': 'application/x-www-form-urlencoded',
+      },
+      body: new URLSearchParams(data).toString(),
+    });
+  const cookie = (r: Response) => r.headers.get('Set-Cookie')!.split(';')[0]!;
+  const entry = await shareEntry(db, get(origin + '/s'), domain, aliases);
+  const root = cookie(entry);
+  const csrf = (await entry.text()).match(/name="csrf" value="([^"]+)"/)![1]!;
+  const redirect = await shareEntry(
+    db,
+    post(origin + '/s', root, { csrf, secret: site.shareUrl!.split('#')[1]! }),
+    domain,
+    aliases,
+  );
+  expect(redirect.headers.get('Location')).toBe(host + '/');
+  const start = await worker.fetch(get(host + '/'), cfg);
+  const reader = cookie(start);
+  expect(reader).not.toBe(root);
+  const form = await unlock(db, get(start.headers.get('Location')!, root), true);
+  const ticket = (await form.text()).match(/name="ticket" value="([^"]+)"/)![1]!;
+  const redeem = () => post(host + '/_mote/reader', reader, { ticket });
+  expect((await worker.fetch(redeem(), { ...cfg, MOTE_SHARE_LINKS: 'off' })).status).toBe(404);
+  expect((await worker.fetch(redeem(), cfg)).status).toBe(303);
+  expect((await worker.fetch(redeem(), cfg)).status).toBe(404);
+  for (const path of ['/', '/docs/', '/info.css']) {
+    const res = await worker.fetch(get(host + path, reader), cfg);
+    expect(res.headers.get('Cache-Control')).toBe('no-store');
+    expect(await res.text()).toBe('Private');
+  }
+  const target = await siteUpdateTarget(db, actor, domain, site.siteId);
+  const changed = new TextEncoder().encode('Updated');
+  await updateSite(db, env.DOCUMENTS, target!, crypto.randomUUID(), [
+    {
+      path: 'index.html',
+      contentType: 'text/html',
+      size: changed.length,
+      sha256: await sha256Hex(changed),
+      bytes: changed,
+    },
+  ]);
+  const current = async () => (await worker.fetch(get(host + '/', reader), cfg)).text();
+  expect(await current()).toBe('Updated');
+  expect((await worker.fetch(get(host + '/info.css', reader), cfg)).status).toBe(404);
+  expect(
+    await rollbackSite(db, env.DOCUMENTS, {
+      ...actor,
+      domain,
+      siteId: site.siteId,
+      revision: 3,
+      deploymentId: site.deploymentId,
+    }),
+  ).toBeTruthy();
+  expect(await current()).toBe('Private');
+  expect((await worker.fetch(get(host + '/info.css', reader), cfg)).status).toBe(200);
+  const scope = {
+    db,
+    ...actor,
+    domain,
+    sites: true,
+    aliases,
+    canEditAliases: true,
+    canEditAccess: true,
+    shareLinks: 'write' as const,
+  };
+  await manageShareLink(scope, {
+    action: 'rotate-share-link',
+    kind: 'site',
+    id: site.siteId,
+    revision: 4,
+  });
+  expect((await worker.fetch(get(host + '/info.css', reader), cfg)).status).toBe(404);
 });

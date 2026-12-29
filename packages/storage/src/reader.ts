@@ -1,4 +1,10 @@
-import { isSiteDomain } from '@mote/core';
+import {
+  consumeShareHandoff,
+  hasShareGrant,
+  redeemShare,
+  startShareHandoff,
+} from './share-reader.js';
+import { type AliasPolicy, isSiteDomain } from '@mote/core';
 import { DAY, digest, randomToken, verifyPassword, type ReaderPolicy } from './access.js';
 import type { CatalogDatabase } from './catalog.js';
 
@@ -82,6 +88,7 @@ export async function checkReader(
   policy: ReaderPolicy | undefined,
   domain: string,
   page: boolean,
+  shares = false,
 ) {
   if (!policy) return null;
   const url = new URL(request.url);
@@ -94,6 +101,8 @@ export async function checkReader(
   if (url.protocol !== 'https:' || url.port || !isSiteDomain(domain)) return deny();
   const token = browser(request);
   if (token && (await grant(db, policy, token, url.hostname))) return null;
+  if (token && shares && (await hasShareGrant(db, policy.id, token, domain, url.hostname)))
+    return null;
   const dest = request.headers.get('Sec-Fetch-Dest');
   if (
     !page ||
@@ -216,7 +225,7 @@ function issue(
 }
 
 export const EXCHANGE = '/_mote/reader';
-export async function unlock(db: CatalogDatabase, request: Request) {
+export async function unlock(db: CatalogDatabase, request: Request, shares = false) {
   const url = new URL(request.url);
   const handle = url.searchParams.get('r');
   if (
@@ -262,6 +271,20 @@ export async function unlock(db: CatalogDatabase, request: Request) {
     const now = Date.now();
     auth = { verified_at: now, deadline: Math.min(now + DAY, c.expires_at ?? Infinity) };
   }
+  if (!auth && site && shares) {
+    const handoff = 'share-' + randomToken();
+    if (
+      await startShareHandoff(
+        db,
+        c.handle,
+        key,
+        url.hostname,
+        target.hostname,
+        await digest(handoff),
+      )
+    )
+      return handoffPage(target, handoff, token);
+  }
   if (!auth) return remember(passwordPage(csrf), token);
   const ticket = randomToken();
   const ticketHash = await digest(ticket);
@@ -276,6 +299,9 @@ export async function unlock(db: CatalogDatabase, request: Request) {
   ]);
   if (!claimed?.meta.changes || !issued?.meta.changes) return deny();
   if (!site) return remember(redirect(target.href), token);
+  return handoffPage(target, ticket, token);
+}
+function handoffPage(target: URL, ticket: string, token: string) {
   const nonce = randomToken(16);
   return remember(
     new Response(
@@ -293,12 +319,27 @@ export async function unlock(db: CatalogDatabase, request: Request) {
     token,
   );
 }
-export async function exchange(db: CatalogDatabase, request: Request, domain: string) {
+export async function exchange(
+  db: CatalogDatabase,
+  request: Request,
+  domain: string,
+  shares = false,
+) {
   const here = new URL(request.url);
   const token = browser(request);
   if (!token || here.protocol !== 'https:' || here.port || !here.hostname.endsWith('.' + domain))
     return deny();
   const ticket = (await readOriginForm(request, 'https://' + domain))?.get('ticket');
+  if (shares && ticket && /^share-[0-9a-f]{64}$/.test(ticket)) {
+    const dest = await consumeShareHandoff(
+      db,
+      domain,
+      here.hostname,
+      await digest(token),
+      await digest(ticket),
+    );
+    return dest ? remember(redirect(dest), token) : deny();
+  }
   if (!ticket || !/^[0-9a-f]{64}$/.test(ticket)) return deny();
   const hash = await digest(ticket);
   const key = await digest(token);
@@ -314,4 +355,100 @@ export async function exchange(db: CatalogDatabase, request: Request, domain: st
   return issued?.meta.changes && consumed?.meta.changes
     ? remember(redirect(c.destination), token)
     : deny();
+}
+
+function shareFailure() {
+  return new Response('链接无效或已过期，请联系分享者。', {
+    status: 404,
+    headers: {
+      ...headers,
+      'Content-Type': 'text/plain; charset=utf-8',
+      'Content-Security-Policy': "default-src 'none'; frame-ancestors 'none'",
+    },
+  });
+}
+
+// Only this trusted page sees the fragment. Clear it before submitting or
+// navigating: a fragment left on a redirect could reach user-authored JS.
+export async function shareEntry(
+  db: CatalogDatabase,
+  request: Request,
+  domain: string,
+  aliases: AliasPolicy,
+) {
+  const url = new URL(request.url);
+  if (
+    !isSiteDomain(domain) ||
+    url.href !== 'https://' + domain + '/s' ||
+    !['GET', 'POST'].includes(request.method)
+  )
+    return deny();
+  const ip = request.headers.get('CF-Connecting-IP') ?? 'local';
+  if (!(await limit(db, 'share/' + ip, 60))) return deny(429);
+  const token = browser(request);
+  if (request.method === 'GET') {
+    const session = token ?? randomToken();
+    const nonce = randomToken(16);
+    const start = Date.now();
+    const csrf = start + '.' + (await digest(session + '/share/' + start));
+    return remember(
+      new Response(
+        `<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+ <title>一键访问 · Mote</title>
+ <form method="post" action="/s"><input type="hidden" name="csrf" value="${csrf}"><input type="hidden" name="secret"></form>
+ <noscript>请启用 JavaScript，或使用原地址和密码访问。</noscript>
+ <script nonce="${nonce}">{
+ const value=location.hash.slice(1);
+ history.replaceState(null,'','/s');
+ if(/^[0-9a-f]{64}$/.test(value)){
+ const f=document.forms[0];f.elements.secret.value=value;f.submit();
+ }else{document.body.textContent='链接无效或已过期，请联系分享者。'}
+ }</script></html>`,
+        {
+          headers: {
+            ...formHeaders,
+            'Content-Type': 'text/html; charset=utf-8',
+            'Content-Security-Policy': `default-src 'none'; script-src 'nonce-${nonce}'; form-action 'self' https://*.${domain}; base-uri 'none'; frame-ancestors 'none'`,
+          },
+        },
+      ),
+      session,
+    );
+  }
+  const fields = await readOriginForm(request, url.origin);
+  const secret = fields?.get('secret');
+  const csrf = fields?.get('csrf');
+  if (
+    !token ||
+    !fields ||
+    fields.size !== 2 ||
+    !secret ||
+    !/^[0-9a-f]{64}$/.test(secret) ||
+    !csrf ||
+    !/^\d{13}\.[a-f0-9]{64}$/.test(csrf)
+  )
+    return shareFailure();
+  const start = Number(csrf.split('.')[0]);
+  if (
+    start > Date.now() ||
+    Date.now() - start > 300000 ||
+    csrf !== start + '.' + (await digest(token + '/share/' + start))
+  )
+    return shareFailure();
+  if (!(await limit(db, 'share-all', 240))) return deny(429);
+  await prune(db);
+  await db.batch(
+    [
+      ['share_reader_sessions', 'deadline'],
+      ['share_reader_tickets', 'expires'],
+    ].map(([table, col]) =>
+      db
+        .prepare(
+          `DELETE FROM ${table} WHERE rowid IN (SELECT rowid FROM ${table} WHERE ${col}<=? LIMIT 64)`,
+        )
+        .bind(Date.now()),
+    ),
+  );
+  const destination = await redeemShare(db, domain, aliases, secret, await digest(token));
+  return destination ? remember(redirect(destination), token) : shareFailure();
 }

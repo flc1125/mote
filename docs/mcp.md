@@ -109,7 +109,7 @@ On [enabled instances](deployment.md#publication-recovery), use `tools/list` to 
 }
 ```
 
-Read `structuredContent.status` even when the tool succeeds. [Interpret the result](cli.md#recover-a-publication) before continuing. A committed draft save does not authorize promotion. Generated passwords cannot be recovered. Treat `unknown`, query failures and mismatched receipts as unresolved. Markdown updates and rollbacks require an operation ID on both servers. Other remote publications can omit it and remain untracked.
+Read `structuredContent.status` even when the tool succeeds. [Interpret the result](cli.md#recover-a-publication) before continuing. A committed draft save does not authorize promotion. Generated passwords cannot be recovered. Treat `unknown`, query failures and mismatched receipts as unresolved. Markdown updates and rollbacks require an operation ID on both servers. New publications with one-click links also require tracking. Ordinary remote publications can omit the ID and remain untracked.
 
 Local MCP shares the CLI's pending records. For ordinary writes, omit `operationId` to let the client track automatically when supported. If the instance explicitly reports recovery is off, the client can publish without tracking. An explicit ID requires tracking. A read-only response or failed capability check stops the write.
 
@@ -139,9 +139,50 @@ This example requests the optional name `weekly` on an instance with subdomains 
 
 Only request `generate` with explicit permission. Tool history may retain the result. Never pass a password to MCP. Choose at most one of `expiresIn` and `expiresAt`. Report the confirmed mode and deadline with the URL. If support is missing or results are unclear, stop and check Admin. Never fall back to public creation. Update a Site through its regular tool and `siteId` to keep the current policy.
 
+## One-click share links
+
+A complete link lets anyone read the current document or live Site without entering a password. It can be forwarded and reused. Never open it automatically, shorten it, or include it in logs or verification reports. A fresh browser opening the normal URL still needs the password.
+
+### New publication
+
+Check the target tool's input and output fields in `tools/list`, the owner's OAuth identity and [recovery support](#publication-recovery). The local client checks the instance's share-link and recovery capabilities before upload. Explain that chat and tool history may retain **both** the generated password and the complete link. With explicit permission for both, use one protected creation call. For example, the following arguments publish a seven-day Markdown document with a one-day link. Replace the example operation ID with a fresh private UUID v4.
+
+```json
+{
+  "markdown": "# Weekly report",
+  "operationId": "e22a7830-463b-4907-84a3-688966042044",
+  "access": {
+    "passwordMode": "generate",
+    "expiresIn": "7d",
+    "shareLink": true,
+    "shareLinkExpiresIn": "24h"
+  }
+}
+```
+
+The same `access` object works with the other [protected creation tools](#protected-creation). Only `generate` supports `shareLink: true` over MCP. For password-only requests, omit all share-link fields. If the owner wants to keep the password private, have them set it privately before issuing a link for the existing publication.
+
+By default the link follows the publication deadline. Choose at most one of `shareLinkExpiresIn` and `shareLinkExpiresAt` for an independent deadline no later than the publication's. A reader session lasts at most 24 hours, capped by both deadlines. A link without a deadline stays valid until revocation or a change in protection.
+
+Verify the echoed operation ID, target, original URL and any `customUrl` in `structuredContent`. Check `access.mode` is `password`, `access.expiresAt` matches the publication deadline, and `shareLinkExpiresAt` matches the effective link deadline. Both times are UTC or `null`. The `shareUrl` must be the exact HTTPS instance origin followed by `/s#` and 64 lowercase hexadecimal characters. Return it once on its own line, then give the normal URL and the authorized `generatedPassword` separately. Tool text summaries omit both secrets.
+
+### Existing publication
+
+Use [owner management](#manage-existing-links) to verify the target. Call `get_share_link_status` with `kind` and `id` and review `status`, `actions`, `revision`, `issuedAt`, `followsPublication` and effective `expiresAt`. Each publication supports one active link. All writes take the reviewed revision, kind and ID. They require no upload or existing password.
+
+| Tool                | Requirements and effect                                                                                   |
+| ------------------- | --------------------------------------------------------------------------------------------------------- |
+| `create_share_link` | Requires password protection, no active link and `allowShareLinkInChat: true`.                            |
+| `rotate_share_link` | Requires an active link and `allowShareLinkInChat: true`. Invalidates the previous link and its sessions. |
+| `revoke_share_link` | Invalidates the link and its sessions while preserving the password and separate password sessions.       |
+
+Only creation and rotation return `structuredContent.shareUrl`. Each accepts one optional `expiresIn` or `expiresAt` for the link. Rotation without a new deadline preserves the previous absolute deadline or continues following the publication. Check the returned kind, ID, revision, status and deadline. Resetting or removing the password, disabling the publication or reaching publication expiry invalidates the link permanently. Revoking all reader sessions alone leaves it usable.
+
+After a lost upload response, query the original operation and then the link status. Neither lookup can recover the credentials. An active status cannot prove an interrupted rotation succeeded. Never republish, rotate or revoke automatically. Reset a lost password first if needed, then obtain approval for a replacement link.
+
 ## Manage existing links
 
-These tools operate on one known ID without sending content. The remote server lists tools for the current identity and enabled features. Local stdio registers all nine and checks the instance on every call. Both require [owner management](deployment.md#owner-management) and the designated owner's OAuth login. Publishing credentials alone cannot manage links.
+These tools operate on one known ID without sending content. The remote server lists tools for the current identity and enabled features. Local stdio registers the management tools and checks the instance on every call. Both require [owner management](deployment.md#owner-management) and the designated owner's OAuth login. Publishing credentials alone cannot manage links.
 
 Start with `get_publication_settings`. Use `kind` (`document` or `site`) and the publication receipt's `id` or `siteId` as `id`. Only subdomain tools use `siteId` directly. Every write requires the last confirmed `revision`, separate from the content version.
 
@@ -153,7 +194,7 @@ Start with `get_publication_settings`. Use `kind` (`document` or `site`) and the
 | `remove_site_subdomain`       | `siteId`                                             | Detach the name and keep the original URL                          |
 | `set_publication_password`    | `kind`, `id`, `passwordMode`, consent for generation | Lock pending setup or generate a new password                      |
 | `remove_publication_password` | `kind`, `id`                                         | Permit link access subject to state and expiry                     |
-| `revoke_publication_sessions` | `kind`, `id`                                         | Require readers to verify again with the same password             |
+| `revoke_publication_sessions` | `kind`, `id`                                         | End sessions and keep the password and one-click link valid        |
 | `set_publication_expiry`      | `kind`, `id`, either `expiresIn` or `expiresAt`      | Set a new deadline, potentially reopening an expired share         |
 | `clear_publication_expiry`    | `kind`, `id`                                         | Remove the deadline                                                |
 

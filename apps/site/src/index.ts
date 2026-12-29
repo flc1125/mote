@@ -32,6 +32,7 @@ function unavailable() {
 
 async function serve(request: Request, env: SiteBindings) {
   const domain = env.MOTE_SITE_DOMAIN;
+  const shares = env.MOTE_SHARE_LINKS === 'read' || env.MOTE_SHARE_LINKS === 'write';
   if (
     !isSiteDomain(domain) ||
     env.MOTE_STORAGE_MODE !== 'managed' ||
@@ -55,7 +56,7 @@ async function serve(request: Request, env: SiteBindings) {
     return serveFile(request, env.DOCUMENTS, result.deployment, result.path, true);
   }
   if (request.method === 'POST' && url.pathname === EXCHANGE)
-    return exchange(env.CATALOG, request, domain);
+    return exchange(env.CATALOG, request, domain, shares);
   const aliases = aliasPolicy(env);
   const route = siteRoute(request, domain, aliases);
   if (!route) return missing();
@@ -74,6 +75,7 @@ async function serve(request: Request, env: SiteBindings) {
     deployment.policy,
     domain,
     /\.html?$/i.test(route.path),
+    shares && !route.preview,
   );
   if (denied) return denied.status === 404 ? missing() : denied;
   return serveFile(

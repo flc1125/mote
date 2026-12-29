@@ -11,7 +11,7 @@ import {
   describeDocumentReceipt,
 } from '@mote/protocol';
 import { draftScope, ownerTools, managementFailure, type OwnerScope } from './management.js';
-import { manageDraft, managePublication, latestSiteChange } from '@mote/storage';
+import { manageDraft, managePublication, manageShareLink, latestSiteChange } from '@mote/storage';
 import {
   draftCall,
   draftDescriptor,
@@ -21,6 +21,7 @@ import {
   getPublicationOperationTool,
   hasOperationId,
   hasDocumentTarget,
+  hasShareLinkFields,
   newPublicationOperationIdDescriptor,
   newPublicationOperationIdTool,
   operationIdSchema,
@@ -37,6 +38,10 @@ import {
   ManagementError,
   ErrorCode,
   shareText,
+  shareLinkDescriptor,
+  shareLinkTools,
+  parseShareLinkTool,
+  shareLinkToolResult,
   protectedDescriptors,
   protectedMarkdown,
   protectedHtml,
@@ -55,7 +60,7 @@ import {
 } from '@mote/protocol';
 
 import { publishSiteRequest, saveDraftRequest, type SitePublisher } from './sites.js';
-import { publishDocument, type PublishTarget, PublishError } from './publish.js';
+import { documentReceipt, publishDocument, type PublishTarget, PublishError } from './publish.js';
 import {
   getOperation,
   publication,
@@ -118,6 +123,9 @@ function listTools(
 ) {
   const tools = [
     ...ownerTools(owner).map(managementDescriptor),
+    ...shareLinkTools
+      .filter((tool) => owner?.shareCapabilities.actions.includes(tool.action))
+      .map(shareLinkDescriptor),
     ...draftTools.filter((tool) => draftScope(owner, tool.action)).map(draftDescriptor),
     ...(draftScope(owner, 'save-draft') ? [saveHtmlDraftDescriptor] : []),
     ...(owner?.documents ? [documentDescriptor(listDocumentTool)] : []),
@@ -148,7 +156,7 @@ function listTools(
       ? [sites.aliases.writable ? PUBLISH_HTML_WITH_SUBDOMAIN : PUBLISH_HTML_TOOL_DESCRIPTOR]
       : []),
     ...(target.mode === 'managed' && target.accessEnabled
-      ? protectedDescriptors(!!sites, !!sites?.aliases.writable)
+      ? protectedDescriptors(!!sites, !!sites?.aliases.writable, target.shareEnabled)
       : []),
   ];
   if (!recovery.scope) return tools;
@@ -183,9 +191,10 @@ async function handleOwnerCall(
   tracking?: Tracking,
 ): Promise<Response | undefined> {
   const tool = managementTools.find((t) => t.name === params.name);
+  const share = shareLinkTools.find((t) => t.name === params.name);
   const draft = draftTools.find((t) => t.name === params.name);
   const save = params.name === saveHtmlDraftTool.name;
-  if (!tool && !draft && !save) return;
+  if (!tool && !share && !draft && !save) return;
   try {
     if (!owner || (tool && !ownerTools(owner).includes(tool)))
       throw new ManagementError('FORBIDDEN');
@@ -198,6 +207,13 @@ async function handleOwnerCall(
       const input = managementCall(tool, params.arguments);
       if (!input) return rpcError(id, INVALID_PARAMS, 'invalid management arguments');
       return rpcResult(id, managementToolResult(await managePublication(owner, input)));
+    }
+    if (share) {
+      if (!owner.shareCapabilities.actions.includes(share.action))
+        throw new ManagementError('FORBIDDEN');
+      const input = parseShareLinkTool(share.name, params.arguments);
+      if (!input) return rpcError(id, INVALID_PARAMS, 'invalid share link arguments');
+      return rpcResult(id, shareLinkToolResult(await manageShareLink(owner, input)));
     }
     const scope = draftScope(owner, draft?.action ?? 'save-draft');
     if (!scope) throw new ManagementError('FORBIDDEN');
@@ -302,13 +318,7 @@ async function handleToolCall(
 
   const result = await publication(tracking, 'create-document', async (operation) => {
     const bundle = await publishDocument(form, env.DOCUMENTS, target, 'mcp-http', operation);
-    return {
-      id: bundle.id,
-      ...(bundle.access
-        ? { access: bundle.access, generatedPassword: bundle.generatedPassword }
-        : {}),
-      url: `${env.VIEWER_BASE_URL}/${bundle.id}`,
-    };
+    return documentReceipt(bundle, env.VIEWER_BASE_URL);
   });
   return rpcResult(id, {
     content: [{ type: 'text', text: shareText(result) }],
@@ -331,6 +341,10 @@ async function prepareCall(
     return rpcError(id, INVALID_PARAMS, 'operationId belongs in arguments');
   if (hasDocumentTarget(envelope))
     return rpcError(id, INVALID_PARAMS, 'Management fields belong in arguments');
+  if (hasShareLinkFields(envelope))
+    return rpcError(id, INVALID_PARAMS, 'Share link fields belong in arguments');
+  if (size > MANAGEMENT_BYTES && shareLinkTools.some((tool) => tool.name === params.name))
+    return rpcError(id, INVALID_PARAMS, 'share link request exceeds size limit');
   const misplaced = misplacedSiteArgument(params);
   if (misplaced) return rpcError(id, INVALID_PARAMS, misplaced);
   const { arguments: args, ...fields } = params;

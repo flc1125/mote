@@ -150,6 +150,7 @@ These options apply to publishing. Login, status and logout have separate option
 | `--auth-mode`           | Select `token`, `oauth` or `service`; no implicit fallback                 |
 | `--api`                 | API base URL (overrides `MOTE_API_URL`)                                    |
 | `--link`                | Create a new Markdown document and [link the file](#markdown-versions)     |
+| `--share-link`          | Issue a [one-click link](#one-click-share-links) with a password           |
 | `--update`              | Replace the Markdown document linked to the file                           |
 | `--document <id>`       | Update one verified Markdown ID without changing local links               |
 | `--subdomain <name>`    | Request a subdomain on a new Site (mutually exclusive with `--site`)       |
@@ -213,6 +214,39 @@ mote report.html --expires-at 2030-01-15T18:00:00+08:00
 - Use [owner commands](#manage-existing-links) or Admin to protect existing links, rotate passwords, revoke sessions and renew expired shares. Expiration keeps files and URLs. A Site's main address, alias, previews and files share the policy. Updates with `--site` preserve it and reject access flags.
 
 If the server rejects protection or the response is uncertain, check Admin before trying again. Never retry without the requested restrictions.
+
+## One-click share links
+
+Anyone with the **complete link**, including the part after `#`, can open the current document or live Site without typing the password. They can forward it and use it again. The normal address still prompts for the password in a fresh browser. If you want to send the password separately, share only the normal address and omit `--share-link`.
+
+Check for `--share-link` in `mote --help` and sign in with owner OAuth. This feature needs an enabled HTTPS instance and [publication recovery](#recover-a-publication). The CLI checks both before uploading. These examples create separate publications.
+
+```sh
+mote ./dist --generate-password --share-link --expires-in 7d
+mote report.md --link --password --share-link --share-link-expires-in 24h
+```
+
+The first link follows the Site's seven-day deadline. The second lasts 24 hours and the document has no deadline. `--link` remembers only the Markdown association. Use either `--share-link-expires-in` or `--share-link-expires-at` to set a separate deadline no later than the publication's. With neither deadline, the link stays valid until revoked or the protection changes.
+
+Use `--share-link` only on a new publication with `--password` or `--generate-password`. The CLI shows a newly issued link once in an interactive terminal. It rejects pipes, redirection and `--json` before sending requests. Only the current version and its resources are accessible with this link. Updates, rollbacks, promotions and alias changes preserve it. Drafts and version previews stay outside its scope.
+
+### Manage a one-click link
+
+For a known password-protected publication, choose the relevant command. Both `document "$DOC_ID"` and `site "$SITE_ID"` work with every action.
+
+```sh
+mote access share-link show site "$SITE_ID" --json
+mote access share-link create document "$DOC_ID" --expires-in 24h
+mote access share-link rotate site "$SITE_ID"
+mote access share-link revoke site "$SITE_ID"
+```
+
+- `show` returns the status, deadline, issue time, revision and available actions. It never returns the secret. Each publication has at most one active link.
+- `create` and `rotate` require interactive confirmation. Here `--expires-in` and `--expires-at` apply only to the link. Rotation invalidates the old link and its sessions. Without a new deadline it preserves the previous absolute deadline or continues following the publication.
+- If a link leaks, use `revoke`. This invalidates its sessions and leaves password access intact. Scripts can use `--if-revision "$REVISION" --yes --json` after reviewing `show`. Revoking all reader sessions separately keeps the link usable.
+- Changing or removing the password, disabling the publication or letting it expire invalidates the link permanently. Extending the deadline before expiry can extend a link that follows the publication.
+
+After an interrupted upload, check the original operation and then `show`. Neither query can recover a password or link. An active status alone cannot confirm an interrupted rotation. Review the current state before replacing a lost link. If you also need a new password, reset it first.
 
 ## Manage existing links
 
@@ -332,7 +366,7 @@ For example, `receipt.version: 5` with `current.liveVersion: 6` means your opera
 
 Terminal results are queryable for 30 days. Confirmed records leave the pending list. `mote operation forget "$OPERATION_ID" --yes` removes only the local record. It cannot cancel a pending write or free the ID for reuse. Keep IDs out of URLs, source control and shared logs.
 
-On a known legacy instance or with recovery off, implicit uploads can proceed untracked. The terminal warns and the success JSON has no `operationId`. An explicit ID, read-only recovery or an inconclusive capability check prevents fallback.
+On a known legacy instance or with recovery off, ordinary uploads without an operation ID can proceed untracked. The terminal warns and the success JSON has no `operationId`. A request for a one-click link at creation, an explicit ID, read-only recovery or an inconclusive capability check prevents fallback.
 
 ## Static sites
 

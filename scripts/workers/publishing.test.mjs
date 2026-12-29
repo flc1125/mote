@@ -368,3 +368,29 @@ it('gates Markdown history and writes independently on API and Admin only', () =
   }
   expect(() => plan({}, { documentVersions: 'unknown' })).toThrow();
 });
+
+it('keeps share links off unless every reader and owner path is ready', () => {
+  const target = targetFor('production');
+  const vars = (role, updates) =>
+    expectedConfig(role, 'production', { ...target, storage: { ...target.storage, ...updates } })
+      .vars;
+  for (const role of ['api', 'viewer']) {
+    expect(vars(role, { shareLinks: 'off' })).not.toHaveProperty('MOTE_SHARE_LINKS');
+    expect(() => vars(role, { shareLinks: 'invalid' })).toThrow();
+    expect(() =>
+      vars(role, { shareLinks: 'write', recovery: 'read', documentVersions: 'read' }),
+    ).toThrow();
+    expect(() => vars(role, { shareLinks: 'write', accessWrites: false })).toThrow();
+    expect(vars(role, { shareLinks: 'write' }).MOTE_SHARE_LINKS).toBe('write');
+  }
+  expect(vars('viewer', { shareLinks: 'read' })).toMatchObject({
+    MOTE_SITE_DOMAIN: target.hostname,
+    MOTE_SHARE_LINKS: 'read',
+    MOTE_SITE_ALIASES: 'write',
+  });
+  const { admin, site } = publishingPlan('production', undefined, {
+    ...target.storage,
+    shareLinks: 'read',
+  });
+  for (const worker of [admin, site]) expect(worker.vars.MOTE_SHARE_LINKS).toBe('read');
+});

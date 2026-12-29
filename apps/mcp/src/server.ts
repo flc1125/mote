@@ -17,6 +17,11 @@ import {
   managementToolResult,
   managementErrorResult,
   requestManagement,
+  parseShareLinkTool,
+  requestShareLink,
+  shareLinkToolConfig,
+  shareLinkToolResult,
+  shareLinkTools,
   ManagementError,
   shareText,
   mcpAccess,
@@ -73,6 +78,8 @@ export function createMoteMcpServer(deps: McpDeps = realDeps): McpServer {
       'uploaded automatically). Use publish_html for HTML text, publish_html_file for a single file, ' +
       'or publish_site for a complete static directory. On publish tools, supply siteId only for an explicit whole-site update. ' +
       'For a new share with a password or expiry, use the matching _with_access tool. For local review alone, do not upload. ' +
+      'Only with explicit permission for both secrets in chat and tool history, use access.shareLink=true with passwordMode=generate and a fresh operationId. ' +
+      'For a known publication, read get_share_link_status first. Rotation invalidates the previous link and its sessions. Never open a one-click link automatically. ' +
       'For an explicitly requested online draft of an existing Site, supply siteId to save_html_draft or save_site_draft. Keep owner previews private. ' +
       'Only promote or discard an explicitly approved draft from list_site_drafts. Never fall back to publishing. ' +
       'Document updates and rollbacks require tracking. Other publications track automatically when supported. ' +
@@ -86,6 +93,20 @@ export function createMoteMcpServer(deps: McpDeps = realDeps): McpServer {
   registerDocumentTools(server, deps);
   registerLocalSiteTools(server, deps);
   registerDraftTools(server, deps);
+  for (const tool of shareLinkTools) {
+    server.registerTool(tool.name, shareLinkToolConfig(tool), async (args) => {
+      const input = parseShareLinkTool(tool.name, args);
+      if (!input) return managementErrorResult(new ManagementError('INVALID_ARGUMENT'));
+      try {
+        const options = await publishOptions(deps).catch(() => {
+          throw new ManagementError('UNAUTHORIZED');
+        });
+        return shareLinkToolResult(await requestShareLink(options, input));
+      } catch (error) {
+        return managementErrorResult(error);
+      }
+    });
+  }
   for (const tool of managementTools) {
     server.registerTool(tool.name, managementToolConfig(tool), async (args) => {
       const input = managementCall(tool, args);

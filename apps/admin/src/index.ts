@@ -5,8 +5,12 @@ import {
   ManagementError,
   operationMode,
   OPERATION_HEADER,
+  shareLinkRequest,
+  shareLinkResultSchema,
+  verifyShareLinkResult,
 } from '@mote/protocol';
 import {
+  manageShareLink,
   setPublicationAccess,
   type PolicyChange,
   checkSiteAlias,
@@ -75,6 +79,7 @@ export function createAdminWorker(keys?: KeyResolver) {
         const drafts = draftScope(env, owner);
         const documents = documentScope(env, owner);
         const recovery = drafts ? operationMode(env.MOTE_PUBLICATION_RECOVERY) : 'off';
+        const shareLinks = owner.writable ? operationMode(env.MOTE_SHARE_LINKS) : 'off';
         if (pathname === '/draft-preview')
           return drafts && !search ? await draftPreview(request, owner, drafts) : json(404);
         if (pathname === '/' && request.method === 'GET') {
@@ -89,6 +94,7 @@ export function createAdminWorker(keys?: KeyResolver) {
               drafts ? (drafts.writable ? 'write' : 'read') : 'off',
               recovery,
               documents ? (documents.writable ? 'write' : 'read') : 'off',
+              shareLinks !== 'off',
             ),
             {
               headers: {
@@ -166,6 +172,30 @@ export function createAdminWorker(keys?: KeyResolver) {
               return json(409, { error: 'SUBDOMAIN_UNAVAILABLE' });
           }
           return json(409);
+        }
+        if (pathname === '/api/publications/share-link') {
+          if (shareLinks === 'off' || search) return json(404);
+          const input = shareLinkRequest.safeParse(await readInput(request, MANAGEMENT_BYTES));
+          if (!input.success) throw new InvalidRequest();
+          const started = Date.now();
+          const result = await manageShareLink(
+            {
+              db: env.CATALOG,
+              spaceId: owner.spaceId,
+              actorId: owner.actorId,
+              domain: owner.siteDomain,
+              sites: true,
+              aliases: owner.aliases,
+              canEditAliases: false,
+              canEditAccess: owner.accessWritable,
+              shareLinks,
+            },
+            input.data,
+          );
+          const receipt = shareLinkResultSchema.parse(result);
+          if (!verifyShareLinkResult(receipt, input.data, 'https://' + owner.siteDomain, started))
+            throw new ManagementError('RESULT_UNKNOWN');
+          return json(200, receipt);
         }
         if (pathname === '/api/publications/access') {
           if (!owner.accessWritable) return json(403);

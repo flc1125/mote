@@ -467,7 +467,23 @@ dialog .between {
 #feedback:empty {
   display: none;
 }
-#protection .inline { flex-wrap:wrap; gap:8px }
+#shareLinks {
+  padding: 14px 0;
+  margin-top: 14px;
+  border-block: 1px solid var(--line);
+}
+#shareLinks h3 { font-size: 15px; }
+#shareLinks p { margin-top: 6px; }
+#shareLinks p:empty { display: none; }
+#shareActions .danger { padding: 6px 8px; }
+#shareUntil, #until { margin-top: 8px; }
+#protection select {
+  appearance: auto;
+  font-weight: 400;
+  border: 1px solid var(--mote-border);
+  padding: 9px 10px;
+}
+#protection .inline, #shareReceipt .inline { flex-wrap:wrap; gap:8px }
 #protection,
 #domains {
   margin-top: 16px;
