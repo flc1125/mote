@@ -166,9 +166,25 @@ export async function readOriginForm(request: Request, origin: string) {
   return new URLSearchParams(new TextDecoder().decode(bytes.subarray(0, n)));
 }
 
-// A no-referrer form sends Origin: null in Chrome. Send only the origin on
-// these two POSTs so we can require an exact match without disclosing paths.
-const formHeaders = { ...headers, 'Referrer-Policy': 'strict-origin' };
+// Chrome sends Origin: null with no-referrer. Keep the origin for POST checks.
+// These forms carry credentials. Ask the edge to leave their HTML untouched.
+const formHeaders = {
+  ...headers,
+  'Cache-Control': 'no-store, no-transform',
+  'Content-Type': 'text/html; charset=utf-8',
+  'Referrer-Policy': 'strict-origin',
+};
+
+// Edge-injected scripts can inherit CSP nonces. Authorize only the exact
+// inline script for this page, even if an intermediary rewrites the HTML.
+async function scriptedFormHeaders(script: string, formAction: string) {
+  const bytes = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(script));
+  const hash = btoa(String.fromCharCode(...new Uint8Array(bytes)));
+  return {
+    ...formHeaders,
+    'Content-Security-Policy': `default-src 'none'; script-src 'sha256-${hash}'; form-action ${formAction}; base-uri 'none'; frame-ancestors 'none'`,
+  };
+}
 
 function passwordPage(csrf: string, error = false) {
   const nonce = randomToken(16);
@@ -180,7 +196,6 @@ function passwordPage(csrf: string, error = false) {
       status: error ? 403 : 200,
       headers: {
         ...formHeaders,
-        'Content-Type': 'text/html; charset=utf-8',
         'Content-Security-Policy': `default-src 'none'; style-src 'nonce-${nonce}'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'`,
       },
     },
@@ -301,20 +316,14 @@ export async function unlock(db: CatalogDatabase, request: Request, shares = fal
   if (!site) return remember(redirect(target.href), token);
   return handoffPage(target, ticket, token);
 }
-function handoffPage(target: URL, ticket: string, token: string) {
-  const nonce = randomToken(16);
+async function handoffPage(target: URL, ticket: string, token: string) {
+  const script = 'document.forms[0].submit()';
   return remember(
     new Response(
       `<!doctype html><html lang="zh-CN"><meta charset="utf-8"><title>Mote</title>
     <form method="post" action="${target.origin + EXCHANGE}"><input type="hidden" name="ticket" value="${ticket}"><noscript><button>继续访问</button></noscript></form>
-    <script nonce="${nonce}">document.forms[0].submit()</script></html>`,
-      {
-        headers: {
-          ...formHeaders,
-          'Content-Type': 'text/html; charset=utf-8',
-          'Content-Security-Policy': `default-src 'none'; script-src 'nonce-${nonce}'; form-action ${target.origin}; base-uri 'none'; frame-ancestors 'none'`,
-        },
-      },
+    <script>${script}</script></html>`,
+      { headers: await scriptedFormHeaders(script, target.origin) },
     ),
     token,
   );
@@ -368,6 +377,14 @@ function shareFailure() {
   });
 }
 
+const shareScript = `{
+ const value=location.hash.slice(1);
+ history.replaceState(null,'','/s');
+ if(/^[0-9a-f]{64}$/.test(value)){
+ const f=document.forms[0];f.elements.secret.value=value;f.submit();
+ }else{document.body.textContent='链接无效或已过期，请联系分享者。'}
+ }`;
+
 // Only this trusted page sees the fragment. Clear it before submitting or
 // navigating: a fragment left on a redirect could reach user-authored JS.
 export async function shareEntry(
@@ -388,7 +405,6 @@ export async function shareEntry(
   const token = browser(request);
   if (request.method === 'GET') {
     const session = token ?? randomToken();
-    const nonce = randomToken(16);
     const start = Date.now();
     const csrf = start + '.' + (await digest(session + '/share/' + start));
     return remember(
@@ -397,20 +413,8 @@ export async function shareEntry(
  <title>一键访问 · Mote</title>
  <form method="post" action="/s"><input type="hidden" name="csrf" value="${csrf}"><input type="hidden" name="secret"></form>
  <noscript>请启用 JavaScript，或使用原地址和密码访问。</noscript>
- <script nonce="${nonce}">{
- const value=location.hash.slice(1);
- history.replaceState(null,'','/s');
- if(/^[0-9a-f]{64}$/.test(value)){
- const f=document.forms[0];f.elements.secret.value=value;f.submit();
- }else{document.body.textContent='链接无效或已过期，请联系分享者。'}
- }</script></html>`,
-        {
-          headers: {
-            ...formHeaders,
-            'Content-Type': 'text/html; charset=utf-8',
-            'Content-Security-Policy': `default-src 'none'; script-src 'nonce-${nonce}'; form-action 'self' https://*.${domain}; base-uri 'none'; frame-ancestors 'none'`,
-          },
-        },
+ <script>${shareScript}</script></html>`,
+        { headers: await scriptedFormHeaders(shareScript, `'self' https://*.${domain}`) },
       ),
       session,
     );

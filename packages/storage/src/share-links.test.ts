@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { beforeAll, afterAll, it, expect } from 'vitest';
 import { testSchema } from '../test-schema.js';
@@ -135,6 +136,22 @@ const submit = (url: string, cookie: string, data: Record<string, string>) =>
     headers: { cookie, Origin: root, 'Content-Type': 'application/x-www-form-urlencoded' },
     body: new URLSearchParams(data).toString(),
   });
+function expectIsolatedScript(headers: Headers, html: string, formAction: string) {
+  expect(headers.get('Cache-Control')).toBe('no-store, no-transform');
+  expect(headers.get('Referrer-Policy')).toBe('strict-origin');
+  expect(html.match(/<script\b/gi)).toHaveLength(1);
+  const script = html.match(/<script>([\s\S]+?)<\/script>/)![1]!;
+  const hash = createHash('sha256').update(script).digest('base64');
+  expect(headers.get('Content-Security-Policy')).toBe(
+    `default-src 'none'; script-src 'sha256-${hash}'; form-action ${formAction}; base-uri 'none'; frame-ancestors 'none'`,
+  );
+}
+
+it('restricts the share entry to the exact fragment-clearing script', async () => {
+  const entry = await shareEntry(f.db, browser(root + '/s'), domain, aliases);
+  expectIsolatedScript(entry.headers, await entry.text(), "'self' https://*.mote.pub");
+});
+
 async function redeem(link: string, cookie = '', db = f.db) {
   const url = root + '/s';
   const resp = await shareEntry(f.db, browser(url, cookie), domain, aliases);
@@ -209,9 +226,10 @@ it('permits only live Site hosts, single-use browser-bound handoffs, and revokes
   const begin = async (url: string) => {
     const first = (await checkReader(db, browser(url), state!.policy, domain, true, true))!;
     const page = await unlock(db, browser(first.headers.get('location')!, token), true);
-    return { cookie: getCookie(first), body: await page.text() };
+    return { cookie: getCookie(first), body: await page.text(), headers: page.headers };
   };
   const link = await begin(host + '/');
+  expectIsolatedScript(link.headers, link.body, host);
   const ticket = link.body.match(/name="ticket" value="([^"]+)"/)![1]!;
   const finish = (cookie: string, t: string) =>
     exchange(db, submit(host + '/_mote/reader', cookie, { ticket: t }), domain, true);

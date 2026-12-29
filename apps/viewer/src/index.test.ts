@@ -705,7 +705,7 @@ it('accepts a fragment through the trusted root form and gates both the document
   const get = (path: string, cookie = '') =>
     viewer.fetch(new Request(origin + path, { headers: { Cookie: cookie } }), cfg);
   const entry = await get('/s');
-  expect(entry.headers.get('Cache-Control')).toBe('no-store');
+  expect(entry.headers.get('Cache-Control')).toBe('no-store, no-transform');
   expect(entry.headers.get('Content-Security-Policy')).toContain("frame-ancestors 'none'");
   expect((await get('/s?pwd=example')).status).toBe(404);
   expect((await viewer.fetch(new Request('https://other.example/s'), cfg)).status).toBe(404);
