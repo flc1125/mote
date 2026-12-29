@@ -1,4 +1,4 @@
-import { operationIdSchema } from '@mote/protocol';
+import { operationIdSchema, shareDeadline } from '@mote/protocol';
 import { randomUUID } from 'node:crypto';
 import { DOCUMENT_HELP, runDocument } from './document-commands.js';
 import { documentProject, projectFile, DocumentLinkError } from './document-project.js';
@@ -17,7 +17,7 @@ import {
   runLocalSite,
 } from './site-commands.js';
 import { SiteProjectError } from './site-project.js';
-import { MANAGEMENT_HELP, runManagement } from './manage.js';
+import { MANAGEMENT_HELP, runManagement, shareLinkDelivery } from './manage.js';
 import { DRAFT_HELP, runDraft, selectsDraftVersion } from './draft-commands.js';
 import { lstat } from 'node:fs/promises';
 import { resolve } from 'node:path';
@@ -84,7 +84,7 @@ Usage:
   mote site status|link|unlink     Manage a local association (see mote site --help)
   mote site drafts|promote|discard Manage private drafts (see mote site --help)
   mote site subdomain <action>      Check, bind or detach a site name
-  mote access <action>              Show settings, manage passwords, sessions and expiry
+  mote access <action>              Manage passwords, share links, sessions and expiry
   mote mcp                          Start the local MCP server over stdio
   mote login [--api <url>] [login options]
   mote auth login [--no-browser] [--client-id <id>] [--credential-store keyring|file]
@@ -107,6 +107,9 @@ Options:
   --password                  Prompt privately twice for a new publication
   --password-stdin            Read one password line from redirected stdin
   --generate-password         Generate and show a password once (interactive terminal only)
+  --share-link                Issue a one-click link with --password or --generate-password
+  --share-link-expires-in <duration>  Limit the link separately, e.g. 24h
+  --share-link-expires-at <timestamp> Limit the link to an RFC 3339 time with offset or Z
   --lock-until-set            Block access until a password is set in Admin
   --expires-in <duration>     Expire after e.g. 30m, 24h or 7d
   --expires-at <timestamp>    Expire at an RFC 3339 time with offset or Z
@@ -147,14 +150,20 @@ export function formatBytes(bytes: number): string {
   return `${value.toFixed(1)} ${unit}`;
 }
 
-function accessSummary({ access, generatedPassword }: PublishResponse | SitePublishResult) {
+function accessSummary({
+  access,
+  generatedPassword,
+  shareUrl,
+  shareLinkExpiresAt,
+}: PublishResponse | SitePublishResult) {
   if (!access) return '';
   return (
     '\nAccess: ' +
     (access.mode === 'pending' ? 'locked until set in Admin' : access.mode) +
     '\nExpires: ' +
     (access.expiresAt ?? 'never') +
-    (generatedPassword ? '\nPassword (shown once): ' + terminalText(generatedPassword) : '')
+    (generatedPassword ? '\nPassword (shown once): ' + terminalText(generatedPassword) : '') +
+    (shareUrl ? '\n' + shareLinkDelivery(shareUrl, shareLinkExpiresAt) : '')
   );
 }
 function extractPublishInput(positionals: string[]): string {
@@ -191,6 +200,9 @@ const cliOptions = {
   password: { type: 'boolean', multiple: true },
   'password-stdin': { type: 'boolean', multiple: true },
   'generate-password': { type: 'boolean', multiple: true },
+  'share-link': { type: 'boolean' },
+  'share-link-expires-in': { type: 'string' },
+  'share-link-expires-at': { type: 'string' },
   'lock-until-set': { type: 'boolean', multiple: true },
   'expires-at': { type: 'string', multiple: true },
   'expires-in': { type: 'string', multiple: true },
@@ -272,6 +284,9 @@ export async function run(argv: string[], io: CliIO, deps: RunDeps = {}): Promis
               'password',
               'password-stdin',
               'generate-password',
+              'share-link',
+              'share-link-expires-in',
+              'share-link-expires-at',
               'lock-until-set',
               'expires-in',
               'expires-at',
@@ -350,6 +365,29 @@ export async function run(argv: string[], io: CliIO, deps: RunDeps = {}): Promis
       .flat()
       .filter(Boolean);
     const times = [...(values['expires-at'] ?? []), ...(values['expires-in'] ?? [])];
+    const share = values['share-link'];
+    const shareLinkExpiresIn = values['share-link-expires-in'];
+    const shareLinkExpiresAt = values['share-link-expires-at'];
+    if (share || shareLinkExpiresIn !== undefined || shareLinkExpiresAt !== undefined) {
+      if (
+        !share ||
+        (!values.password && !values['generate-password']) ||
+        flags.length !== new Set(flags).size ||
+        (shareLinkExpiresIn !== undefined && shareLinkExpiresAt !== undefined)
+      )
+        throw new CliError(
+          'Use --share-link with --password or --generate-password and at most one share link deadline.',
+        );
+      if (
+        values.json ||
+        !io.stdoutIsTTY ||
+        !io.stderrIsTTY ||
+        !(deps.interactive ?? process.stdin.isTTY)
+      )
+        throw new CliError(
+          'One-click share links require an interactive terminal without --json or redirection.',
+        );
+    }
     const protect = methods.length + times.length > 0;
     if (
       protect &&
@@ -365,6 +403,22 @@ export async function run(argv: string[], io: CliIO, deps: RunDeps = {}): Promis
       throw new CliError(
         'Generated passwords require an interactive terminal. Use --lock-until-set instead.',
       );
+    const access: PublicationAccess | undefined = protect
+      ? {
+          passwordMode:
+            values.password || values['password-stdin']
+              ? 'provided'
+              : values['generate-password']
+                ? 'generate'
+                : values['lock-until-set']
+                  ? 'pending'
+                  : 'none',
+          expiresIn: values['expires-in']?.[0],
+          expiresAt: values['expires-at']?.[0],
+          ...(share ? { shareLink: true, shareLinkExpiresIn, shareLinkExpiresAt } : {}),
+        }
+      : undefined;
+    if (access?.shareLink) shareDeadline(access);
     const json = values.json;
     const verbose = values.verbose && !json;
 
@@ -538,20 +592,6 @@ export async function run(argv: string[], io: CliIO, deps: RunDeps = {}): Promis
     };
 
     progress(`Scanning ${terminalText(file)}…`);
-    const access: PublicationAccess | undefined = protect
-      ? {
-          passwordMode:
-            values.password || values['password-stdin']
-              ? 'provided'
-              : values['generate-password']
-                ? 'generate'
-                : values['lock-until-set']
-                  ? 'pending'
-                  : 'none',
-          expiresIn: values['expires-in']?.[0],
-          expiresAt: values['expires-at']?.[0],
-        }
-      : undefined;
     if (values['password-stdin'] && !deps.passwordInput && process.stdin.isTTY)
       throw new CliError('Redirect stdin or use --password');
     if (values.password && !io.stderrIsTTY)

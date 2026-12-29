@@ -649,3 +649,27 @@ it('keeps JSON parsing errors when global options precede the draft command', as
     expect(JSON.parse(result.err[0]!)).toMatchObject({ error: { code: 'INVALID_ARGUMENT' } });
   }
 });
+
+it('explains how access management affects a one-click link before confirmation', async () => {
+  const protectedSite = {
+    ...current,
+    access: { mode: 'password', expiresAt: null },
+    actions: ['generate', 'revoke', 'expiry', 'remove-password'],
+  };
+  for (const [args, consequence] of [
+    [['sessions', 'revoke', 'site', id], /one-click link stays valid/i],
+    [['password', 'set', 'site', id, '--generate-password'], /invalidate.*one-click link/i],
+    [['password', 'remove', 'site', id], /invalidate.*one-click link/i],
+    [['expiry', 'set', 'site', id, '--expires-in', '1d'], /extend.*one-click link/i],
+  ] as const) {
+    const confirmManagement = vi
+      .fn<(message: string) => Promise<boolean>>()
+      .mockResolvedValue(false);
+    const result = await execute(['access', ...args], [protectedSite], {
+      interactive: true,
+      confirmManagement,
+    });
+    expect(result.requests).toHaveLength(1);
+    expect(confirmManagement.mock.calls[0]![0]).toMatch(consequence);
+  }
+});

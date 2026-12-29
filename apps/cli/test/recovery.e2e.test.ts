@@ -38,6 +38,7 @@ function scenario(afterWrite?: () => Promise<void>) {
     MOTE_SITE_DRAFTS: 'write',
     MOTE_DOCUMENT_VERSIONS: 'write',
     MOTE_PUBLICATION_RECOVERY: 'write',
+    MOTE_SHARE_LINKS: 'off',
     MOTE_PUBLISHERS: JSON.stringify({
       spaceId: 'personal',
       actors: { ['user:' + subject]: 'owner' },
@@ -53,7 +54,12 @@ function scenario(afterWrite?: () => Promise<void>) {
     const terminal = args.includes('--generate-password');
     const code = await run(
       terminal ? args : [...args, '--json'],
-      { stdoutIsTTY: terminal, stdout: (s) => out.push(s), stderr: (s) => err.push(s) },
+      {
+        stdoutIsTTY: terminal,
+        stderrIsTTY: terminal,
+        stdout: (s) => out.push(s),
+        stderr: (s) => err.push(s),
+      },
       {
         interactive: terminal,
         store,
@@ -271,5 +277,45 @@ it('keeps the new URL if linking fails after the only upload, and repairs the li
   expect(
     (await execute([html, '--document', created.data.id, '--if-revision', '2', '--yes'])).code,
   ).toBe(1);
+  expect(writes).toHaveLength(1);
+});
+
+it('recovers a lost one-click publication by operation ID and revokes only the link after review', async () => {
+  const { dir, execute, recover, writes, env } = scenario();
+  env.MOTE_SHARE_LINKS = 'write';
+  await mkdir(dir);
+  await writeFile(join(dir, 'index.html'), '<h1>Report</h1>');
+  const { receipt } = await recover(
+    [
+      dir,
+      '--generate-password',
+      '--share-link',
+      '--expires-in',
+      '7d',
+      '--share-link-expires-in',
+      '1h',
+    ],
+    'create-site',
+  );
+  expect(receipt).toMatchObject({ generatedPasswordLost: true, access: { mode: 'password' } });
+  expect(receipt).not.toHaveProperty('shareUrl');
+  const target = ['site', receipt.siteId];
+  const show = await execute(['access', 'share-link', 'show', ...target]);
+  expect(show.data).toMatchObject({ status: 'active', followsPublication: false });
+  expect(show.data).not.toHaveProperty('shareUrl');
+  expect(Date.parse(show.data.expiresAt)).toBeLessThan(Date.parse(receipt.access.expiresAt));
+  env.MOTE_SHARE_LINKS = 'read';
+  const revoke = await execute([
+    'access',
+    'share-link',
+    'revoke',
+    ...target,
+    '--if-revision',
+    String(show.data.revision),
+    '--yes',
+  ]);
+  expect(revoke.data).toMatchObject({ status: 'revoked', revision: show.data.revision + 1 });
+  expect(revoke.data).not.toHaveProperty('shareUrl');
+  expect((await execute(['access', 'show', ...target])).data.access).toEqual(receipt.access);
   expect(writes).toHaveLength(1);
 });

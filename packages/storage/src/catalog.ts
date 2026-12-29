@@ -81,6 +81,7 @@ export function createCatalog(db: Pick<CatalogDatabase, 'prepare'>) {
 }
 
 export interface StorageBindings {
+  MOTE_SHARE_LINKS?: string;
   MOTE_STORAGE_MODE?: string;
   CATALOG?: CatalogDatabase;
 }

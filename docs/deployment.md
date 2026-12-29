@@ -143,6 +143,17 @@ Management defaults to `off` when omitted. Both API environments explicitly set 
 
 To pause writes, switch both settings back to `"read"`. To disable management, omit both settings. Preserve all reader checks and stored policies. The owner can complete pending password setup in Admin.
 
+## One-click links
+
+Issuance and redemption are off by default. Use the same environment and D1 database for all four Workers. Deploy in this order.
+
+1. Keep `storage.shareLinks` and `MOTE_SHARE_LINKS` unset. Deploy compatible API, Admin, Viewer and Site builds. Back up D1, rehearse restoration and apply `packages/storage/migrations/0011_share_links.sql` after 0010. Verify that the three new tables are empty. Existing publications, passwords, R2 objects and URLs need no conversion.
+2. Verify HTTPS at the instance root and on every live Site host. Confirm that `GET /s` and `POST /s` reach Viewer without redirects, caching, Access login or request body logging. Keep the existing owner protection on `POST /api/v1/management`. Leave the feature off where HTTPS is incomplete.
+3. Set `storage.shareLinks` to `"read"` for the target in `scripts/workers/targets.json`. Mirror `MOTE_SHARE_LINKS = "read"` in both API and Viewer Wrangler vars. Set Viewer's `MOTE_SITE_DOMAIN` to the instance hostname and mirror the API's alias settings. Admin and Site configs are generated. Verify both readers and the owner's `share-link-capabilities` response. This mode allows status and redemption. Owners with access write permissions can also revoke links.
+4. After verifying all four builds, change the same three mode settings to `"write"`. Issuance requires managed storage, writable owner management, access writes and writable publication recovery. Test protected creation, alias changes, rotation, separate password and link sessions, expiry and withdrawal on approved samples. Keep secrets out of logs and screenshots.
+
+For rollback, return to `"read"` first. Keep revocation available. Before restoring older policy writers, revoke outstanding links, verify that existing grants and handoffs fail, then disable redemption. Retain the schema and managed reader checks.
+
 ## Private Site drafts
 
 Drafts are off by default. The following steps require independent review for each environment. Use isolated storage and approved, non-sensitive sample files.

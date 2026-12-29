@@ -78,7 +78,7 @@ export async function writeDocument(
         return await switchDocumentVersion(scope, id, revision, lease, data);
       }
       if (action !== 'update-document' || data.getAll('document').length !== 1) throw invalid();
-      await takeAccess(data, false, true);
+      await takeAccess(data, { update: true });
       const bundle = await prepareBundle(data, env.DOCUMENTS, undefined, id);
       const { entryName, markdownBytes, assets } = bundle;
       const createdAt = new Date().toISOString();

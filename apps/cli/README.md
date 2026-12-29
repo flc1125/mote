@@ -69,6 +69,16 @@ mote ./dist --lock-until-set --json
 
 Use `--expires-in 7d` alone for a time-limited link. For a fixed deadline, use `--expires-at` with a time zone. Check the returned access mode and expiration before sharing. Manage existing links with [owner commands](#manage-existing-links) or Admin. See [passwords and expiration](https://github.com/flc1125/mote/blob/main/docs/cli.md#passwords-and-expiration) for automation options.
 
+## One-click share links
+
+Check `mote --help` for `--share-link`. On enabled HTTPS instances, owners signed in with OAuth can issue one link for the current password-protected document or live Site. For example, publish a report for seven days with a link valid for one day.
+
+```sh
+mote report.md --generate-password --expires-in 7d --share-link --share-link-expires-in 24h
+```
+
+Anyone with the full link can open it and forward it. The normal URL still accepts the password. Creation requires tracking and displays the link once in an interactive terminal, with no pipes, redirection or `--json`. For an existing document, use `mote access share-link show document "$DOC_ID"` to review its status and `revoke` if it leaks. See [one-click share links](https://github.com/flc1125/mote/blob/main/docs/cli.md#one-click-share-links) for rotation and expiry.
+
 ## Static sites
 
 On a Site-enabled instance, publish a single HTML file as `index.html` or a complete build directory with a root `index.html`. Scripts can run in the browser. Review the files before publishing.
@@ -102,7 +112,7 @@ mote operation pending --json
 mote operation status "$OPERATION_ID" --json
 ```
 
-Check the original receipt and the current version separately. If the outcome is unknown, keep the ID and avoid resubmitting. A generated password cannot be recovered.
+Check the original receipt and the current version separately. If the outcome is unknown, keep the ID and avoid resubmitting. Neither the generated password nor a one-click link can be recovered.
 
 ## Manage existing links
 
@@ -123,7 +133,7 @@ Run `mote login` in a terminal, then configure your MCP client to launch the ins
 
 For [Markdown updates](https://github.com/flc1125/mote/blob/v0.11.0/docs/mcp.md#markdown-versions), read `list_document_versions` first. Supply `documentId`, the reviewed `revision` and a fresh `operationId` to `publish_markdown_file` for a local file or `publish_markdown` for text. Use `rollback_document` to restore a selected version.
 
-For a new protected share, use the matching [`_with_access` tool](https://github.com/flc1125/mote/blob/main/docs/mcp.md#protected-creation). Choose `passwordMode: "pending"` to keep the password out of chat. To update a Site, use its regular tool with `siteId`.
+For a new protected share, use the matching [`_with_access` tool](https://github.com/flc1125/mote/blob/main/docs/mcp.md#protected-creation). Choose `passwordMode: "pending"` to keep the password out of chat. Only request `shareLink: true` with `passwordMode: "generate"` after the owner agrees to both secrets appearing in the conversation and tool history. To update a Site, use its regular tool with `siteId`.
 
 ```json
 {

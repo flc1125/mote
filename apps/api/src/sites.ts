@@ -146,6 +146,7 @@ export interface SitePublisher {
   bucket: R2Bucket;
   aliases: AliasPolicy;
   accessEnabled?: boolean;
+  shareEnabled?: boolean;
 }
 
 function htmlForm(html: string, access?: unknown) {
@@ -188,7 +189,7 @@ export async function saveDraftRequest(
 
 export async function publishSiteRequest(
   input: Request | { html: string; beforeRead: number; subdomain?: string; access?: unknown },
-  { bucket, db, actor, domain, aliases, accessEnabled }: SitePublisher,
+  { bucket, db, actor, domain, aliases, accessEnabled, shareEnabled }: SitePublisher,
   siteId?: string,
   operation?: OperationLease,
 ) {
@@ -204,7 +205,11 @@ export async function publishSiteRequest(
   if (fromMcp && target && target.lastChange > input.beforeRead)
     throw new PublishError(ErrorCode.Conflict, 'site changed during upload');
   const form = await siteForm(input);
-  const access = await takeAccess(form, !!accessEnabled, !!target);
+  const access = await takeAccess(form, {
+    enabled: accessEnabled,
+    update: !!target,
+    shareDomain: shareEnabled ? operation?.domain : undefined,
+  });
   const manifest = parseManifest(form);
   const subdomain = fromMcp ? input.subdomain : manifest.subdomain;
   if (subdomain !== undefined) {

@@ -12,6 +12,7 @@ export function page(
   draftMode: 'off' | 'read' | 'write' = 'off',
   recoveryMode: 'off' | 'read' | 'write' = 'off',
   documentMode: 'off' | 'read' | 'write' = 'off',
+  shareLinks = false,
 ) {
   return `<!doctype html>
 <html lang="zh-CN"><head>
@@ -56,12 +57,34 @@ export function page(
     <details id="protection">
       <summary>访问权限 · <span id="policyLabel"></span></summary>
       <p id="deadline" class="muted"></p>
+      ${
+        shareLinks
+          ? `<section id="shareLinks" aria-labelledby="shareHeading">
+        <h3 id="shareHeading">一键访问链接</h3>
+        <p id="shareStatus" role="status"></p>
+        <p id="shareHint" class="muted"></p>
+        <label id="shareExpiry" hidden>一键链接有效期
+          <select id="shareDuration">
+            <option id="shareDefault" value="default">跟随作品期限</option>
+            <option value="1h">1 小时</option><option value="24h">24 小时</option>
+            <option value="7d">7 天</option><option value="custom">指定时间</option>
+          </select>
+        </label>
+        <input type="datetime-local" id="shareUntil" aria-label="一键链接本地截止时间" hidden>
+        <div id="shareActions" class="controls inline" hidden>
+          <button class="btn primary" id="issueShare" hidden>生成一键链接</button>
+          <button class="danger" id="revokeShare" hidden>撤销一键链接</button>
+        </div>
+        <p id="shareIssue" class="danger" role="alert"></p>
+      </section>`
+          : ''
+      }
       <section id="policyControls" ${accessWritable ? '' : 'hidden'}>
         <label>新访问密码<input type="password" id="newPassword" autocomplete="new-password" maxlength="256"></label>
         <label>再次输入<input type="password" id="repeatPassword" autocomplete="new-password" maxlength="256"></label>
         <div class="controls inline"><button class="btn primary" id="setPassword">保存密码</button><button class="btn" id="generate">生成随机密码</button></div>
-        <div class="controls inline"><button class="btn" id="revoke">撤销全部会话</button><button class="danger" id="unprotect">改为凭链接访问</button></div>
-        <label>分享有效期 <select id="duration"><option value="1h">1 小时</option><option value="24h">24 小时</option><option value="7d" selected>7 天</option><option value="custom">指定时间</option></select></label>
+        <div class="controls inline"><button class="btn" id="revoke">撤销全部读者会话</button><button class="danger" id="unprotect">改为凭链接访问</button></div>
+        <label>作品有效期 <select id="duration"><option value="1h">1 小时</option><option value="24h">24 小时</option><option value="7d" selected>7 天</option><option value="custom">指定时间</option></select></label>
         <input type="datetime-local" id="until" aria-label="本地截止时间" hidden>
         <div class="controls inline"><button class="btn" id="setExpiry">设置有效期</button><button class="danger" id="clearExpiry">取消期限</button></div>
       </section>
@@ -88,6 +111,16 @@ export function page(
     <div class="between controls" id="saveBar"><button id="archive" class="btn">归档</button><button id="save" class="btn primary">保存修改</button></div>
     <div class="between controls" id="actions"><button id="access"></button><button class="danger" id="remove">永久删除</button></div>
   </section>
+  ${
+    shareLinks
+      ? `<section id="shareReceipt" hidden>
+    <p id="shareValidity"></p>
+    <p>持有完整链接的人无需密码即可访问当前正式内容。仅本次可复制，关闭后无法找回。</p>
+    <div class="controls inline"><button id="copyShare" class="btn primary">复制一键链接</button><button id="doneShare" class="btn">完成</button></div>
+    <p id="shareCopied" role="status"></p>
+  </section>`
+      : ''
+  }
   <section id="confirmation" hidden>
     <p id="impact"></p>
     <p id="draftWarning" class="danger" hidden>上线后读者仍无法访问。</p>

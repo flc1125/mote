@@ -1,6 +1,6 @@
 ---
 name: mote
-description: Publish Markdown, HTML or static builds with Mote, check static files offline, link a project, save or promote private Site drafts, update Markdown or a Site at the same URL, review or roll back a document version, recover a publication after a lost response, or manage an existing Mote link. 用于 Mote 离线检查、项目关联、Site 草稿预览与上线、断线后核对发布结果、分享文档或站点、Markdown 版本查询与回滚、同址更新、子域名、密码、读者会话与有效期管理。仅编辑、构建或本地预览时不发布。
+description: Publish Markdown, HTML or static builds with Mote, check static files offline, link a project, save or promote private Site drafts, update Markdown or a Site at the same URL, review or roll back a document version, recover a publication after a lost response, issue or revoke a one-click share link, or manage an existing Mote link. 用于 Mote 离线检查、项目关联、Site 草稿预览与上线、断线后核对发布结果、分享文档或站点、Markdown 版本查询与回滚、同址更新、子域名、密码、一键访问链接、读者会话与有效期管理。仅编辑、构建或本地预览时不发布。
 ---
 
 # Mote 发布与链接管理
@@ -23,6 +23,7 @@ description: Publish Markdown, HTML or static builds with Mote, check static fil
 | 查看、上线或丢弃草稿                                | 读取该站草稿，核对选定快照、修订号和访问状态。只有明确要求才上线或丢弃，无需再上传                                                    |
 | 记住本地项目对应的站点、查看或解除关联              | 核对项目根和目标，只操作本地关联，不上传或修改线上站点                                                                                |
 | 核对上次发布是否完成、找回丢失的回执                | 查原操作编号，区分当时提交的版本与当前线上版本。只查询，不上传                                                                        |
+| 给设密作品签发、查看、重新生成或撤销一键访问链接    | 新建用受保护工具一次提交。已有作品先只读查询一键链接状态，按授权操作，不重发作品                                                      |
 | 只改别名、密码、读者会话或期限                      | 按实例、内容类型和 ID 读设置，无需源码、构建或上传                                                                                    |
 | 预览或删除文档版本、回滚 Site、停用、恢复或删除链接 | 引导本人使用该实例的 Admin                                                                                                            |
 
@@ -35,7 +36,7 @@ description: Publish Markdown, HTML or static builds with Mote, check static fil
 - [Markdown](references/markdown.md) 说明文本与文件入口、项目关联、同址更新、历史回滚、相对图片和渲染限制。
 - [HTML 与 Site](references/sites.md) 说明离线检查、项目关联、跨会话找回站点、草稿和整站更新。要用本地项目定位已有站点时也读这份。
 - [管理已有链接](references/management.md) 列出查询与变更命令、修订号和执行顺序。
-- [密码与有效期](references/access-control.md) 区分新建、修改、锁定和生成密码。
+- [密码、一键访问与有效期](references/access-control.md) 说明创建、签发授权、交付与撤销。
 - [工具与登录](references/authentication.md) 用于核对客户端、实例、登录及权限。Markdown 关联、历史、同址更新和回滚需要 `mote-cli` 0.11.0 或更新版本。远程 MCP 按实际工具和参数判断。
 - [预览、验收与交付](references/verification.md) 用于本地预览和每次线上操作后的核实。
 - [发布结果查询与中断恢复](references/recovery.md) 用于写入前保存编号，断线后找回这次提交的结果。
@@ -45,7 +46,7 @@ description: Publish Markdown, HTML or static builds with Mote, check static fil
 
 1. 使用指定或已配置的 Mote 实例。按需检查 CLI 帮助或 MCP 的 `tools/list` 与参数。远程 MCP 只收文本，本地文件或目录用本地 MCP 或 CLI。每次发布选一个入口，提交一次。发布、文档更新与回滚、保存草稿和上线支持追踪。提交前按[恢复指引](references/recovery.md)核对实例能力，保留本次编号或本地待核对记录。
 2. 默认持有链接即可阅读，Site 会执行 JavaScript。上传本地 Site 前优先用 `mote site check` 或 `check_site_files`，核对 `ok` 和问题清单。只在客户端缺少检查能力时手动检查。发现凭据、私有数据或缺失的必需文件时先停下。不要上传未经检查的源码目录。
-3. 新建时一次提交用户要求的全部保护。不得省略条件改发公开链接。自选密码由本人私下输入。仅在本人明确同意密码进入对话和工具历史后才用 MCP 生成，单独交付一次。
+3. 新建时一次提交用户要求的全部保护。不得省略条件改发公开链接。自选密码由本人私下输入。仅在本人明确同意密码进入对话和工具历史后才用 MCP 生成。只有另获一键链接交付许可时，才在同一次受追踪发布中加 `access.shareLink: true`。只要求密码或要求分渠道告知密码时省略。
 4. 只有明确要求同址更新或保存线上草稿才带核实的站点 ID 上传。草稿只能用专用命令或工具，缺少能力就停下。项目关联只提供候选目标，通过它找回目标时还要核对同实例线上设置。不能失败后改为新建。管理写入先核对 `actions`，逐步使用最新 `revision`，非交互 CLI 带 `--if-revision <n> --yes --json`。先加保护，再改名或续期。
-5. 核对 CLI JSON 或 MCP `structuredContent`。草稿按 `status` 区分本人预览、上线和丢弃。只有正式发布成功才优先交付 `customUrl`，否则用 `url`，原样给一次。Markdown 更新与回滚附上前后版本，Site 附 ID 与版本。说明读者限制、带时区的截止时间和实际验证范围。不要把私密链接发到日志、提交或第三方服务。
+5. 核对 CLI JSON 或 MCP `structuredContent`。草稿按 `status` 区分本人预览、上线和丢弃。签发成功且获准交付时，先单独给一行可复制的 `shareUrl`，再按授权提供原地址和密码。原地址优先用 `customUrl`，否则用 `url`，原样给一次。禁止自动打开一键链接。Markdown 更新与回滚附上前后版本，Site 附 ID 与版本。说明读者限制、带时区的截止时间和实际验证范围。不要把私密链接发到日志、提交或第三方服务。
 6. 收到冲突、断线或结果不明时停止写入，优先按原编号只读查询。已成功但页面检查失败时保留回执并说明问题。两种情况都不自动重发、回滚或切换身份。

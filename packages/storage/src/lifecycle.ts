@@ -1,3 +1,4 @@
+import { hasShareLinks, invalidateShare } from './share-policy.js';
 import { isDocumentId } from '@mote/core';
 import type { LegacyBucket } from './backfill.js';
 import { documentTombstone, type CatalogDatabase, type Layout } from './catalog.js';
@@ -50,6 +51,7 @@ export async function changeAccess(
       .prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='reader_sessions'")
       .first());
   const remove = action === 'delete';
+  const shares = migrated && (await hasShareLinks(db));
   const result = await mutatePublication(
     db,
     target,
@@ -64,19 +66,17 @@ export async function changeAccess(
     undefined,
     migrated
       ? (op) =>
-          [
-            'reader_sessions',
-            'reader_challenges',
-            ...(remove ? ['publication_passwords'] : []),
-          ].map((table) =>
-            db
-              .prepare(
-                'DELETE FROM ' +
-                  table +
-                  ' WHERE publication_id=(SELECT publication_id FROM operations WHERE operation_id=?)',
-              )
-              .bind(op),
-          )
+          ['reader_sessions', 'reader_challenges', ...(remove ? ['publication_passwords'] : [])]
+            .map((table) =>
+              db
+                .prepare(
+                  'DELETE FROM ' +
+                    table +
+                    ' WHERE publication_id=(SELECT publication_id FROM operations WHERE operation_id=?)',
+                )
+                .bind(op),
+            )
+            .concat(shares ? invalidateShare(db, op, action) : [])
       : undefined,
   );
   if (!result) return null;

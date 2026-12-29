@@ -1,4 +1,5 @@
 export * from './access.js';
+export * from './share-links.js';
 export * from './reader.js';
 export * from './catalog.js';
 export * from './documents.js';

@@ -17,6 +17,7 @@ import {
   validatePublishManifest,
   type DocumentManifest,
   type PublishManifest,
+  type PublishResponse,
 } from '@mote/protocol';
 
 import {
@@ -39,6 +40,7 @@ export type PublishTarget =
       db: CatalogDatabase;
       actor: PublicationActor;
       accessEnabled?: boolean;
+      shareEnabled?: boolean;
     };
 
 /** A publish failure that maps to a client-facing error response (§18). */
@@ -59,10 +61,18 @@ export const accessFields = [
   'expiresIn',
   'expiresAt',
   'generatedPassword',
+  'shareLink',
+  'shareLinkExpiresIn',
+  'shareLinkExpiresAt',
+  'shareUrl',
+  'allowShareLinkInChat',
 ];
 // Validate the versioned envelope before passing the content-only manifest
 // through the existing v1 validators. Secrets never enter a stored bundle.
-export async function takeAccess(form: FormData, enabled: boolean, update = false) {
+export async function takeAccess(
+  form: FormData,
+  { enabled, update, shareDomain }: { enabled?: boolean; update?: boolean; shareDomain?: string },
+) {
   const invalid = () => new PublishError(ErrorCode.MalformedRequest, 'invalid access settings');
   if (
     accessFields.some((k) => k !== 'password' && form.has(k)) ||
@@ -92,9 +102,11 @@ export async function takeAccess(form: FormData, enabled: boolean, update = fals
   if (update || form.getAll('password').length > 1) throw invalid();
   if (!enabled) throw new PublishError(ErrorCode.Forbidden, 'protected publishing disabled');
   const { access, ...manifest } = value;
+  if (access?.shareLink === true && !shareDomain)
+    throw new PublishError(ErrorCode.Forbidden, 'share links unavailable');
   const password = form.get('password') ?? undefined;
   try {
-    const prepared = await prepareAccess(access, password);
+    const prepared = await prepareAccess(access, password, shareDomain);
     form.delete('password');
     form.set('manifest', JSON.stringify({ ...manifest, version: 1 }));
     return prepared;
@@ -117,6 +129,13 @@ export interface PreparedBundle {
   entryName: string;
   markdownBytes: Uint8Array;
   assets: PreparedAsset[];
+}
+
+export function documentReceipt(
+  { id, access, generatedPassword, shareUrl, shareLinkExpiresAt }: PreparedBundle & AccessReceipt,
+  origin: string,
+): PublishResponse {
+  return { id, url: origin + '/' + id, access, generatedPassword, shareUrl, shareLinkExpiresAt };
 }
 
 const MAX_ID_GENERATION_ATTEMPTS = 5;
@@ -319,7 +338,10 @@ export async function publishDocument(
   source: 'rest' | 'mcp-http',
   operation?: OperationLease,
 ) {
-  const access = await takeAccess(form, target.mode === 'managed' && !!target.accessEnabled);
+  const access = await takeAccess(form, {
+    enabled: target.mode === 'managed' && target.accessEnabled,
+    shareDomain: target.mode === 'managed' && target.shareEnabled ? operation?.domain : undefined,
+  });
   const bundle: PreparedBundle & AccessReceipt = await prepareBundle(form, bucket);
   const assetBytes = bundle.assets.reduce((sum, asset) => sum + asset.bytes.length, 0);
   const stats = {
