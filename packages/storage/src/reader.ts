@@ -5,6 +5,7 @@ import {
   startShareHandoff,
 } from './share-reader.js';
 import { type AliasPolicy, isSiteDomain } from '@mote/core';
+import { SHARE_ENTRY_SCRIPT, SITE_HANDOFF_SCRIPT } from './reader-scripts.js';
 import { DAY, digest, randomToken, verifyPassword, type ReaderPolicy } from './access.js';
 import type { CatalogDatabase } from './catalog.js';
 
@@ -177,7 +178,10 @@ const formHeaders = {
 
 // Edge-injected scripts can inherit CSP nonces. Authorize only the exact
 // inline script for this page, even if an intermediary rewrites the HTML.
-async function scriptedFormHeaders(script: string, formAction: string) {
+async function scriptedFormHeaders(
+  script: typeof SHARE_ENTRY_SCRIPT | typeof SITE_HANDOFF_SCRIPT,
+  formAction: string,
+) {
   const bytes = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(script));
   const hash = btoa(String.fromCharCode(...new Uint8Array(bytes)));
   return {
@@ -317,13 +321,12 @@ export async function unlock(db: CatalogDatabase, request: Request, shares = fal
   return handoffPage(target, ticket, token);
 }
 async function handoffPage(target: URL, ticket: string, token: string) {
-  const script = 'document.forms[0].submit()';
   return remember(
     new Response(
       `<!doctype html><html lang="zh-CN"><meta charset="utf-8"><title>Mote</title>
     <form method="post" action="${target.origin + EXCHANGE}"><input type="hidden" name="ticket" value="${ticket}"><noscript><button>继续访问</button></noscript></form>
-    <script>${script}</script></html>`,
-      { headers: await scriptedFormHeaders(script, target.origin) },
+    <script>${SITE_HANDOFF_SCRIPT}</script></html>`,
+      { headers: await scriptedFormHeaders(SITE_HANDOFF_SCRIPT, target.origin) },
     ),
     token,
   );
@@ -377,14 +380,6 @@ function shareFailure() {
   });
 }
 
-const shareScript = `{
- const value=location.hash.slice(1);
- history.replaceState(null,'','/s');
- if(/^[0-9a-f]{64}$/.test(value)){
- const f=document.forms[0];f.elements.secret.value=value;f.submit();
- }else{document.body.textContent='链接无效或已过期，请联系分享者。'}
- }`;
-
 // Only this trusted page sees the fragment. Clear it before submitting or
 // navigating: a fragment left on a redirect could reach user-authored JS.
 export async function shareEntry(
@@ -413,8 +408,8 @@ export async function shareEntry(
  <title>一键访问 · Mote</title>
  <form method="post" action="/s"><input type="hidden" name="csrf" value="${csrf}"><input type="hidden" name="secret"></form>
  <noscript>请启用 JavaScript，或使用原地址和密码访问。</noscript>
- <script>${shareScript}</script></html>`,
-        { headers: await scriptedFormHeaders(shareScript, `'self' https://*.${domain}`) },
+ <script>${SHARE_ENTRY_SCRIPT}</script></html>`,
+        { headers: await scriptedFormHeaders(SHARE_ENTRY_SCRIPT, `'self' https://*.${domain}`) },
       ),
       session,
     );

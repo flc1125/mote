@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs';
 import { beforeAll, afterAll, it, expect } from 'vitest';
 import { testSchema } from '../test-schema.js';
 import { aliasPolicy, generateDocumentId, sha256Hex } from '@mote/core';
+import { SHARE_ENTRY_SCRIPT, SITE_HANDOFF_SCRIPT } from './reader-scripts.js';
 import { openTestDatabase } from './test-db.js';
 import {
   shareEntry,
@@ -136,11 +137,12 @@ const submit = (url: string, cookie: string, data: Record<string, string>) =>
     headers: { cookie, Origin: root, 'Content-Type': 'application/x-www-form-urlencoded' },
     body: new URLSearchParams(data).toString(),
   });
-function expectIsolatedScript(headers: Headers, html: string, formAction: string) {
+
+function expectIsolatedScript(headers: Headers, html: string, script: string, formAction: string) {
   expect(headers.get('Cache-Control')).toBe('no-store, no-transform');
   expect(headers.get('Referrer-Policy')).toBe('strict-origin');
   expect(html.match(/<script\b/gi)).toHaveLength(1);
-  const script = html.match(/<script>([\s\S]+?)<\/script>/)![1]!;
+  expect(html).toContain(`<script>${script}</script>`);
   const hash = createHash('sha256').update(script).digest('base64');
   expect(headers.get('Content-Security-Policy')).toBe(
     `default-src 'none'; script-src 'sha256-${hash}'; form-action ${formAction}; base-uri 'none'; frame-ancestors 'none'`,
@@ -149,7 +151,12 @@ function expectIsolatedScript(headers: Headers, html: string, formAction: string
 
 it('restricts the share entry to the exact fragment-clearing script', async () => {
   const entry = await shareEntry(f.db, browser(root + '/s'), domain, aliases);
-  expectIsolatedScript(entry.headers, await entry.text(), "'self' https://*.mote.pub");
+  expectIsolatedScript(
+    entry.headers,
+    await entry.text(),
+    SHARE_ENTRY_SCRIPT,
+    "'self' https://*.mote.pub",
+  );
 });
 
 async function redeem(link: string, cookie = '', db = f.db) {
@@ -229,7 +236,7 @@ it('permits only live Site hosts, single-use browser-bound handoffs, and revokes
     return { cookie: getCookie(first), body: await page.text(), headers: page.headers };
   };
   const link = await begin(host + '/');
-  expectIsolatedScript(link.headers, link.body, host);
+  expectIsolatedScript(link.headers, link.body, SITE_HANDOFF_SCRIPT, host);
   const ticket = link.body.match(/name="ticket" value="([^"]+)"/)![1]!;
   const finish = (cookie: string, t: string) =>
     exchange(db, submit(host + '/_mote/reader', cookie, { ticket: t }), domain, true);
