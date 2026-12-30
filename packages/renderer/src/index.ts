@@ -1,4 +1,4 @@
-import { isDocumentId } from '@mote/core';
+import { documentTitle, isDocumentId } from '@mote/core';
 import type { DocumentManifest } from '@mote/protocol';
 
 import { buildAssetUrlMap } from './assets.js';
@@ -17,7 +17,7 @@ export function render(markdown: string, manifest: DocumentManifest, documentId:
 
   const assetUrls = buildAssetUrlMap(manifest, documentId);
   const { html, headings, codeCopy } = renderMarkdown(markdown, assetUrls);
-  const title = headings.find((heading) => heading.level === 1)?.text ?? manifest.source.name;
+  const title = documentTitle(headings, manifest.source.name);
 
   return renderHtmlPage({
     title,

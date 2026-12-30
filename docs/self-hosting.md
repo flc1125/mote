@@ -2,7 +2,7 @@
 
 [简体中文](zh-CN/self-hosting.md)
 
-Mote runs on Cloudflare with two Workers and one R2 bucket. There is no database or server to manage.
+The default Markdown setup uses two Cloudflare Workers and one private R2 bucket. It needs no database. Site publishing and owner management require the optional D1 catalog.
 This guide explains how to deploy an instance at `https://<your-domain>`.
 Small workloads may fit the free tier; see [costs](#costs) and rendering capacity below.
 
@@ -25,7 +25,7 @@ Installing an npm package does not deploy Workers; repository workflows are desc
 ## Prerequisites
 
 - A [Cloudflare account](https://dash.cloudflare.com/sign-up) with a domain added as a **zone** (nameservers pointing to Cloudflare)
-- Node.js 26 (the CI development baseline) and pnpm 12.26.0, pinned in the root `package.json`
+- Node.js 26 and the pnpm version pinned by `packageManager` in the root [package.json](../package.json)
 - A checkout of this repository:
 
 ```bash
@@ -40,18 +40,26 @@ The steps below use the **top-level configuration**, selected explicitly by `--e
 
 Choose your Worker names, hostname and R2 bucket before creating resources or setting secrets. The examples use `mote-api`, `mote-viewer` and `mote-documents` in your own Cloudflare account; substitute your chosen names consistently if those names are already in use.
 
-In `apps/viewer/wrangler.toml`, edit the existing top-level fields and R2 binding, keeping `[cache]` enabled:
+For a new R2-only instance, remove the top-level `[[d1_databases]]` table from both Worker configs and set `MOTE_STORAGE_MODE` to `"r2"`. Existing managed instances must keep their D1 bindings and leave the Viewer's early cache disabled.
+
+In `apps/viewer/wrangler.toml`, edit the top-level fields and R2 binding and enable early caching.
 
 ```toml
 name = "mote-viewer"
 routes = [{ pattern = "<your-domain>/*", zone_name = "<your-zone>" }]
+
+[vars]
+MOTE_STORAGE_MODE = "r2"
+
+[cache]
+enabled = true
 
 [[r2_buckets]]
 binding = "DOCUMENTS"
 bucket_name = "mote-documents"
 ```
 
-In `apps/api/wrangler.toml`, edit the existing top-level fields and R2 binding.
+In `apps/api/wrangler.toml`, edit the top-level fields and R2 binding. For a new R2-only instance, replace the production `[vars]` block with the example for your auth mode. Omit the Site domain, alias, management, access-write, draft and recovery settings until you configure [managed publishing](#optional-managed-publishing).
 For **token mode**, use the `[vars]` below. Remove `MOTE_ACCESS_ISSUER`, `MOTE_ACCESS_AUD` and `MOTE_ACCESS_HOSTNAME`, which belong to the project's Access deployment.
 For **Access mode**, replace these token settings with your own [Access configuration](#access-enabled-deployments).
 
@@ -60,6 +68,7 @@ name = "mote-api"
 routes = [{ pattern = "<your-domain>/api/*", zone_name = "<your-zone>" }]
 
 [vars]
+MOTE_STORAGE_MODE = "r2"
 VIEWER_BASE_URL = "https://<your-domain>"
 MOTE_AUTH_MODE = "token"
 
@@ -149,7 +158,7 @@ pnpm --filter @mote/cli build
 node apps/cli/dist/cli.js docs/examples/weekly-report.md
 ```
 
-Open the printed URL and confirm the report and its remote image render. To check local-image uploads, publish `docs/examples/markdown-compatibility.md` and check that both logo references resolve to one uploaded asset. Each publish creates a new document.
+Open the printed URL and confirm the report and its remote image render. To check local-image uploads, publish `docs/examples/markdown-compatibility.md` and check that both logo references resolve to one uploaded asset. Each Markdown upload creates a new document.
 
 Check document headers with `curl -I <published-url>`: browser `Cache-Control` should specify `max-age=300`, and the Cloudflare CDN policy should specify `max-age=31536000`. Repeated requests reaching the same edge can show `cf-cache-status: HIT`; the first miss after a new Worker version is expected. A dry-run alone does not verify this deployed cache behavior.
 
@@ -172,9 +181,18 @@ URL:   https://<your-domain>/api/mcp
 Header: Authorization: Bearer <your-token>
 ```
 
+## Optional managed publishing
+
+The steps above keep Markdown on R2. The checked-in Site and Admin Wrangler files are **local fixtures** with no remote routes. Generate separate deployment files from reviewed targets using the [rollout guide](deployment.md#managed-worker-rollout).
+
+1. Follow the [catalog migration](migrations.md#optional-catalog-migration). Each environment needs its own private R2 bucket and D1 database. Bind the same `DOCUMENTS` and `CATALOG` to the Workers in that environment. Set the API's private `MOTE_PUBLISHERS` mapping from verified identities to a space and distinct actor IDs. A static-token instance uses the `token` key.
+2. After reconciliation, API and Viewer both need `MOTE_STORAGE_MODE=managed`. For Sites, set the same mode on the Site Worker. Use the bare root hostname for `MOTE_SITE_DOMAIN` on API and Site, and its exact HTTPS origin for `VIEWER_BASE_URL` on API. Verify `publish_html` in remote MCP discovery. Keep Site disabled until the wildcard and credential isolation checks pass.
+3. Admin requires its own Access application, audience, issuer verification, exact host, owner `MOTE_ADMIN_SUBJECT`, matching `MOTE_SPACE_ID` and a private random `MOTE_CSRF_SECRET` of at least 32 bytes. In `migrating` mode management is read-only. Set `MOTE_SITE_DOMAIN` to the same root as API and `MOTE_ACCESS_HOSTNAME` to `admin.` plus that root. Admin derives its origin and public links from those bindings. Keep cookies host-only. See the [rollout checks](deployment.md#managed-worker-rollout).
+4. Follow the [feature migration order](migrations.md#feature-migrations) for [subdomains](deployment.md#site-subdomains), [passwords and expiration](deployment.md#publication-access), [owner management](deployment.md#owner-management), [drafts](deployment.md#private-site-drafts) and [recovery](deployment.md#publication-recovery). Each feature needs a separate rollout.
+
 ## Costs
 
-Small workloads may fit the free tier. Plan against your account's current Worker request/CPU limits and R2 storage/operation allowances; domain registration and usage beyond included quotas may add costs. Cache hits are served before the Viewer executes, while misses incur Worker work and R2 reads. Immutable publishing continually adds stored bundles, and remote image availability is outside your instance's control.
+Small workloads may fit the free tier. Plan against your account's current Worker request/CPU limits and R2 storage/operation allowances; domain registration and usage beyond included quotas may add costs. In R2-only mode, a cache hit can serve a document before the Viewer runs. In `migrating` and `managed` modes, budget for Viewer execution and D1 checks before document and image reads. Immutable publishing continually adds stored bundles, and remote image availability is outside your instance's control.
 
 Formulas and diagram layout have [rendering budgets](markdown.md#rendering-budgets), but those budgets do not guarantee that every supported document fits a free plan's CPU allowance. Check representative cache misses when choosing capacity.
 
@@ -182,11 +200,23 @@ Formulas and diagram layout have [rendering budgets](markdown.md#rendering-budge
 
 ## Access-enabled deployments
 
-Use a separate hostname, Worker pair and R2 bucket for validation. The repository's `access-test` environment is project-specific: replace its account, routes, bucket and identity values rather than deploying it unchanged.
+Use separate hostnames, Workers and storage for validation. The repository's `access-test` environment is specific to Mote. Replace its account, routes, R2 bucket, D1 database and identity settings with your own.
 
-Its configured targets are `mote-test-api`, `mote-test-viewer`, `mote-test-documents` and `mote-test.flc.io`, with the independent `mote-test` Access application. The logical environment name is `access-test`. `apps/auth-probe` uses fake account/identity values and no routes for local regression tests and dry-run builds only; never point it at live resources.
+The test API and Viewer serve `test.mote.pub`. Site serves `*.test.mote.pub`, with a more specific route for Admin at `admin.test.mote.pub`. All four Workers share the private `mote-test-documents` bucket and `mote-test-catalog` database. Use `apps/auth-probe` only for local regression tests and dry-run builds with fake identities and no routes. Never bind it to live resources.
 
-1. Configure Zero Trust with your identity provider and an explicit publisher Allow policy. Protect only `<your-domain>/api/mcp`, `<your-domain>/api/v1/publish` and `<your-domain>/api/auth/*` in the same Access application. Keep document/asset URLs, health checks and required public OAuth metadata reachable without login; do not gate the entire Viewer hostname.
+The Worker route `<your-domain>/api/*` sends requests to the API, including the public health check. Configure three public hostname destinations on the same publisher Access application. Keep Admin on its own host and Access application.
+
+| Access destination         | Purpose                                                                           |
+| -------------------------- | --------------------------------------------------------------------------------- |
+| `<your-domain>/api/mcp`    | Remote MCP and the exact resource URL used by OAuth discovery                     |
+| `<your-domain>/api/auth/*` | Session checks at `/api/auth/session`                                             |
+| `<your-domain>/api/v1/*`   | Markdown and Site uploads, settings, drafts, operation queries and tracked writes |
+
+The [path wildcard](https://developers.cloudflare.com/cloudflare-one/access-controls/policies/app-paths/) covers nested paths such as `/api/v1/operations/sites` and excludes the parent `/api/v1`. New endpoints under `/api/v1/` share the publisher policy. The Worker still verifies each publisher and enforces owner permissions. Review coverage before introducing another API prefix.
+
+Before upgrading clients, use the intended publisher identity to send `POST /api/v1/operations` with `{"action":"capabilities"}`. With recovery disabled, expect HTTP 200, `mode: "off"` and `actions: []`. Ordinary uploads can proceed without an explicit operation ID. A `401` or `403` stops the upload. Check the API path, login and publisher mapping. Anonymous requests must receive no capability data. MCP login alone does not test this path.
+
+1. Configure Zero Trust with your identity provider and an explicit publisher Allow policy. Apply the coverage above. Keep health checks and required public OAuth metadata reachable. Leave document and asset routes to the Viewer's reader checks.
 2. Enable Managed OAuth and the localhost/loopback callback support required by your actual clients. Do not allow arbitrary public callback wildcards. Discover the exact MCP resource and authorization issuer; use a pre-registered client and exact callback for the tested Codex flow in [the MCP guide](mcp.md#codex).
 3. Choose token and authorization-session durations for your risk level. Set `grant.access_token_lifetime` and `grant.session_duration` under `oauth_configuration`. These are separate from the ordinary application session duration. For an API update:
    - GET the current application configuration.
@@ -201,6 +231,7 @@ workers_dev = false
 preview_urls = false
 
 [vars]
+MOTE_STORAGE_MODE = "r2"
 VIEWER_BASE_URL = "https://mote.example.com"
 MOTE_AUTH_MODE = "cloudflare-access"
 MOTE_ACCESS_ISSUER = "https://your-team.cloudflareaccess.com"
@@ -217,7 +248,7 @@ MOTE_ACCESS_HOSTNAME = "mote.example.com"
    - The metadata resource equals the full `/api/mcp` URL.
    - Authorized users and configured Service Tokens can publish.
    - Invalid credentials are rejected.
-   - Published documents and assets remain anonymously readable.
+   - A link-only sample and its images open without publisher login. Check that protected images enforce the same restrictions as the document.
    - Alternate Worker hosts cannot publish.
    - Record versions and outcomes without secrets.
 
@@ -237,15 +268,15 @@ The app-specific Wrangler dry-runs in step 5 can check bundling without these pr
 
 ## Deployment automation
 
-Production `mote-api` and `mote-viewer` deploy independently through Cloudflare Workers Builds whenever `main` is pushed. GitHub Actions runs CI on PRs and `main`; stable `vX.Y.Z` tags publish only the CLI package and GitHub Release. There is no GitHub manual Worker deployment workflow.
+Mote deploys production from `main` and `access-test` from `develop`. Open production PRs from a dedicated change branch. Never merge `develop` into `main`. GitHub Actions handles CI and stable releases.
 
-Connect each production Worker to your repository only after its resources, routes and authentication have been reviewed. Use the [Workers Builds settings](deployment.md#expected-workers-builds-settings): workspace root `/`, an empty build command, and the app-specific filtered Wrangler deploy command. Configure build credentials and build-only variables in Cloudflare; runtime secrets remain separate. The commands in step 5 remain available for initial self-hosting and explicitly approved manual work.
+After reviewing resources, routing and authentication, follow the [Workers Builds settings](deployment.md#expected-workers-builds-settings). Create one connection per enabled Worker per environment. Choose each branch, command and set of bindings explicitly. Keep build credentials separate from runtime secrets.
 
 Adapt the [fork build checks](#fork-build-checks) before enabling CI.
 The CLI release code also fixes the repository and package names to `flc1125/mote` and `mote-cli`.
 Review `scripts/release/` and npm Trusted Publishing before enabling package releases in a fork.
 
-Both Workers must converge on the same expected source SHA. Use backward-compatible changes while they roll out independently, and follow [deployment operations](deployment.md) for verification, failures, retries and rollback. Workers Builds does not provision your DNS, R2 or Access policies. This production setup does not automatically deploy the separate `access-test` environment.
+All enabled Workers in an environment should converge on the same commit. Keep changes compatible during rollout. Follow [deployment operations](deployment.md) for verification and recovery. Provision DNS, R2, D1 and Access separately.
 
 ## Next steps
 

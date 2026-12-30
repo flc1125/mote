@@ -26,17 +26,22 @@ Run workspace commands below from the repository root. Use a branch name that de
 
 ## Repository map
 
-| Path                                  | Responsibility                                               |
-| ------------------------------------- | ------------------------------------------------------------ |
-| `apps/cli`                            | CLI commands, local asset scanning, credentials and uploads  |
-| `apps/mcp`                            | Local stdio MCP server using the CLI publishing pipeline     |
-| `apps/api`                            | Authenticated REST and remote MCP Worker                     |
-| `apps/viewer`                         | Anonymous document and asset rendering Worker                |
-| `apps/auth-probe`                     | Isolated Access verification app                             |
-| `packages/core`, `packages/protocol`  | Shared primitives and wire contracts                         |
-| `packages/renderer`, `packages/theme` | Safe rendering, design tokens and baseline styles            |
-| `scripts`                             | Build, package, release and automation checks                |
-| `docs`                                | User guides, references, design and operations documentation |
+| Path                                  | Responsibility                                                 |
+| ------------------------------------- | -------------------------------------------------------------- |
+| `apps/cli`                            | CLI commands, local asset scanning, credentials and uploads    |
+| `apps/mcp`                            | Local stdio MCP server using the CLI publishing pipeline       |
+| `apps/api`                            | Authenticated REST and remote MCP Worker                       |
+| `apps/viewer`                         | Markdown rendering, images and reader access checks            |
+| `apps/site`                           | Static files, aliases, version and private draft previews      |
+| `apps/admin`                          | Owner-only link settings, version review and rollback          |
+| `packages/access`                     | Cloudflare Access identity verification                        |
+| `packages/storage`                    | D1 migrations, publication state, reader policies and recovery |
+| `apps/auth-probe`                     | Isolated Access verification app                               |
+| `packages/core`, `packages/protocol`  | Shared primitives and wire contracts                           |
+| `packages/renderer`, `packages/theme` | Safe rendering, design tokens and baseline styles              |
+| `skills/mote`                         | Agent instructions and task-specific CLI and MCP guides        |
+| `scripts`                             | Worker builds, catalog backfill, package and release checks    |
+| `docs`                                | User guides, references, design and operations documentation   |
 
 Keep shared behavior in packages. Tests live next to source as `*.test.ts` or in an app's `test/` directory. Start with the [documentation index](docs/README.md) for architecture, protocol and security details.
 
@@ -62,6 +67,10 @@ pnpm --filter @mote/api dev
 ```
 
 Wrangler prints the local address; `/api/health` is the API health endpoint. Run `pnpm --filter @mote/viewer dev` for the Viewer (`/health`). Local health checks do not establish a complete authenticated publishing setup: the checked-in configuration uses Access. The Worker integration suites provide isolated storage and authentication fixtures for testing request behavior. Instance configuration and end-to-end deployment are covered by [self-hosting](docs/self-hosting.md).
+
+### Publisher API routes
+
+Put new v1 publisher endpoints under `/api/v1/`. The [publisher Access application](docs/self-hosting.md#access-enabled-deployments) covers this prefix with `/api/v1/*`. Keep the Worker's authentication checks before reading the body and verify ownership for management actions. Test both allowed and denied requests. Review Access coverage separately for a new prefix or the bare `/api/v1` path. Keep `/api/health` public and preserve the exact `/api/mcp` OAuth resource.
 
 ## Verify a change
 
@@ -116,4 +125,6 @@ Preserve authentication-before-body-read, capability-URL privacy, raw-HTML block
 3. Use a Conventional Commit message such as `fix: validate image paths` or `docs: clarify login setup`; mark breaking changes with `!`.
 4. Push your branch and open a PR describing the behavior, affected packages, validation, and any security or migration implications. Link relevant issues. Include screenshots for renderer/theme changes without exposing private document URLs or credentials.
 
-Production deployment and Access-policy changes require separate review. Successful local checks are not deployment authorization. Report suspected vulnerabilities through the [security policy](SECURITY.md).
+Start each change on a branch from `main`. Send that branch to `develop` for integration testing and open the production PR from the original branch. Never merge `develop` into `main`. If needed, port individual fixes to a fresh branch from `main`.
+
+Cloudflare Workers Builds automatically deploys the API, Viewer, Admin and Site on every push to `main` (production) or `develop` (test). No additional approval is needed for these routine deployments. Verify all four [rollout results](docs/deployment.md#validate-a-rollout). Access-policy changes and exceptional manual production operations require separate review. Report suspected vulnerabilities through the [security policy](SECURITY.md).

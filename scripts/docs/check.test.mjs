@@ -33,19 +33,29 @@ function withRepository(test) {
   try {
     execFileSync('git', ['init', '-q', root]);
     // Select real contract sections by Markdown structure, without stripping tags or links.
-    for (const [file, heading] of [
+    for (const [file, ...headings] of [
       ['README.md', '📏 Limits'],
       ['README.zh-CN.md', '📏 限制'],
-      ['docs/protocol.md', '大小与数量限额'],
+      ['docs/protocol.md', '大小与数量限额', '创建静态站点'],
     ]) {
-      write(file, contractSection(file, heading));
+      write(file, headings.map((heading) => contractSection(file, heading)).join('\n'));
     }
     write('CHANGELOG.md', readSource('CHANGELOG.md'));
     write('apps/cli/package.json', readSource('apps/cli/package.json'));
-    // Explicit leaf fixtures satisfy the copied Changelog's local documentation links.
-    write('docs/deployment.md', '# Deployment fixture\n');
+    // Explicit leaf fixtures satisfy the local links in copied sections.
+    write(
+      'docs/deployment.md',
+      '# Deployment fixture\n\n## Site subdomains\n\n## Publication access\n\n## Owner management\n\n## One-click links\n\n## Publication recovery\n',
+    );
+    write(
+      'docs/cli.md',
+      '# CLI fixture\n\n## Manage existing links\n\n## Recover a publication\n\n## One-click share links\n',
+    );
+    write('docs/zh-CN/cli.md', '# CLI fixture\n\n## 自定义子域名\n');
     write('docs/self-hosting.md', '# Self-hosting fixture\n\n## Deployment automation\n');
     write('docs/authentication.md', '# Authentication fixture\n');
+    write('docs/skill.md', '# Skill fixture\n\n## Reuse a Site across conversations\n');
+    write('docs/mcp.md', '# MCP fixture\n\n## Local Site tools\n\n## Publication recovery\n');
     write('tracked.md', '# Tracked');
     write('image.png', 'test-only-placeholder');
     write('.docs/ignored.md', '[bad](missing.md)');

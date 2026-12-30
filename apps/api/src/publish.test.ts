@@ -4,6 +4,18 @@ import type { RandomSource } from '@mote/core';
 
 import { allocateDocumentId, commitBundle, prepareBundle, type PreparedBundle } from './publish.js';
 
+it.each(['siteId', 'subdomain'])('rejects Site-only %s in Markdown uploads', async (key) => {
+  const form = new FormData();
+  const { bucket } = stubBucket();
+  form.append('document', new File(['# Test'], 'a.md'));
+  const manifest = { version: 1, entry: 'a.md', assets: [] };
+  form.set('manifest', JSON.stringify({ ...manifest, [key]: 'demo' }));
+  await expect(prepareBundle(form, bucket)).rejects.toMatchObject({ code: 'MALFORMED_REQUEST' });
+  form.set('manifest', JSON.stringify(manifest));
+  form.set(key, 'demo');
+  await expect(prepareBundle(form, bucket)).rejects.toMatchObject({ code: 'MALFORMED_REQUEST' });
+});
+
 it('rejects excess asset entries before reading image bytes', async () => {
   const form = new FormData();
   form.append('document', new File(['# Limit'], 'a.md'));
