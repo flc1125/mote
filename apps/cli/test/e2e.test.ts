@@ -442,7 +442,11 @@ describe('E2E (§59)', () => {
     expect(html.match(/<div class="content-tabs">/g)).toHaveLength(7);
     expect(html.match(/<section class="content-panel"/g)).toHaveLength(12);
     expect(html).toContain('<h3 id="verify-the-installation">');
-    expect(html).toContain('pnpm add -g mote-cli');
+    const shellBlocks = Array.from(
+      html.matchAll(/<code class="language-sh">[\s\S]*?<\/code>/g),
+      ([block]) => inspectHtml(block).text,
+    );
+    expect(shellBlocks).toContain('pnpm add -g mote-cli\n');
     expect(html).toContain('aria-label="Mermaid diagram"');
     const paths = assetPaths(html);
     expect(paths).toHaveLength(2);
