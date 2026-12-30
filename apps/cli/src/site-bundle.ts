@@ -21,9 +21,26 @@ export interface SiteBundle {
   excluded: string[];
 }
 
+// The offline checker can report this category without reflecting file names.
+export class SiteBundleError extends CliError {
+  constructor(
+    readonly reason:
+      | 'MISSING_ENTRY'
+      | 'SIZE_LIMIT'
+      | 'SYMLINK'
+      | 'UNSUPPORTED_FILE'
+      | 'INVALID_CONTENT'
+      | 'INVALID_PATH',
+    message: string,
+  ) {
+    super(message);
+  }
+}
+
 function checkSizes(sizes: number[]) {
   const result = validateSiteSize(sizes);
-  if (!result.ok) throw new CliError('BUNDLE_TOO_LARGE: ' + result.issues.join(', '));
+  if (!result.ok)
+    throw new SiteBundleError('SIZE_LIMIT', 'BUNDLE_TOO_LARGE: ' + result.issues.join(', '));
 }
 
 // Recheck the inode at open and cap the read even if a build is still writing.
@@ -62,7 +79,8 @@ export async function buildSiteBundle(
   if (!input) throw new CliError('An explicit site path is required');
   const root = resolve(input);
   const source = await lstat(root);
-  if (source.isSymbolicLink()) throw new CliError('Site input cannot be a symbolic link');
+  if (source.isSymbolicLink())
+    throw new SiteBundleError('SYMLINK', 'Site input cannot be a symbolic link');
   const directory = source.isDirectory();
   if (expected === 'file' && directory) throw new CliError('Expected a single HTML file');
   if (expected === 'directory' && !directory) throw new CliError('Expected a site directory');
@@ -83,7 +101,8 @@ export async function buildSiteBundle(
     const stat = await lstat(filename);
     if (filename === base && (stat.dev !== source.dev || stat.ino !== source.ino))
       throw new CliError('Site input changed while scanning');
-    if (stat.isSymbolicLink()) throw new CliError('Site contains a symbolic link: ' + relative);
+    if (stat.isSymbolicLink())
+      throw new SiteBundleError('SYMLINK', 'Site contains a symbolic link: ' + relative);
     if (relative && directory && excludedSiteName(basename(filename))) {
       excluded.push(relative);
       return;
@@ -92,7 +111,7 @@ export async function buildSiteBundle(
       throw new CliError('Site path changed while scanning: ' + relative);
     const path = relative.normalize('NFC');
     if (path && (!isSitePath(path) || paths.has(path)))
-      throw new CliError('Invalid or duplicate site path: ' + relative);
+      throw new SiteBundleError('INVALID_PATH', 'Invalid or duplicate site path: ' + relative);
     if (path) paths.add(path);
     if (stat.isDirectory()) {
       const names = await readdir(filename);
@@ -102,20 +121,24 @@ export async function buildSiteBundle(
     }
     if (!stat.isFile()) throw new CliError('Not a regular site file: ' + relative);
     if (files.length >= MAX_SITE_FILES)
-      throw new CliError('BUNDLE_TOO_LARGE: Site exceeds ' + MAX_SITE_FILES + ' files');
+      throw new SiteBundleError(
+        'SIZE_LIMIT',
+        'BUNDLE_TOO_LARGE: Site exceeds ' + MAX_SITE_FILES + ' files',
+      );
     const contentType = siteContentType(path);
-    if (!contentType) throw new CliError('Unsupported site file: ' + relative);
+    if (!contentType)
+      throw new SiteBundleError('UNSUPPORTED_FILE', 'Unsupported site file: ' + relative);
     sizes.push(stat.size);
     checkSizes(sizes);
     const bytes = await readStableFile(filename, stat);
     if (!validSiteContent(path, bytes))
-      throw new CliError('Invalid site file contents: ' + relative);
+      throw new SiteBundleError('INVALID_CONTENT', 'Invalid site file contents: ' + relative);
     files.push({ path, field: 'file_' + files.length, contentType, bytes });
   }
   await visit(base, directory ? '' : SITE_ENTRY);
   const entries = files.map(({ field, path }) => ({ field, path }));
   if (!entries.some((file) => file.path === SITE_ENTRY))
-    throw new CliError('A site requires index.html in its root');
+    throw new SiteBundleError('MISSING_ENTRY', 'A site requires index.html in its root');
   const manifest: SiteUpload = { version: 1, entry: SITE_ENTRY, files: entries };
   return { manifest, files, totalBytes: sizes.reduce((a, b) => a + b, 0), excluded };
 }

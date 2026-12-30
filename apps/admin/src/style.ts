@@ -1,4 +1,5 @@
 export const styles = `
+.snapshot-frame{width:100%;height:min(55vh,540px);border:1px solid var(--line);border-radius:8px}
 * {
   box-sizing: border-box;
 }
@@ -434,6 +435,8 @@ dialog p {
   margin-top: 10px;
   overflow-wrap: anywhere;
 }
+#operations .between { flex-wrap: wrap; gap: 10px; }
+#operations span { flex: 1 1 200px; }
 dialog .between {
   flex-wrap: wrap;
   gap: 10px;
@@ -464,10 +467,53 @@ dialog .between {
 #feedback:empty {
   display: none;
 }
-#history {
+#shareLinks {
+  padding: 14px 0;
+  margin-top: 14px;
+  border-block: 1px solid var(--line);
+}
+#shareLinks h3 { font-size: 15px; }
+#shareLinks p { margin-top: 6px; }
+#shareLinks p:empty { display: none; }
+#shareActions .danger { padding: 6px 8px; }
+#shareUntil, #until { margin-top: 8px; }
+#protection select {
+  appearance: auto;
+  font-weight: 400;
+  border: 1px solid var(--mote-border);
+  padding: 9px 10px;
+}
+#protection .inline, #shareReceipt .inline { flex-wrap:wrap; gap:8px }
+#protection,
+#domains {
+  margin-top: 16px;
+  padding: 12px 0;
+  border-block: 1px solid var(--line);
+}
+#protection summary, #domains summary {
+  cursor: pointer;
+  font-weight: 600;
+}
+#domains .between, #domains .inline {
+  margin-top: 10px;
+}
+#domains .address {
+  min-width: 0;
+  flex: 1;
+  overflow-wrap: anywhere;
+}
+#domains input {
+  min-width: 0;
+  flex: 1;
+}
+#suffix {
+  max-width: 55%;
+  overflow-wrap: anywhere;
+}
+#history, #drafts {
   margin-top: 20px;
 }
-#history h3 {
+#history h3, #drafts h3 {
   font-size: 15px;
 }
 .version {
@@ -487,7 +533,7 @@ dialog .between {
 .version .muted {
   margin-top: 4px;
 }
-#moreVersions {
+#moreVersions, #moreDrafts {
   margin-top: 12px;
 }
 @media (max-width: 880px) {

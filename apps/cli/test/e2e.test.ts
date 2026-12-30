@@ -21,11 +21,13 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { testSchema } from '../../../packages/storage/test-schema.js';
 import { MAX_MARKDOWN_BYTES } from '@mote/core';
 
-import apiWorker from '../../api/src/index.js';
+import { requestManagement, type ManagementOptions } from '@mote/protocol';
+import apiWorker, { createApiWorker } from '../../api/src/index.js';
 import siteWorker, { type SiteBindings } from '../../site/src/index.js';
 import viewerWorker from '../../viewer/src/index.js';
 
 import { run } from '../src/run.js';
+import { ownerStore } from './owner-store.js';
 
 type CatalogDatabase = NonNullable<SiteBindings['CATALOG']>;
 const execFileAsync = promisify(execFile);
@@ -658,6 +660,185 @@ describe('static site publication', () => {
       MOTE_STORAGE_MODE: 'managed',
       MOTE_SITE_DOMAIN: 'mote.pub',
     });
+  function ownerClient() {
+    const ownerApi = createApiWorker(async () => ({ kind: 'user', subject: 'owner-fixture' }));
+    const bindings = {
+      DOCUMENTS: bucket,
+      CATALOG: db,
+      MOTE_STORAGE_MODE: 'managed',
+      MOTE_SITE_DOMAIN: 'mote.pub',
+      MOTE_SITE_ALIASES: 'write',
+      MOTE_ACCESS_WRITES: 'enabled',
+      VIEWER_BASE_URL: 'https://mote.pub',
+      MOTE_AUTH_MODE: 'cloudflare-access',
+      MOTE_MANAGEMENT_MODE: 'write',
+      MOTE_SITE_DRAFTS: 'write',
+      MOTE_MANAGEMENT_SUBJECT: 'owner-fixture',
+      MOTE_PUBLISHERS: JSON.stringify({
+        spaceId: 'personal',
+        actors: { 'user:owner-fixture': 'owner' },
+      }),
+    };
+    const client: ManagementOptions = {
+      apiUrl: bindings.VIEWER_BASE_URL,
+      authMode: 'oauth',
+      headers: { Authorization: 'Bearer test-only' },
+      fetchImpl: async (input, init) => ownerApi.fetch(new Request(input, init), bindings),
+    };
+    const get = (address: string) => siteWorker.fetch(new Request(address), bindings);
+    return { client, get };
+  }
+
+  it('saves two private snapshots, promotes only the selected upload and discards the stale draft', async () => {
+    const folder = dirname(await makeDoc({ 'index.html': 'original', 'old.js': 'one' }));
+    const url = await publish(folder);
+    const id = new URL(url).hostname.split('.')[0]!;
+    const { client, get } = ownerClient();
+    const store = ownerStore(workDir, client.apiUrl);
+    const uploads: string[] = [];
+    const owner = async (...args: string[]) => {
+      const out: string[] = [],
+        err: string[] = [];
+      const code = await run(
+        [...args, '--json'],
+        {
+          stdout: (s) => out.push(s),
+          stderr: (s) => err.push(s),
+        },
+        {
+          store,
+          interactive: false,
+          configPath: join(workDir, 'empty.json'),
+          env: { MOTE_API_URL: client.apiUrl, MOTE_AUTH_MODE: 'oauth' },
+          fetchImpl: async (url, init) => {
+            if (init?.body instanceof FormData) uploads.push(String(url));
+            return client.fetchImpl!(url, init);
+          },
+        },
+      );
+      expect(code, err.join()).toBe(0);
+      return JSON.parse(out[0]!);
+    };
+    const file = join(folder, 'index.html');
+    await writeFile(file, 'reviewed');
+    const first = await owner(file, '--site', id, '--draft');
+    await writeFile(file, 'newest');
+    const second = await owner(folder, '--site', id, '--draft');
+    await writeFile(file, 'local change');
+    expect(first).toMatchObject({ status: 'draft', version: 2, liveVersion: 1 });
+    expect(second).toMatchObject({ status: 'draft', version: 3, liveVersion: 1 });
+    expect(await (await get(url)).text()).toBe('original');
+    expect(await (await get(url + '/old.js')).text()).toBe('one');
+    const result = await owner(
+      'site',
+      'promote',
+      id,
+      '--version',
+      '2',
+      '--if-revision',
+      String(second.revision),
+      '--yes',
+    );
+    expect(result).toMatchObject({
+      status: 'live',
+      version: 2,
+      deploymentId: first.deploymentId,
+      url,
+    });
+    expect(await (await get(url)).text()).toBe('reviewed');
+    expect((await get(url + '/old.js')).status).toBe(404);
+    const page = await owner('site', 'drafts', id);
+    expect(page.items).toMatchObject([
+      { deploymentId: second.deploymentId, stale: true, actions: ['discard'] },
+    ]);
+    const discard = await owner(
+      'site',
+      'discard',
+      id,
+      '--version',
+      '3',
+      '--if-revision',
+      String(page.revision),
+      '--yes',
+    );
+    expect(discard).toMatchObject({
+      status: 'discarded',
+      version: 3,
+      deploymentId: second.deploymentId,
+    });
+    expect((await owner('site', 'drafts', id)).items).toEqual([]);
+    expect(await (await get(url)).text()).toBe('reviewed');
+    expect(uploads).toEqual(Array(2).fill(client.apiUrl + '/api/v1/sites/' + id + '/drafts'));
+  });
+  it('applies owner changes across aliases, previews and assets without changing a Site deployment', async () => {
+    const folder = dirname(await makeDoc({ 'index.html': 'original', 'docs/app.js': 'one' }));
+    const url = await publish(folder);
+    const id = new URL(url).hostname.split('.')[0]!;
+    const target = { kind: 'site' as const, id };
+    const { client, get } = ownerClient();
+    const initial = await requestManagement(client, { ...target, action: 'settings' });
+    const bind = await requestManagement(client, {
+      ...target,
+      revision: initial.revision,
+      action: 'set-subdomain',
+      subdomain: 'weekly',
+    });
+    const old = 'https://weekly.mote.pub';
+    const next = 'https://next-week.mote.pub';
+    expect(await (await get(old + '/docs/app.js')).text()).toBe('one');
+    const rename = await requestManagement(client, {
+      ...target,
+      revision: bind.revision,
+      action: 'set-subdomain',
+      subdomain: 'next-week',
+    });
+    expect(rename).toMatchObject({ version: 1, url, customUrl: next });
+    expect((await get(old + '/docs/app.js')).status).toBe(404);
+    const row = await db
+      .prepare('SELECT preview_id FROM deployments WHERE site_id=? AND version=1')
+      .bind(id)
+      .first<{ preview_id: string }>();
+    const preview = 'https://v-' + row!.preview_id + '.mote.pub';
+    const addresses = [url, next, preview].flatMap((host) => [host, host + '/docs/app.js']);
+    for (const address of addresses) expect((await get(address)).status).toBe(200);
+    const locked = await requestManagement(client, {
+      ...target,
+      revision: rename.revision,
+      action: 'lock',
+    });
+    for (const address of addresses) expect((await get(address)).status).toBe(404);
+    const timed = await requestManagement(client, {
+      ...target,
+      revision: locked.revision,
+      action: 'expiry',
+      expiresIn: '7d',
+    });
+    expect(timed).toMatchObject({ version: 1, access: { mode: 'pending' } });
+    const update = await runCli([
+      folder,
+      '--site',
+      id,
+      '--api',
+      apiUrl,
+      '--token',
+      TOKEN,
+      '--json',
+    ]);
+    expect(update.code, update.err).toBe(0);
+    const updated = await requestManagement(client, { ...target, action: 'settings' });
+    expect(updated).toMatchObject({
+      version: 2,
+      customUrl: next,
+      access: expect.objectContaining({ mode: 'pending', expiresAt: expect.any(String) }),
+    });
+    for (const address of addresses) expect((await get(address)).status).toBe(404);
+    await requestManagement(client, {
+      ...target,
+      revision: updated.revision,
+      action: 'remove-password',
+    });
+    for (const address of addresses) expect((await get(address)).status).toBe(200);
+  });
   it('replaces a directory with a single HTML and back on the same host', async () => {
     const folder = dirname(await makeDoc({ 'index.html': 'v1', 'old.js': 'one' }));
     const url = await publish(folder);

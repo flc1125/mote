@@ -10,6 +10,7 @@
     "test": "vitest run --passWithNoTests"
   },
   "dependencies": {
+    "htmlparser2": "^12.0.0",
     "markdown-it": "^15.0.1",
     "markdown-it-deflist": "4.0.0",
     "markdown-it-footnote": "^4.0.0",

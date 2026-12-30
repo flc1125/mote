@@ -1,5 +1,5 @@
 import { execFile } from 'node:child_process';
-import { mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { promisify } from 'node:util';
@@ -18,7 +18,7 @@ const machine = {
   MOTE_SERVICE_CLIENT_SECRET: 'machine-secret',
 };
 const issuer = 'https://test.cloudflareaccess.com';
-let buildDir: string, dir: string, serverFile: string, cliFile: string;
+let buildDir: string, dir: string, cliFile: string;
 let store: CredentialStore;
 const closers: (() => Promise<void>)[] = [];
 const credential = (): OAuthCredential => ({
@@ -57,7 +57,14 @@ globalThis.fetch = async (input,init={})=>{
  const headers=new Headers(init.headers);
  const user=headers.get('Authorization')==='Bearer new-access';
  const service=headers.get('CF-Access-Client-Id')==='machine.access'&&headers.get('CF-Access-Client-Secret')==='machine-secret'&&!headers.has('Authorization');
+ if(url===${JSON.stringify(api + '/api/v1/operations')})return json({mode:'off',actions:[],retentionDays:30});
  if(url===${JSON.stringify(api + '/api/auth/session')})return json({authenticated:true,publisher:{kind:'user',subject:'user-1'}});
+ if(url===${JSON.stringify(api + '/api/v1/management')}){
+   const args=JSON.parse(init.body);
+   await record({event:'manage',authorized:user});
+   if(!user||args.action!=='lock'||args.revision!==7||args.kind!=='document')return json({},403);
+   return json({kind:'document',id:args.id,url:${JSON.stringify(api)}+'/'+args.id,state:'active',expired:false,actions:['password','generate'],access:{mode:'pending',expiresAt:null},revision:8,changed:true});
+ }
  if(url===${JSON.stringify(api + '/api/v1/sites')})await record({event:'create'});
  if(url===${JSON.stringify(api + '/api/v1/sites/aaaaaaaaaaaaaaaaaaaa/deployments')}&&init.method==='POST'){
    await record({event:'deploy',authorized:service});
@@ -72,10 +79,10 @@ globalThis.fetch = async (input,init={})=>{
 
 beforeAll(async () => {
   buildDir = await mkdtemp(join(tmpdir(), 'mote-stdio-build-'));
-  serverFile = join(buildDir, 'server.mjs');
-  cliFile = join(buildDir, 'cli.mjs');
+  await writeFile(join(buildDir, 'package.json'), '{"type":"module"}');
+  cliFile = join(buildDir, 'cli.js');
   for (const [entry, outfile] of [
-    ['src/mcp.ts', serverFile],
+    ['src/mcp.ts', join(buildDir, 'mcp.js')],
     ['../cli/src/cli.ts', cliFile],
   ] as const) {
     await build({
@@ -124,7 +131,7 @@ async function connect(extra: Record<string, string> = {}) {
   const env = { XDG_CONFIG_HOME: dir, MOTE_API_URL: api, MOTE_TOKEN: 'legacy-secret', ...extra };
   const transport = new StdioClientTransport({
     command: process.execPath,
-    args: [serverFile],
+    args: [cliFile, 'mcp'],
     env,
     stderr: 'pipe',
   });
@@ -142,14 +149,131 @@ async function connect(extra: Record<string, string> = {}) {
   });
   await client.connect(transport);
   expect((await client.listTools()).tools.map((t) => t.name).sort()).toEqual([
+    'check_site_files',
+    'check_site_subdomain',
+    'clear_publication_expiry',
+    'create_share_link',
+    'discard_site_draft',
+    'get_document_link',
+    'get_publication_operation',
+    'get_publication_settings',
+    'get_share_link_status',
+    'get_site_link',
+    'link_document',
+    'link_site',
+    'list_document_links',
+    'list_document_versions',
+    'list_pending_publication_operations',
+    'list_site_drafts',
+    'new_publication_operation_id',
+    'promote_site_draft',
     'publish_html',
     'publish_html_file',
+    'publish_html_file_with_access',
+    'publish_html_with_access',
     'publish_markdown',
     'publish_markdown_file',
+    'publish_markdown_file_with_access',
+    'publish_markdown_with_access',
     'publish_site',
+    'publish_site_with_access',
+    'remove_publication_password',
+    'remove_site_subdomain',
+    'revoke_publication_sessions',
+    'revoke_share_link',
+    'rollback_document',
+    'rotate_share_link',
+    'save_html_draft',
+    'save_site_draft',
+    'set_publication_expiry',
+    'set_publication_password',
+    'set_site_subdomain',
+    'unlink_document',
+    'unlink_site',
   ]);
   return { client, env };
 }
+it('shares a local link and offline checks between CLI and fresh stdio processes without auth', async () => {
+  const projectRoot = join(dir, 'project');
+  const path = join(projectRoot, 'dist');
+  await mkdir(path, { recursive: true });
+  await writeFile(join(path, 'index.html'), '<script src="missing.js?hidden=1"></script>');
+  const siteId = 'a'.repeat(20);
+  const { client, env } = await connect({ MOTE_AUTH_MODE: 'oauth' });
+  const cli = async (...args: string[]) =>
+    JSON.parse(
+      (
+        await promisify(execFile)(process.execPath, [cliFile, 'site', ...args, '--json'], {
+          cwd: projectRoot,
+          env,
+        })
+      ).stdout,
+    );
+  const checked = await client.callTool({ name: 'check_site_files', arguments: { path } });
+  expect(checked.isError).not.toBe(true);
+  expect(checked.structuredContent).toMatchObject({
+    ok: false,
+    issues: [{ code: 'MISSING_RESOURCE', target: 'missing.js' }],
+  });
+  expect(JSON.stringify(checked)).not.toContain('hidden');
+  await writeFile(join(path, 'missing.js'), '');
+  expect(
+    (await client.callTool({ name: 'check_site_files', arguments: { path } })).structuredContent,
+  ).toEqual(await cli('check', './dist'));
+  for (const args of [{ path: 'relative' }, { path, siteId }, { path, api: api }]) {
+    expect((await client.callTool({ name: 'check_site_files', arguments: args })).isError).toBe(
+      true,
+    );
+  }
+  expect(
+    (await client.callTool({ name: 'get_site_link', arguments: { projectRoot: '.' } })).isError,
+  ).toBe(true);
+  expect(await cli('link', siteId, '--directory', 'dist')).toMatchObject({
+    status: 'linked',
+    changed: true,
+  });
+  const fresh = (await connect({ MOTE_AUTH_MODE: 'oauth' })).client;
+  const status = await fresh.callTool({ name: 'get_site_link', arguments: { projectRoot } });
+  expect(status.structuredContent).toEqual(await cli('status'));
+  expect(status.structuredContent).toMatchObject({
+    status: 'linked',
+    link: { siteId, api, directory: 'dist' },
+  });
+  const conflict = await fresh.callTool({
+    name: 'link_site',
+    arguments: { projectRoot, siteId: 'b'.repeat(20), directory: 'dist' },
+  });
+  expect(conflict.isError).toBe(true);
+  expect(JSON.stringify(conflict)).toContain('LINK_CONFLICT');
+  const removed = await fresh.callTool({
+    name: 'unlink_site',
+    arguments: { projectRoot, ifSiteId: siteId },
+  });
+  expect(removed.structuredContent).toEqual({ status: 'unlinked', changed: true });
+  expect(await cli('status')).toEqual({ status: 'unlinked' });
+  const linked = await fresh.callTool({
+    name: 'link_site',
+    arguments: { projectRoot, siteId, directory: 'dist' },
+  });
+  expect(linked.structuredContent).toMatchObject({ status: 'linked', changed: true });
+  expect(await cli('unlink', '--if-site', siteId)).toEqual({ status: 'unlinked', changed: true });
+  expect(await events()).toEqual([]);
+});
+
+it('uses the installed stdio transport to manage a known document without uploading', async () => {
+  await store.locked(api, () => store.save(credential(), 'file'));
+  const { client } = await connect();
+  const result = await client.callTool({
+    name: 'set_publication_password',
+    arguments: { kind: 'document', id: '7Vk3mQ9x2NFaP4Ls', revision: 7, passwordMode: 'pending' },
+  });
+  expect(result.structuredContent).toMatchObject({
+    revision: 8,
+    actions: ['generate'],
+    access: { mode: 'pending' },
+  });
+  expect(await events()).toEqual([{ event: 'refresh' }, { event: 'manage', authorized: true }]);
+});
 it('shares file credentials and one refresh across CLI and real MCP stdio, deduplicating images', async () => {
   await store.locked(api, () => store.save(credential(), 'file'));
   const { client, env } = await connect();
@@ -227,10 +351,52 @@ it('keeps the stdio connection open for a full-size HTML payload and its JSON en
   expect(await events()).toEqual([{ event: 'deploy', authorized: true }]);
 }, 15000);
 
-it('rejects a siteId sent outside arguments before publication', async () => {
+it('rejects misplaced Site options before publication', async () => {
   const { client } = await connect(machine);
+  const misplacedOperation = {
+    name: 'publish_html',
+    arguments: { html: 'update' },
+    operationId: 'e22a7830-463b-4907-84a3-688966042044',
+  };
+  await expect(client.callTool(misplacedOperation)).rejects.toThrow(
+    'operationId belongs in arguments',
+  );
+  const misplacedMeta = {
+    name: 'publish_html',
+    arguments: { html: 'update' },
+    _meta: { operationId: misplacedOperation.operationId },
+  };
+  await expect(client.callTool(misplacedMeta)).rejects.toThrow('operationId belongs in arguments');
+  for (const fields of [{ shareLink: true }, { _meta: { access: { shareLink: true } } }]) {
+    await expect(
+      client.callTool({
+        name: 'publish_markdown',
+        arguments: { markdown: '# example' },
+        ...fields,
+      }),
+    ).rejects.toThrow('arguments.access');
+  }
+  await expect(
+    client.callTool({
+      name: 'publish_markdown',
+      arguments: { markdown: 'update' },
+      _meta: { target: { documentId: 'A'.repeat(16), revision: 2 } },
+    }),
+  ).rejects.toThrow('Management fields belong in arguments');
   const misplaced = { name: 'publish_html', arguments: { html: 'update' }, siteId: 'a'.repeat(20) };
   await expect(client.callTool(misplaced)).rejects.toThrow('siteId belongs in arguments');
+  const alias = { name: 'publish_html', arguments: { html: 'create' }, subdomain: 'weekly' };
+  await expect(client.callTool(alias)).rejects.toThrow('subdomain belongs in arguments');
+  const draft = { name: 'publish_html', arguments: { html: 'create' }, draft: true };
+  await expect(client.callTool(draft)).rejects.toThrow('arguments');
+  for (const request of [
+    { name: 'publish_markdown', arguments: { markdown: 'test', subdomain: 'weekly' } },
+    { name: 'publish_markdown_file', arguments: { path: 'test.md', subdomain: 'weekly' } },
+  ]) {
+    const result = await client.callTool(request);
+    expect(result.isError).toBe(true);
+    expect(JSON.stringify(result.content)).toContain('subdomain');
+  }
   expect(await events()).toEqual([]);
 });
 

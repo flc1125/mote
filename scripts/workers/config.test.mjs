@@ -1,3 +1,4 @@
+import { spawnSync } from 'node:child_process';
 import { access, readFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import { join } from 'node:path';
@@ -231,32 +232,66 @@ describe('Worker source configuration allowlist', () => {
   it.each(['api', 'viewer'])('keeps production %s on its own managed catalog', (role) => {
     const config = sourceConfig(role);
     const { storage } = targetFor('production');
+    expect(config.compatibility_flags).toContain('nodejs_compat');
     expect(storage.spaceId).toBe('mote-production');
+    expect(storage.shareLinks).toBe('write');
+    expect(config.vars.MOTE_SHARE_LINKS).toBe('write');
+    expect(config.vars.MOTE_SITE_DOMAIN).toBe('mote.pub');
+    expect(config.vars.MOTE_SITE_ALIASES).toBe('write');
     expect(storage.databaseId).not.toBe(targetFor('access-test').storage.databaseId);
     expect(config.vars.MOTE_STORAGE_MODE).toBe('managed');
+    expect(config.vars).not.toHaveProperty('MOTE_SITE_DRAFTS_EPOCH');
     expect(config.d1_databases).toMatchObject([
       { binding: 'CATALOG', database_name: 'mote-catalog', database_id: storage.databaseId },
     ]);
     expect(config.r2_buckets).toEqual([{ binding: 'DOCUMENTS', bucket_name: 'mote-documents' }]);
-    if (role === 'viewer') expect(config.cache.enabled).toBe(false);
-    else expect(config.vars).not.toHaveProperty('MOTE_SITE_DOMAIN');
+    if (role === 'viewer') {
+      expect(config.triggers).toBeUndefined();
+      expect(config.vars).not.toHaveProperty('MOTE_PUBLICATION_RECOVERY');
+      expect(config.vars).not.toHaveProperty('MOTE_DOCUMENT_VERSIONS');
+      expect(config.cache.enabled).toBe(false);
+      expect(config.vars).not.toHaveProperty('MOTE_SITE_DRAFTS');
+      expect(config.vars).not.toHaveProperty('MOTE_ACCESS_WRITES');
+    } else {
+      expect(storage.sites).toBe(true);
+      expect(storage.aliases).toBe('write');
+      expect(storage.accessWrites).toBe(true);
+      expect(storage.drafts).toBe('write');
+      expect(storage.recovery).toBe('write');
+      expect(storage.documentVersions).toBe('write');
+      expect(config.vars.MOTE_DOCUMENT_VERSIONS).toBe('write');
+      expect(config.vars.MOTE_PUBLICATION_RECOVERY).toBe('write');
+      expect(config.triggers).toEqual({ crons: ['*/5 * * * *'] });
+      expect(config.vars.MOTE_SITE_DRAFTS).toBe('write');
+      expect(config.vars.MOTE_ACCESS_WRITES).toBe('enabled');
+    }
   });
 
   it.each(['api', 'viewer'])(
     'keeps %s on the managed test catalog with only its canonical route',
     (role) => {
       const config = sourceConfig(role).env['access-test'];
+      expect(config.vars).not.toHaveProperty('MOTE_SHARE_LINKS');
       const suffix = role === 'api' ? '/api/*' : '/*';
       expect(config.routes).toEqual([{ pattern: 'test.mote.pub' + suffix, zone_name: 'mote.pub' }]);
       expect(config.vars.MOTE_STORAGE_MODE).toBe('managed');
       expect(config.d1_databases[0].database_id).toBe(targetFor('access-test').storage.databaseId);
-      if (role === 'viewer') expect(config.cache.enabled).toBe(false);
-      else {
+      if (role === 'viewer') {
+        expect(config.cache.enabled).toBe(false);
+        expect(config.vars).toEqual({ MOTE_STORAGE_MODE: 'managed' });
+        expect(config.triggers).toBeUndefined();
+      } else {
         expect(config.vars).toMatchObject({
           VIEWER_BASE_URL: 'https://test.mote.pub',
           MOTE_ACCESS_HOSTNAME: 'test.mote.pub',
+          MOTE_SITE_DOMAIN: 'test.mote.pub',
+          MOTE_SITE_ALIASES: 'write',
+          MOTE_ACCESS_WRITES: 'enabled',
+          MOTE_MANAGEMENT_MODE: 'write',
+          MOTE_SITE_DRAFTS: 'write',
+          MOTE_PUBLICATION_RECOVERY: 'write',
         });
-        expect(config.vars).not.toHaveProperty('MOTE_SITE_DOMAIN');
+        expect(config.triggers).toEqual({ crons: ['*/5 * * * *'] });
       }
       expect(config.vars).not.toHaveProperty('MOTE_ACCESS_PREVIOUS_HOSTNAME');
       expect(expectedConfig(role, 'production').vars).not.toHaveProperty(
@@ -276,6 +311,12 @@ describe('Worker source configuration allowlist', () => {
       storage: {
         api: 'managed',
         viewer: 'managed',
+        sites: true,
+        aliases: 'write',
+        accessWrites: true,
+        management: 'write',
+        drafts: 'write',
+        recovery: 'write',
         databaseName: 'mote-test-catalog',
         databaseId: expect.stringMatching(/^[a-f0-9-]{36}$/),
         spaceId: 'mote-test',
@@ -312,6 +353,29 @@ describe('Worker source configuration allowlist', () => {
 });
 
 describe('Workers Builds migration contract', () => {
+  it('keeps the test check separate and rejects develop as a source for main before checkout', async () => {
+    const ci = await readFile(join(root, '.github/workflows/ci.yml'), 'utf8');
+    expect(ci).toContain('branches: [main, develop]');
+    expect(ci).toContain('types: [opened, synchronize, reopened, edited]');
+    expect(ci).toContain(
+      "(github.base_ref || github.ref_name) == 'develop' && 'check-develop' || 'check'",
+    );
+    const guard = ci.split('      - uses: actions/checkout')[0].split('        run: |\n')[1];
+    expect(guard).toBeTruthy();
+    for (const [head, base, status] of [
+      ['develop', 'main', 1],
+      ['main', 'develop', 0],
+      ['fix/site', 'main', 0],
+      ['fix/site', 'develop', 0],
+      ['', '', 0],
+    ]) {
+      const result = spawnSync('sh', ['-c', guard], {
+        env: { GITHUB_BASE_REF: base, GITHUB_HEAD_REF: head },
+      });
+      expect(result.status, head + ' -> ' + base).toBe(status);
+    }
+  });
+
   it('keeps CI quality checks, Worker dry-runs and CLI package verification', async () => {
     const ci = await readFile(join(root, '.github/workflows/ci.yml'), 'utf8');
     for (const command of [
@@ -352,4 +416,39 @@ describe('Workers Builds migration contract', () => {
       /CLOUDFLARE|wrangler deploy|scripts\/deploy|MOTE_SMOKE_|MOTE_DEPLOY_|deployment-result|deployments: write/,
     );
   });
+});
+
+it('keeps owner management off unless the managed API explicitly enables it', () => {
+  for (const env of ['production', 'access-test']) {
+    const base = targets.environments[env];
+    const config = (role, management, extra = {}) =>
+      expectedConfig(role, env, {
+        ...base,
+        storage: {
+          ...base.storage,
+          drafts: 'off',
+          recovery: 'off',
+          documentVersions: 'off',
+          shareLinks: 'off',
+          management,
+          ...extra,
+        },
+      }).vars;
+    expect(config('api', 'off')).not.toHaveProperty('MOTE_MANAGEMENT_MODE');
+    for (const mode of ['read', 'write']) {
+      expect(config('api', mode).MOTE_MANAGEMENT_MODE).toBe(mode);
+      expect(config('api', mode)).not.toHaveProperty('MOTE_MANAGEMENT_SUBJECT');
+      expect(config('viewer', mode)).not.toHaveProperty('MOTE_MANAGEMENT_MODE');
+    }
+    expect(() => config('api', 'enabled')).toThrow();
+    expect(() =>
+      config('api', 'write', {
+        api: 'migrating',
+        viewer: 'migrating',
+        sites: false,
+        aliases: 'off',
+        accessWrites: false,
+      }),
+    ).toThrow(/management requires/);
+  }
 });

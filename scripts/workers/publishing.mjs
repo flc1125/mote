@@ -1,7 +1,18 @@
 import assert from 'node:assert/strict';
 import { writeFile } from 'node:fs/promises';
 import { dirname, join, relative } from 'node:path';
-import { expectedConfig, root, targetFor, targets, validatePublishingRoutes } from './config.mjs';
+import {
+  aliasVars,
+  accessVars,
+  shareVars,
+  draftVars,
+  recoveryVars,
+  expectedConfig,
+  root,
+  targetFor,
+  targets,
+  validatePublishingRoutes,
+} from './config.mjs';
 
 // Derive both Workers from the same reviewed catalog, bucket, hostname and zone.
 // Only offline verification supplies overrides. The preparation command always uses targets.json.
@@ -35,6 +46,10 @@ export function publishingPlan(
   assert(typeof siteEnabled === 'boolean', 'Explicit Site switch required');
   assert(!storage.sites || siteEnabled, 'Enable the Site Worker before the Site API');
   assert(!siteEnabled || adminMode === 'managed', 'Reserve managed Admin before the wildcard');
+  assert(
+    !storage.accessWrites || adminMode === 'managed',
+    'Publication access requires managed Admin',
+  );
   const viewer = expectedConfig('viewer', environment, { ...target, storage });
   if (storage.viewer === 'r2') {
     assert(adminMode === 'off', 'Admin requires a catalog');
@@ -70,7 +85,13 @@ export function publishingPlan(
     workers_dev: false,
     preview_urls: false,
     routes: [{ pattern: targets.publishingRoutes[environment][role], zone_name: target.zoneName }],
-    vars: { MOTE_STORAGE_MODE: adminMode, MOTE_SITE_DOMAIN: target.hostname },
+    vars: {
+      MOTE_STORAGE_MODE: adminMode,
+      MOTE_SITE_DOMAIN: target.hostname,
+      ...aliasVars(storage),
+      ...shareVars(storage),
+      ...draftVars(storage, role === 'site'),
+    },
   });
   const admin = base('admin');
   // Keep the exact route ahead of Site and the custom domain for nested test TLS.
@@ -82,6 +103,8 @@ export function publishingPlan(
       ...admin,
       vars: {
         ...admin.vars,
+        ...accessVars(storage),
+        ...(adminMode === 'managed' ? recoveryVars(storage) : {}),
         MOTE_ACCESS_ISSUER: targets.issuer,
         MOTE_ACCESS_AUD: adminAud,
         MOTE_ACCESS_HOSTNAME: 'admin.' + target.hostname,

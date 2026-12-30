@@ -37,6 +37,99 @@ export function validatePublishingRoutes(
     'Invalid Admin or Site route',
   );
 }
+
+export function aliasVars(storage) {
+  const { aliases = 'off', reservedSubdomains = [] } = storage;
+  assert(['off', 'read', 'write'].includes(aliases), 'Unknown Site alias mode');
+  assert(aliases === 'off' || storage.sites === true, 'Aliases require Site publishing');
+  assert(
+    Array.isArray(reservedSubdomains) &&
+      reservedSubdomains.every(
+        (label) =>
+          typeof label === 'string' && /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(label),
+      ),
+    'Invalid reserved subdomains',
+  );
+  if (aliases === 'off') return {};
+  return {
+    MOTE_SITE_ALIASES: aliases,
+    ...(reservedSubdomains.length
+      ? { MOTE_RESERVED_SUBDOMAINS: reservedSubdomains.join(',') }
+      : {}),
+  };
+}
+export function draftVars(storage, preview = false) {
+  const { drafts = 'off' } = storage;
+  assert(['off', 'read', 'write'].includes(drafts), 'Unknown Site draft mode');
+  if (drafts === 'off') return {};
+  assert(
+    storage.sites === true && ['read', 'write'].includes(storage.management),
+    'Drafts require Site publishing and owner management',
+  );
+  // Each prepared Site build rejects grants issued before it was prepared.
+  // Re-enabling the same mode cannot revive an old session or unused ticket.
+  return {
+    MOTE_SITE_DRAFTS: drafts,
+    ...(preview ? { MOTE_SITE_DRAFTS_EPOCH: String(Date.now()) } : {}),
+  };
+}
+
+export function recoveryVars(storage) {
+  const versions = storage.documentVersions ?? 'off';
+  assert(['off', 'read', 'write'].includes(versions), 'Unknown Markdown version mode');
+  assert(
+    versions === 'off' ||
+      (['read', 'write'].includes(storage.management) &&
+        ['read', 'write'].includes(storage.recovery)),
+    'Markdown versions require owner management and publication recovery',
+  );
+  assert(
+    versions !== 'write' || (storage.management === 'write' && storage.recovery === 'write'),
+    'Markdown writes require writable management and recovery',
+  );
+  const { recovery = 'off' } = storage;
+  assert(['off', 'read', 'write'].includes(recovery), 'Unknown publication recovery mode');
+  if (recovery === 'off') return {};
+  assert(
+    storage.api === 'managed' && storage.viewer === 'managed',
+    'Publication recovery requires managed storage',
+  );
+  return {
+    MOTE_PUBLICATION_RECOVERY: recovery,
+    ...(versions === 'off' ? {} : { MOTE_DOCUMENT_VERSIONS: versions }),
+  };
+}
+
+export function shareVars(storage) {
+  const mode = storage.shareLinks ?? 'off';
+  assert(['off', 'read', 'write'].includes(mode), 'Unknown share link mode');
+  if (mode === 'off') return {};
+  assert(
+    storage.api === 'managed' &&
+      storage.viewer === 'managed' &&
+      ['read', 'write'].includes(storage.management),
+    'Share links require managed storage and owner management',
+  );
+  assert(
+    mode !== 'write' ||
+      (storage.accessWrites === true &&
+        storage.management === 'write' &&
+        storage.recovery === 'write'),
+    'Issuing links requires writable access, owner management and recovery',
+  );
+  return { MOTE_SHARE_LINKS: mode };
+}
+
+export function accessVars(storage) {
+  const writes = storage.accessWrites ?? false;
+  assert(typeof writes === 'boolean', 'Explicit publication access switch required');
+  assert(
+    !writes || (storage.api === 'managed' && storage.viewer === 'managed'),
+    'Publication access requires managed storage',
+  );
+  return writes ? { MOTE_ACCESS_WRITES: 'enabled' } : {};
+}
+
 export function expectedConfig(component, environment, target = targetFor(environment)) {
   assert(['api', 'viewer'].includes(component), 'Only formal api/viewer Workers are allowed');
   assert(!Object.hasOwn(target, 'previous'), 'Alternate Worker hosts are disabled');
@@ -68,6 +161,15 @@ export function expectedConfig(component, environment, target = targetFor(enviro
       'Sites require managed storage',
     );
   }
+  const access = accessVars(storage);
+  const shares = shareVars(storage);
+  const recovery = recoveryVars(storage);
+  const management = storage.management ?? 'off';
+  assert(['off', 'read', 'write'].includes(management), 'Unknown owner management mode');
+  assert(
+    management === 'off' || (storage.api === 'managed' && storage.viewer === 'managed'),
+    'Owner management requires managed storage',
+  );
   const mode = storage[component];
   const useCatalog = mode !== 'r2';
   if (useCatalog) {
@@ -82,6 +184,7 @@ export function expectedConfig(component, environment, target = targetFor(enviro
     name: target[component],
     main: 'src/index.ts',
     compatibility_date: targets.compatibilityDate,
+    compatibility_flags: ['nodejs_compat'],
     ...(environment === 'access-test' ? { account_id: targets.accountId } : {}),
     ...(component === 'api' || environment === 'access-test'
       ? { workers_dev: false, preview_urls: false }
@@ -105,11 +208,27 @@ export function expectedConfig(component, environment, target = targetFor(enviro
         }
       : {}),
     ...(component === 'viewer'
-      ? { cache: { enabled: !useCatalog }, vars: { MOTE_STORAGE_MODE: mode } }
-      : {
+      ? {
+          cache: { enabled: !useCatalog },
           vars: {
             MOTE_STORAGE_MODE: mode,
+            ...shares,
+            ...(shares.MOTE_SHARE_LINKS
+              ? { MOTE_SITE_DOMAIN: target.hostname, ...aliasVars(storage) }
+              : {}),
+          },
+        }
+      : {
+          ...(recovery.MOTE_PUBLICATION_RECOVERY ? { triggers: { crons: ['*/5 * * * *'] } } : {}),
+          vars: {
+            ...recovery,
+            ...shares,
+            MOTE_STORAGE_MODE: mode,
             ...(storage.sites ? { MOTE_SITE_DOMAIN: target.hostname } : {}),
+            ...aliasVars(storage),
+            ...draftVars(storage),
+            ...access,
+            ...(management === 'off' ? {} : { MOTE_MANAGEMENT_MODE: management }),
             VIEWER_BASE_URL: `https://${target.hostname}`,
             MOTE_AUTH_MODE: 'cloudflare-access',
             MOTE_ACCESS_ISSUER: targets.issuer,
@@ -135,6 +254,7 @@ export function validateSourceConfig(raw, component) {
         name: fixture,
         main: 'src/index.ts',
         compatibility_date: targets.compatibilityDate,
+        compatibility_flags: ['nodejs_compat'],
         account_id: '0'.repeat(32),
         workers_dev: false,
         preview_urls: false,
@@ -170,6 +290,8 @@ export function validateSourceConfig(raw, component) {
   // Bindings are not inherited by Wrangler environments.
   const inherited = { ...base };
   delete inherited.d1_databases;
+  // API schedules are configured independently for each environment.
+  delete inherited.triggers;
   assert(
     isDeepStrictEqual(
       { ...inherited, ...environments['access-test'] },

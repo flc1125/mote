@@ -1,4 +1,4 @@
-import { mkdtemp, rm, writeFile, truncate } from 'node:fs/promises';
+import { mkdir, mkdtemp, rm, writeFile, truncate } from 'node:fs/promises';
 import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
@@ -83,13 +83,15 @@ beforeAll(async () => {
         if (managed) siteRequests++;
         const response = await apiWorker.fetch(
           request,
-          managed
+          managed || req.url === '/api/v1/operations'
             ? {
                 ...apiEnv,
                 MOTE_TOKEN: cli ? 'cli-test-token' : TOKEN,
                 VIEWER_BASE_URL: 'https://mote.pub',
                 CATALOG: db,
                 MOTE_SITE_DOMAIN: 'mote.pub',
+                MOTE_SITE_ALIASES: 'write',
+                MOTE_ACCESS_WRITES: 'enabled',
                 MOTE_STORAGE_MODE: 'managed',
                 MOTE_PUBLISHERS: JSON.stringify({
                   spaceId: 'personal',
@@ -112,6 +114,7 @@ beforeAll(async () => {
   // MCP server wired to the local API through the real build/publish chain.
   const deps: McpDeps = {
     ...realDeps,
+    projectConfigPath: join(workDir, 'empty.json'),
     resolveConfig: async () => ({ apiUrl, token: TOKEN, authMode: 'token' }),
   };
   mcpServer = createMoteMcpServer(deps);
@@ -168,7 +171,7 @@ describe('MCP integration (publish -> view)', () => {
   });
 });
 
-async function cli(path: string, siteId?: string) {
+async function cli(path: string, siteId?: string, subdomain?: string) {
   let out = '',
     err = '';
   const result = await run(
@@ -180,6 +183,7 @@ async function cli(path: string, siteId?: string) {
       'cli-test-token',
       '--json',
       ...(siteId ? ['--site', siteId] : []),
+      ...(subdomain ? ['--subdomain', subdomain] : []),
     ],
     {
       stdout: (t) => {
@@ -200,6 +204,7 @@ const readSite = (url: string) =>
     CATALOG: db,
     MOTE_STORAGE_MODE: 'managed',
     MOTE_SITE_DOMAIN: 'mote.pub',
+    MOTE_SITE_ALIASES: 'write',
   });
 it('updates a CLI site from local and remote MCP, then updates an MCP site from CLI', async () => {
   const dir = await mkdtemp(join(workDir, 'site-'));
@@ -258,6 +263,62 @@ it('updates a CLI site from local and remote MCP, then updates an MCP site from 
   expect(actors.results).toEqual([{ id: 'cli' }, { id: 'agent' }, { id: 'agent' }]);
 });
 
+it('reuses the verified CLI receipt across clients and keeps one-off copies separate', async () => {
+  const projectRoot = await mkdtemp(join(workDir, 'project-'));
+  const path = join(projectRoot, 'dist');
+  await mkdir(path);
+  const file = join(path, 'index.html');
+  await writeFile(file, 'original');
+  const start = siteRequests;
+  const { siteId, url } = await cli(path);
+  const saved = await client.callTool({
+    name: 'link_site',
+    arguments: { projectRoot, siteId, directory: 'dist' },
+  });
+  expect(saved.structuredContent).toMatchObject({ status: 'linked', changed: true });
+  let status = '';
+  expect(
+    await run(
+      ['site', 'status', '--project', projectRoot, '--api', apiUrl, '--json'],
+      {
+        stdout: (text) => {
+          status = text;
+        },
+        stderr: (text) => {
+          throw new Error(text);
+        },
+      },
+      { env: {}, configPath: join(workDir, 'empty.json') },
+    ),
+  ).toBe(0);
+  const project = JSON.parse(status);
+  expect(project).toEqual({
+    status: 'linked',
+    directoryExists: true,
+    link: { schemaVersion: 1, api: apiUrl, siteId, directory: 'dist' },
+  });
+  await writeFile(file, 'updated');
+  const checked = await client.callTool({ name: 'check_site_files', arguments: { path } });
+  expect(checked.structuredContent).toMatchObject({ ok: true });
+  expect(siteRequests).toBe(start + 1);
+  const updated = await client.callTool({
+    name: 'publish_site',
+    arguments: { path, siteId: project.link.siteId },
+  });
+  expect(updated.structuredContent).toMatchObject({ siteId, url, version: 2 });
+  expect(await (await readSite(url)).text()).toBe('updated');
+  await writeFile(file, 'copy');
+  const copy = await client.callTool({ name: 'publish_site', arguments: { path } });
+  expect(copy.structuredContent).toMatchObject({ siteId: expect.any(String), version: 1 });
+  expect(copy.structuredContent).not.toMatchObject({ siteId });
+  expect(await (await readSite(url)).text()).toBe('updated');
+  expect(
+    (await client.callTool({ name: 'get_site_link', arguments: { projectRoot } }))
+      .structuredContent,
+  ).toEqual(project);
+  expect(siteRequests).toBe(start + 3);
+});
+
 it('keeps file and directory selection distinct and enforces all site limits before upload', async () => {
   const before = siteRequests;
   const dir = await mkdtemp(join(workDir, 'limits-')),
@@ -287,3 +348,70 @@ it('keeps file and directory selection distinct and enforces all site limits bef
   await tooBig();
   expect(siteRequests).toBe(before);
 }, 15000);
+
+it('shares a CLI alias with local MCP, and creates aliases with all three Site tools', async () => {
+  const dir = await mkdtemp(join(workDir, 'alias-'));
+  const path = join(dir, 'index.html');
+  await writeFile(path, '<h1>one</h1>');
+  const first = await cli(dir, undefined, 'WeeKly');
+  const customUrl = 'https://weekly.mote.pub';
+  expect(first.customUrl).toBe(customUrl);
+  const updated = await client.callTool({
+    name: 'publish_html',
+    arguments: { html: 'two', siteId: first.siteId },
+  });
+  expect(updated.structuredContent).toMatchObject({ customUrl, url: first.url, version: 2 });
+  expect(updated.content).toEqual([{ type: 'text', text: customUrl }]);
+  expect(await (await readSite(customUrl)).text()).toBe('two');
+  for (const [name, subdomain, args] of [
+    ['publish_html', 'inline', { html: 'ok' }],
+    ['publish_html_file', 'standalone', { path }],
+    ['publish_site', 'build', { path: dir }],
+  ] as const) {
+    const result = await client.callTool({ name, arguments: { ...args, subdomain } });
+    expect(result.structuredContent).toMatchObject({
+      customUrl: 'https://' + subdomain + '.mote.pub',
+      version: 1,
+    });
+    const count = siteRequests;
+    const denied = await client.callTool({
+      name,
+      arguments: { ...args, subdomain, siteId: first.siteId },
+    });
+    expect(denied.isError).toBe(true);
+    expect(siteRequests).toBe(count);
+  }
+});
+
+it('creates protected sites on the versioned API and preserves restrictions on ordinary updates', async () => {
+  const path = join(workDir, 'protected.html');
+  await writeFile(path, '<p>private</p>');
+  const pending = await client.callTool({
+    name: 'publish_html_file_with_access',
+    arguments: { path, access: { passwordMode: 'pending' } },
+  });
+  expect(pending.structuredContent).toMatchObject({ access: { mode: 'pending', expiresAt: null } });
+  const item = pending.structuredContent as SitePublishResult;
+  expect((await readSite(item.url)).status).toBe(404);
+  expect((await cli(path, item.siteId)).version).toBe(2);
+  expect((await readSite(item.url)).status).toBe(404);
+  const generated = await client.callTool({
+    name: 'publish_html_with_access',
+    arguments: {
+      html: '<p>private</p>',
+      subdomain: 'locked',
+      access: { passwordMode: 'generate', expiresIn: '7d' },
+    },
+  });
+  expect(generated.structuredContent).toMatchObject({
+    access: { mode: 'password', expiresAt: expect.any(String) },
+    generatedPassword: expect.any(String),
+    customUrl: 'https://locked.mote.pub',
+  });
+  expect((await readSite('https://locked.mote.pub')).status).toBe(404);
+  const denied = await client.callTool({
+    name: 'publish_html_with_access',
+    arguments: { html: 'private', siteId: item.siteId, access: { passwordMode: 'pending' } },
+  });
+  expect(denied.isError).toBe(true);
+});

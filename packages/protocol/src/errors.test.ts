@@ -9,6 +9,8 @@ describe('ErrorCode / ERROR_HTTP_STATUS (§18)', () => {
     expect(ERROR_HTTP_STATUS[ErrorCode.Forbidden]).toBe(403);
     expect(ERROR_HTTP_STATUS[ErrorCode.NotFound]).toBe(404);
     expect(ERROR_HTTP_STATUS[ErrorCode.Conflict]).toBe(409);
+    expect(ERROR_HTTP_STATUS[ErrorCode.OperationIdReused]).toBe(409);
+    expect(ERROR_HTTP_STATUS[ErrorCode.OperationLimited]).toBe(429);
     expect(ERROR_HTTP_STATUS[ErrorCode.BundleTooLarge]).toBe(413);
     expect(ERROR_HTTP_STATUS[ErrorCode.UnsupportedMediaType]).toBe(415);
     expect(ERROR_HTTP_STATUS[ErrorCode.InvalidDocument]).toBe(422);

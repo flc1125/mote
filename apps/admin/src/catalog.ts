@@ -1,6 +1,12 @@
-import { isDocumentId, isSiteId } from '@mote/core';
+import { aliasHostname, isDocumentId, isSiteId } from '@mote/core';
 import { isDocumentManifest } from '@mote/protocol';
-import { documentRoot, editPublication, type CatalogDatabase, type Target } from '@mote/storage';
+import {
+  currentDocumentRoot,
+  type DocumentPointer,
+  editPublication,
+  type CatalogDatabase,
+  type Target,
+} from '@mote/storage';
 import type { AdminBindings, Owner } from './auth.js';
 
 const pageSize = 20;
@@ -30,9 +36,13 @@ function parseCursor(cursor: unknown): [string, number] | null {
 
 export async function searchPublications(
   db: CatalogDatabase,
-  { spaceId, siteDomain }: Pick<Owner, 'siteDomain' | 'spaceId'>,
+  { spaceId, siteDomain, aliases }: Pick<Owner, 'siteDomain' | 'spaceId' | 'aliases'>,
   filters: Input,
 ) {
+  const migrated = !!(await db
+    .prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='reader_sessions'")
+    .first());
+  const now = Date.now();
   const viewer = 'https://' + siteDomain;
   const { kind = 'all', q = '', state = 'all', archived = false, favorite = false } = filters;
   if (
@@ -40,7 +50,9 @@ export async function searchPublications(
     typeof q !== 'string' ||
     q.length > 2048 ||
     typeof state !== 'string' ||
-    !['all', 'active', 'disabled', 'deleting'].includes(state) ||
+    !['all', 'active', 'disabled', 'deleting', 'expired', 'link', 'password', 'pending'].includes(
+      state,
+    ) ||
     typeof archived !== 'boolean' ||
     typeof favorite !== 'boolean'
   )
@@ -61,7 +73,21 @@ export async function searchPublications(
     args.push(Number(archived));
   }
   if (favorite) terms.push('p.favorite=1');
-  if (state !== 'all') {
+  if (['link', 'password', 'pending'].includes(state)) {
+    if (migrated) {
+      terms.push('p.access_mode=?');
+      args.push(state);
+    } else if (state !== 'link') terms.push('0');
+  } else if (state === 'expired') {
+    if (migrated) {
+      terms.push('p.expires_at<=?');
+      args.push(now);
+    } else terms.push('0');
+  } else if (state !== 'all') {
+    if (state === 'active' && migrated) {
+      terms.push("p.access_mode<>'pending' AND (p.expires_at IS NULL OR p.expires_at>?)");
+      args.push(now);
+    }
     terms.push('p.state=?');
     args.push(state);
   }
@@ -89,14 +115,19 @@ export async function searchPublications(
         );
         args.push(preview);
       } else {
-        terms.push('s.hostname=?');
+        terms.push(aliases.readable ? '(s.hostname=? OR a.hostname=?)' : 's.hostname=?');
         args.push(url.hostname);
+        if (aliases.readable) args.push(url.hostname);
       }
     } else {
       terms.push(
-        '(instr(lower(p.title),lower(?)) OR instr(lower(p.filename),lower(?)) OR instr(lower(p.display_name),lower(?)) OR instr(p.public_id,?) OR s.hostname=?)',
+        '(instr(lower(p.title),lower(?)) OR instr(lower(p.filename),lower(?)) OR instr(lower(p.display_name),lower(?)) OR instr(p.public_id,?) OR s.hostname=?' +
+          (aliases.readable ? ' OR a.hostname=?' : '') +
+          ')',
       );
-      args.push(text, text, text, text, text);
+      args.push(text, text, text, text, text.toLowerCase());
+      if (aliases.readable)
+        args.push(aliasHostname(text, siteDomain, aliases.reserved) ?? text.toLowerCase());
     }
   }
   if (cursor) {
@@ -106,10 +137,12 @@ export async function searchPublications(
   const { results } = await db
     .prepare(
       `SELECT p.id AS rowId,p.kind,d.version,d.file_count AS fileCount,p.public_id AS id,p.title,p.filename,p.display_name AS displayName,p.note,
+    ${migrated ? 'p.access_mode AS accessMode,p.expires_at AS expiresAt,' : ''}
     p.bytes,p.created_at AS createdAt,p.updated_at AS updatedAt,p.favorite,p.archived,p.state,p.revision,
-    j.id AS jobId,j.state AS jobState,j.attempts
+    ${aliases.readable ? 'a.hostname' : 'NULL'} AS aliasHost,j.id AS jobId,j.state AS jobState,j.attempts
     FROM publications p
     LEFT JOIN sites s ON s.kind=p.kind AND s.site_id=p.public_id
+    ${aliases.readable ? "LEFT JOIN site_aliases a ON a.site_id=s.site_id AND a.state='bound'" : ''}
     LEFT JOIN deployments d ON d.site_id=s.site_id AND d.deployment_id=s.current_deployment
     LEFT JOIN operations o ON o.publication_id=p.id AND o.action='delete' AND p.state='deleting'
     LEFT JOIN cleanup_jobs j ON o.operation_id=j.operation_id
@@ -117,7 +150,9 @@ export async function searchPublications(
     )
     .bind(...args, pageSize + 1)
     .all<{
+      expiresAt?: number | null;
       rowId: number;
+      aliasHost: string | null;
       kind: 'site' | 'document';
       id: string;
       updatedAt: string;
@@ -127,7 +162,7 @@ export async function searchPublications(
   const last = results[pageSize - 1];
   const next =
     results.length > pageSize && last ? btoa(JSON.stringify([last.updatedAt, last.rowId])) : null;
-  const items = results.slice(0, pageSize).map(({ rowId, ...item }) => {
+  const items = results.slice(0, pageSize).map(({ rowId, aliasHost, ...item }) => {
     if (
       !Number.isSafeInteger(rowId) ||
       !(item.kind === 'site' ? isSiteId(item.id) : isDocumentId(item.id))
@@ -135,12 +170,21 @@ export async function searchPublications(
       throw new Error('Bad catalog entry');
     return {
       ...item,
+      ...(migrated ? { expired: item.expiresAt != null && item.expiresAt <= now } : {}),
+      ...aliasFields(aliasHost, siteDomain, aliases.reserved),
       url: item.kind === 'site' ? 'https://' + item.id + '.' + siteDomain : viewer + '/' + item.id,
       favorite: Boolean(item.favorite),
       archived: Boolean(item.archived),
     };
   });
   return { items, next };
+}
+
+export function aliasFields(host: string | null, domain: string, reserved: string) {
+  if (!host) return {};
+  const subdomain = host.split('.')[0];
+  if (aliasHostname(subdomain, domain, reserved) !== host) throw new Error('Invalid alias');
+  return { subdomain, customUrl: 'https://' + host };
 }
 
 export function publicationTarget(owner: Owner, input: Input, site = false): Target {
@@ -175,14 +219,16 @@ export async function updateMetadata(db: CatalogDatabase, target: Target, input:
 
 export async function documentDetails(env: AdminBindings, { id, spaceId, revision }: Target) {
   const row = await env.CATALOG.prepare(
-    `SELECT layout FROM publications WHERE kind='document'
+    `SELECT * FROM publications WHERE kind='document'
     AND public_id=? AND space_id=? AND revision=? AND state IN ('active','disabled')`,
   )
     .bind(id, spaceId, revision)
-    .first<{ layout: string }>();
+    .first<DocumentPointer & { layout: string }>();
   if (!row) return null;
   if (row.layout !== 'legacy' && row.layout !== 'managed') throw new Error('Unknown layout');
-  const file = await env.DOCUMENTS.get(documentRoot(row.layout, id) + '/manifest.json');
+  const file = await env.DOCUMENTS.get(
+    (await currentDocumentRoot(env.CATALOG, row.layout, id, row)) + '/manifest.json',
+  );
   const manifest = await file?.json<unknown>();
   if (!isDocumentManifest(manifest) || manifest.id !== id)
     throw new Error('Missing or invalid manifest');

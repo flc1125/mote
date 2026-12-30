@@ -1,3 +1,6 @@
+import { readFileSync } from 'node:fs';
+import { testSchema } from '../test-schema.js';
+import { AliasConflict, setSiteAlias } from './aliases.js';
 import { beforeAll, afterAll, expect, it, vi } from 'vitest';
 import { sha256Hex } from '@mote/core';
 import {
@@ -589,4 +592,220 @@ it('reserves retired site and preview IDs against allocation and guards the dele
   } finally {
     spy.mockRestore();
   }
+});
+
+it('preserves existing deployments across migration and supports cleanup before migration', async () => {
+  const migration = readFileSync(
+    new URL('../migrations/0005_site_aliases.sql', import.meta.url),
+    'utf8',
+  );
+  const before = testSchema.indexOf(migration);
+  expect(before).toBeGreaterThan(0);
+  const legacy = await openTestDatabase(testSchema.slice(0, before));
+  try {
+    const { db, bucket } = legacy;
+    const files = [await html('legacy')];
+    const createOld = () => createSite(db, bucket, actor, domain, crypto.randomUUID(), files);
+    const kept = await createOld();
+    const { siteId } = await createOld();
+    const deleted = await changeAccess(
+      db,
+      { ...owner, id: siteId, kind: 'site', revision: 2 },
+      'delete',
+    );
+    expect(
+      await resumeSiteCleanup(db, bucket, deleted!.jobId!, { ...owner, siteId, revision: 3 }),
+    ).toEqual({ pending: false });
+    await db.batch(
+      migration
+        .split(';')
+        .filter((s) => s.trim())
+        .map((s) => db.prepare(s)),
+    );
+    const existing = { ...owner, id: kept.siteId, kind: 'site' as const, revision: 2 };
+    const policies = { readable: true, writable: false, reserved: '' };
+    expect(await setSiteAlias(db, existing, 'prior')).toMatchObject({ url: kept.url, revision: 3 });
+    const snapshot = await resolveSiteDeployment(db, domain, kept.siteId, false);
+    expect(snapshot).toMatchObject({ deploymentId: kept.deploymentId });
+    expect(await resolveSiteDeployment(db, domain, 'prior', false, policies)).toEqual(snapshot);
+    expect(await resolveSiteDeployment(db, domain, 'prior', false)).toBeNull();
+  } finally {
+    await legacy.close();
+  }
+});
+
+it('commits only one site for a contested hostname and removes the losing reservation', async () => {
+  const { db, bucket } = fixture;
+  const files = [await html('weekly')];
+  const ids = [crypto.randomUUID(), crypto.randomUUID()];
+  const results = await Promise.allSettled(
+    ids.map((op, i) =>
+      createSite(db, bucket, actor, domain, op, files, 'rest', i ? 'weekly' : 'Weekly'),
+    ),
+  );
+  expect(results.filter((r) => r.status === 'fulfilled')).toHaveLength(1);
+  const winner = results.find((r) => r.status === 'fulfilled')!;
+  expect(winner.value.customUrl).toBe('https://weekly.mote.pub');
+  expect(results.find((r) => r.status === 'rejected')!.reason).toBeInstanceOf(AliasConflict);
+  expect(
+    await db
+      .prepare('SELECT COUNT(*) n FROM publications WHERE creation_op IN (?,?)')
+      .bind(...ids)
+      .first(),
+  ).toEqual({ n: 1 });
+});
+
+it('makes alias changes revision guarded, reserves old hosts, and retires all names on deletion', async () => {
+  const { db, bucket } = fixture;
+  const first = await create();
+  const other = await create();
+  const id = first.siteId;
+  const old = await target(id);
+  const input = { ...owner, id, kind: 'site' as const, revision: old.revision };
+  const bind = (revision: number, name: string | null) =>
+    setSiteAlias(db, { ...input, revision }, name);
+  const report = await bind(2, 'report');
+  expect(report).toMatchObject({ revision: 3, customUrl: 'https://report.mote.pub' });
+  expect(await bind(2, 'too-late')).toBeNull();
+  expect(await bind(3, 'report')).toMatchObject({ revision: 3 });
+  expect(await updateSite(db, bucket, old, crypto.randomUUID(), [await html('old')])).toBeNull();
+  expect(await bind(3, 'other-report')).toMatchObject({ revision: 4 });
+  expect(await setSiteAlias(db, { ...input, id: other.siteId }, 'report')).toBeNull();
+  expect(await bind(4, null)).toMatchObject({ revision: 5 });
+  expect(await bind(5, 'report')).toMatchObject({ revision: 6 });
+  expect(await history(id)).toHaveLength(1);
+  const removal = await changeAccess(db, { ...input, revision: 6 }, 'delete');
+  const interrupted = {
+    list: bucket.list.bind(bucket),
+    delete: async () => {
+      throw new Error('offline');
+    },
+  };
+  expect(
+    await resumeSiteCleanup(db, interrupted, removal!.jobId!, {
+      ...owner,
+      siteId: id,
+      revision: 7,
+    }),
+  ).toEqual({ pending: true });
+  for (const name of ['report', 'other-report'])
+    expect(await setSiteAlias(db, { ...input, id: other.siteId }, name)).toBeNull();
+  expect(
+    await resumeSiteCleanup(db, bucket, removal!.jobId!, { ...owner, siteId: id, revision: 7 }),
+  ).toEqual({ pending: false });
+  for (const name of ['report', 'other-report']) {
+    expect(await setSiteAlias(db, { ...input, id: other.siteId }, name)).toBeNull();
+  }
+  expect(
+    await db
+      .prepare(
+        "SELECT count(*) n FROM site_aliases WHERE state='retired' AND hostname IS NULL AND site_id IS NULL",
+      )
+      .first(),
+  ).toEqual({ n: 2 });
+});
+
+it('keeps the first binding and revision on a failed rename, including a skipped write', async () => {
+  const { db } = fixture;
+  const first = await create(),
+    second = await create();
+  const a = { ...owner, kind: 'site' as const, id: first.siteId, revision: 2 };
+  const b = { ...a, id: second.siteId };
+  await setSiteAlias(db, a, 'budget');
+  await setSiteAlias(db, b, 'calendar');
+  const edit = { ...a, revision: 3 };
+  expect(await setSiteAlias(db, edit, 'calendar')).toBeNull();
+  await db
+    .prepare(
+      'CREATE TRIGGER skip_alias BEFORE INSERT ON site_aliases BEGIN SELECT RAISE(IGNORE); END',
+    )
+    .run();
+  try {
+    await expect(setSiteAlias(db, edit, 'accidental')).rejects.toThrow();
+  } finally {
+    await db.prepare('DROP TRIGGER skip_alias').run();
+  }
+  expect((await target(a.id)).revision).toBe(3);
+  expect(await setSiteAlias(db, edit, 'budget')).toMatchObject({
+    revision: 3,
+    customUrl: 'https://budget.mote.pub',
+  });
+  expect(await setSiteAlias(db, b, 'budget')).toBeNull();
+  const access = await changeAccess(db, edit, 'disable');
+  expect(await setSiteAlias(db, { ...edit, revision: access!.revision }, null)).toBeNull();
+});
+
+it('keeps an alias change made during upload and rejects the stale version', async () => {
+  const { db, bucket } = fixture;
+  const first = await create();
+  const id = first.siteId;
+  const alias = { ...owner, id, kind: 'site' as const, revision: 2 };
+  await setSiteAlias(db, alias, 'sunday');
+  const concurrent = {
+    async put(...args: Parameters<typeof bucket.put>) {
+      const saved = await bucket.put(...args);
+      if (args[0].endsWith('/manifest.json'))
+        expect(await setSiteAlias(db, { ...alias, revision: 3 }, 'monday')).toMatchObject({
+          revision: 4,
+        });
+      return saved;
+    },
+  };
+  expect(
+    await updateSite(db, concurrent, await target(id), crypto.randomUUID(), [await html('stale')]),
+  ).toBeNull();
+  const policy = { readable: true, writable: true, reserved: '' };
+  expect(await resolveSiteDeployment(db, domain, 'sunday', false, policy)).toBeNull();
+  expect(await resolveSiteDeployment(db, domain, 'monday', false, policy)).toMatchObject({
+    deploymentId: first.deploymentId,
+  });
+  expect(await history(id)).toHaveLength(1);
+});
+
+it('never leaves a failed alias publish online or discards a committed one after losing the reply', async () => {
+  const { db, bucket } = fixture;
+  const files = [await html('report')];
+  const failPut = vi.fn(async () => {
+    throw new Error('write failed');
+  });
+  const op = crypto.randomUUID();
+  await expect(
+    createSite(
+      db,
+      { put: failPut, delete: bucket.delete.bind(bucket) },
+      actor,
+      domain,
+      op,
+      files,
+      'rest',
+      'recover',
+    ),
+  ).rejects.toThrow('write failed');
+  expect(
+    await db.prepare('SELECT 1 FROM publications WHERE creation_op=?').bind(op).first(),
+  ).toBeNull();
+  let n = 0;
+  const disconnect: CatalogDatabase = {
+    prepare: db.prepare.bind(db),
+    async batch(writes) {
+      const result = await db.batch(writes);
+      if (++n === 2) throw new Error('timeout after commit');
+      return result;
+    },
+  };
+  const site = await createSite(
+    disconnect,
+    bucket,
+    actor,
+    domain,
+    crypto.randomUUID(),
+    files,
+    'rest',
+    'recover',
+  );
+  expect(site.customUrl).toBe('https://recover.mote.pub');
+  expect((await current(site.siteId))?.deploymentId).toBe(site.deploymentId);
+  expect(
+    await bucket.get(deploymentRoot(site.siteId, site.deploymentId) + 'manifest.json'),
+  ).toBeTruthy();
 });

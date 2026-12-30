@@ -62,6 +62,21 @@ it('authenticates and checks managed mode, origin and actor before reading or to
   expect(prepare).not.toHaveBeenCalled();
 });
 
+it('rejects misplaced Site options in the query before reading the upload', async () => {
+  const env = { ...(await config()), MOTE_SITE_ALIASES: 'write' };
+  for (const path of ['/api/v1/sites', '/api/v1/publish', '/api/mcp']) {
+    for (const query of ['subdomain=weekly', 'siteId=' + 'a'.repeat(20)]) {
+      const req = new Request('https://mote.pub' + path + '?' + query, {
+        method: 'POST',
+        headers: { Authorization: token },
+        body: form(),
+      });
+      expect((await worker.fetch(req, env)).status).toBe(400);
+      expect(req.bodyUsed).toBe(false);
+    }
+  }
+});
+
 it('validates the manifest, actual parts, file type and exact byte counts before reservation', async () => {
   const env = await config();
   const total = async () =>
@@ -470,3 +485,36 @@ it('applies the full 20 MiB allowance to each update and preserves the pointer o
       .first(),
   ).toEqual({ current_deployment: result.deploymentId });
 }, 30000);
+
+it('accepts subdomain only on creation and preserves the original URL for older clients', async () => {
+  const base = await config();
+  const env = { ...base, MOTE_SITE_ALIASES: 'write', MOTE_RESERVED_SUBDOMAINS: 'billing' };
+  function create(subdomain: unknown) {
+    const body = form();
+    body.set(
+      'manifest',
+      JSON.stringify({ ...JSON.parse(String(body.get('manifest'))), subdomain }),
+    );
+    return request(body);
+  }
+  expect((await worker.fetch(create('weekly'), base)).status).toBe(403);
+  for (const s of ['admin', 'billing', 'bad.host', 'v-local', 'ab', 'a'.repeat(64), null, 123, ''])
+    expect((await worker.fetch(create(s), env)).status).toBe(400);
+  const response = await worker.fetch(create('WeeKly'), env);
+  expect(response.status).toBe(201);
+  const result = await response.json<SitePublishResult>();
+  const customUrl = 'https://weekly.mote.pub';
+  expect(result).toMatchObject({
+    version: 1,
+    customUrl,
+    url: 'https://' + result.siteId + '.mote.pub',
+  });
+  expect((await worker.fetch(create('weekly'), env)).status).toBe(409);
+  const deploy = endpoint + '/' + result.siteId + '/deployments';
+  expect((await worker.fetch(new Request(deploy, create('rename')), env)).status).toBe(400);
+  const second = await worker.fetch(new Request(deploy, request(form())), {
+    ...env,
+    MOTE_SITE_ALIASES: 'read',
+  });
+  expect(await second.json()).toMatchObject({ version: 2, customUrl, url: result.url });
+});

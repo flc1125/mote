@@ -1,4 +1,6 @@
+import { readerPolicy, type ReaderPolicy } from './access.js';
 import { sha256Hex } from '@mote/core';
+import type { DocumentPointer } from './document-roots.js';
 
 // Keep the capability itself out of completed deletions, while still reserving its ID.
 export async function capabilityTombstone(id: string) {
@@ -10,6 +12,7 @@ export const documentTombstone = capabilityTombstone;
 // Structural types keep Worker globals out of the Node CLI and MCP adapters.
 interface WriteResult {
   meta: { changes: number };
+  results?: unknown[];
 }
 interface Statement {
   bind(...values: unknown[]): Statement;
@@ -21,6 +24,13 @@ interface Statement {
 export interface CatalogDatabase {
   prepare(query: string): Statement;
   batch(statements: Statement[]): Promise<WriteResult[]>;
+}
+
+// Legacy publication and deletion must still work before migration 0008.
+export function hasPublicationRequests(db: CatalogDatabase) {
+  return db
+    .prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='publication_requests'")
+    .first();
 }
 
 // Remote MCP learns its target only after receiving JSON. Capture one indexed
@@ -39,27 +49,39 @@ export async function latestSiteChange(db: CatalogDatabase): Promise<number> {
 }
 
 export type Layout = 'legacy' | 'managed';
-type Lookup = { status: 'active'; layout: Layout } | { status: 'missing' } | { status: 'hidden' };
+type Lookup =
+  | { status: 'active'; layout: Layout; policy?: ReaderPolicy; pointer?: DocumentPointer }
+  | { status: 'missing' }
+  | { status: 'hidden' };
 
 export function createCatalog(db: Pick<CatalogDatabase, 'prepare'>) {
   return {
     async lookupPublication(kind: 'document' | 'site', id: string): Promise<Lookup> {
       const row = await db
         .prepare(
-          `SELECT state, layout FROM publications WHERE kind = ? AND public_id IN (?,?)
+          `SELECT * FROM publications WHERE kind = ? AND public_id IN (?,?)
           ORDER BY state='deleted' DESC LIMIT 1`,
         )
         .bind(kind, id, await capabilityTombstone(id))
-        .first<{ state: string; layout: Layout }>();
+        .first<ReaderPolicy & DocumentPointer & { state: string; layout: Layout }>();
       if (row === null) return { status: 'missing' };
       if (row.state !== 'active') return { status: 'hidden' };
       if (row.layout !== 'legacy' && row.layout !== 'managed') throw new Error('Unknown layout');
-      return { status: 'active', layout: row.layout };
+      const { id: publicationId, document_version, document_max } = row;
+      return {
+        status: 'active',
+        layout: row.layout,
+        ...readerPolicy(row),
+        ...(document_version != null || document_max != null
+          ? { pointer: { id: publicationId, document_version, document_max } }
+          : {}),
+      };
     },
   };
 }
 
 export interface StorageBindings {
+  MOTE_SHARE_LINKS?: string;
   MOTE_STORAGE_MODE?: string;
   CATALOG?: CatalogDatabase;
 }

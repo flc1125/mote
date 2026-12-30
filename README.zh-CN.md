@@ -8,8 +8,8 @@
 </p>
 
 <p align="center">
-  <strong>Markdown in, URL out.</strong><br>
-  将本地 Markdown 发布为可在浏览器阅读的网页，并返回难以猜测的 URL。
+  <strong>Files in, URL out.</strong><br>
+  发布 Markdown 或静态站点，在原网址持续更新。
 </p>
 
 <p align="center">
@@ -32,9 +32,10 @@
 
 ## ✨ 特性
 
-- 🔒 **Markdown 不可变**。每次发布生成全新 URL，已存储的正文和上传图片不可更新。
+- 🔒 **Markdown 版本**。默认新建独立链接。实例启用[文档版本管理](docs/zh-CN/cli.md#markdown-版本管理)后，可同址更新正文和图片、查看历史和回滚。
 - 🌐 **静态站点**。启用 Site 的实例支持发布 HTML、CSS、JavaScript 和静态资源，并在随机分配的固定子域名下持续更新。
-- 🔑 **能力 URL（Capability URL）**：知道链接即可阅读，94 bit 随机文档 ID 抵抗猜测，页面发送禁止索引指令
+- 🔑 **分享权限**　默认凭链接阅读，已启用的实例可以为每篇 Markdown 或每个 Site 单独设置[密码和有效期](docs/zh-CN/cli.md#访问密码与分享有效期)
+- 🔗 **[管理已有链接](docs/zh-CN/cli.md#管理已有链接)** — 在启用管理的实例上，本人可用 CLI 或 MCP 更换站点子域名、改密、撤销读者会话和续期
 - 🖼️ **本地图片**：自动上传、按内容去重，公开 URL 不泄露原始文件名
 - ⚡ **服务端渲染**。Markdown 可仅使用 Workers 和 R2，托管模式另用 D1 维护发布目录。
 - 🤖 **Agent 友好**：CLI `--json` 输出，另有远程与本地 MCP server
@@ -63,7 +64,17 @@ https://mote.pub/7Vk3mQ9x2NFaP4Ls
 
 <sub>在线示例 → [包含图片、表格与代码的项目周报](https://mote.pub/MxNfTmvTNxMnrbkU) · [Markdown 源文件](docs/examples/weekly-report.md)</sub>
 
-打开返回的 URL 即可阅读页面。上方 URL 仅展示输出格式，每次发布都会生成新 ID。
+打开返回的 URL 即可阅读页面。上方 URL 仅展示输出格式，普通发布 Markdown 会生成新 ID。
+
+要继续使用刚分享的地址，请在已启用 [Markdown 版本管理](docs/zh-CN/cli.md#markdown-版本管理)的实例上使用 `mote-cli` 0.11.0 或更新版本，通过本人 OAuth 登录。从自己的回执或后台核对文档 ID，赋给 `DOC_ID`。
+
+```sh
+mote doc link hello.md "$DOC_ID"  # 在本地关联已有文档
+mote doc versions hello.md        # 核对当前版本
+mote hello.md --update            # 修改文件后，替换原链接的正文和图片
+```
+
+新文件可用 `mote report.md --link` 一次完成发布和关联。请勿将 `.mote/documents.json` 提交到 Git。
 
 需要选择实例或了解登录步骤？见[首次发布教程](docs/zh-CN/quick-start.md)。自有 Access 实例使用 `mote login --api https://mote.example.com --auth-mode oauth` 登录；实例选择和其他鉴权模式见[鉴权指南](docs/zh-CN/authentication.md)。
 
@@ -84,7 +95,7 @@ https://mote.pub/7Vk3mQ9x2NFaP4Ls
 }
 ```
 
-[MCP 指南（英文）](docs/mcp.md)介绍了文本工具和本地 stdio 的文件、目录发布工具。
+发布本地文件或目录时，将 MCP 客户端的命令设为 `"command": "mote"`，参数设为 `"args": ["mcp"]`。本地工具和远程文本工具的用法见 [MCP 指南（英文）](docs/mcp.md)。
 
 ### Skill
 
@@ -94,19 +105,29 @@ https://mote.pub/7Vk3mQ9x2NFaP4Ls
 npx skills add flc1125/mote
 ```
 
-Skill 通过驱动 CLI 或 MCP 工具完成发布——详见 [Skill 指南（英文）](docs/skill.md)。
+[Skill（英文）](docs/skill.md) 指导 Agent 使用已有的 CLI 或 MCP 工具。安装 Skill 不会同步升级 CLI 或 MCP。
 
 ## 🌐 静态站点
 
-使用[源码构建的 CLI](docs/zh-CN/cli.md)，配置已启用 Site 的实例。使用前请核对部署版本和远程 MCP 的工具列表。以下命令在仓库根目录执行。
+已启用[自定义子域名](docs/zh-CN/cli.md#自定义子域名)的实例可用 `mote ./dist --subdomain weekly --json` 新建带别名的站点。已有站点可由本人在后台绑定。两个地址始终指向同一版本。
+
+安装 [CLI](docs/zh-CN/cli.md) 并登录已启用 Site 的实例。首次发布构建目录后，用返回的站点 ID 更新同一网址。
 
 ```bash
-node apps/cli/dist/cli.js ./dist --json
+mote ./dist --json
 # 要替换该站点时，将上次返回的 siteId 赋给 SITE_ID。
-node apps/cli/dist/cli.js ./dist --site "$SITE_ID" --json
+mote ./dist --site "$SITE_ID" --json
 ```
 
 单个 HTML 文件会成为 `index.html`。如需本地资源，请发布根目录含 `index.html` 的完整构建目录。站点按原样运行脚本，分享前请检查文件。更新时固定链接不变，整包替换，入口和每个路径都计入限额。所有者可在后台管理链接、回滚版本。上传仍通过 CLI 或 MCP。
+
+### 检查站点、预览改动与找回发布结果
+
+以下 CLI 和本地 MCP 功能需要 [`mote-cli` 0.10.0 或更新版本](CHANGELOG.md)。升级后重启 `mote mcp` 并刷新工具列表。使用远程 MCP 时，通过 `tools/list` 核对可用工具。私有草稿和发布结果恢复还需要实例支持。
+
+- **上传前**，用 `mote site check ./dist` 离线检查本地资源。可通过[项目关联](docs/zh-CN/cli.md#本地站点检查与项目关联)记住已有站点，更新时仍需明确指定目标。
+- **替换正式版本前**，通过[私有草稿](docs/zh-CN/cli.md#site-私有草稿)让本人预览新快照。草稿上线前，读者看到的仍是当前版本。
+- **提交后断线**，对已追踪的 Markdown 或 Site 上传[查询原操作](docs/zh-CN/cli.md#发布结果查询)。待核对列表为空不能证明失败，结果不明时不要重复提交。
 
 ## 📝 Markdown 支持
 
@@ -138,7 +159,7 @@ node apps/cli/dist/cli.js ./dist --site "$SITE_ID" --json
 
 1 MiB = 1,048,576 字节。Markdown 发布时，CLI 按内容去重后计算资产数量，远程图片不计入。文档包大小为 Markdown 与已上传图片的字节数之和，详见[精确限额](docs/protocol.md#大小与数量限额)。
 
-不支持上传 SVG 图片或直接嵌入 SVG；Mermaid 图表使用独立净化的静态生成 SVG。
+Markdown 不支持上传 SVG 图片或直接嵌入 SVG。Mermaid 图表使用单独净化的静态 SVG。
 
 ## 📚 文档
 
@@ -151,7 +172,7 @@ node apps/cli/dist/cli.js ./dist --site "$SITE_ID" --json
 - [迁移记录](docs/zh-CN/migrations.md) · [Changelog（英文）](CHANGELOG.md)
 - [贡献指南（英文）](CONTRIBUTING.md) · [漏洞报告政策](SECURITY.md#中文)
 
-> 生产 Worker 由 Cloudflare Workers Builds 随 `main` 部署。GitHub Actions 负责 CI 和稳定标签的 CLI/GitHub Release 发布，详见[部署操作手册](docs/zh-CN/deployment.md)。
+> Cloudflare Workers Builds 随 `main` 自动部署生产环境，随 `develop` 自动部署测试环境。每个环境的 API、Viewer、Admin 和 Site [独立构建](docs/zh-CN/deployment.md#workers-builds-预期设置)。禁止从 `develop` 合并到 `main`。稳定版本标签触发 CLI 和 GitHub Release 发布。
 
 ## 📄 License
 

@@ -56,12 +56,13 @@ async function verifiedBytes(
   return (await sha256Hex(bytes)) === expected.sha256 ? bytes : false;
 }
 
-async function inspectDocument(
+export async function inspectDocument(
   bucket: LegacyBucket,
   id: string,
+  root = documentRoot('legacy', id),
+  onAssets?: (ids: string[]) => void,
 ): Promise<DocumentMetadata | Issue> {
   if (!isDocumentId(id)) return 'invalid-id';
-  const root = documentRoot('legacy', id);
   const marker = await bucket.get(root + '/manifest.json');
   if (!marker) return 'invalid-manifest';
   // I/O errors must abort the page so that its cursor is never advanced.
@@ -94,6 +95,7 @@ async function inspectDocument(
     if (bytes === null) return 'missing-asset';
     if (!bytes || detectImageMimeType(bytes) !== asset.contentType) return 'invalid-asset';
   }
+  onAssets?.(assets.map((a) => a.id));
   return {
     id,
     filename: source.name,

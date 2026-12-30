@@ -1,7 +1,12 @@
 import { createAccessVerifier, type AccessConfig, type KeyResolver } from '@mote/access';
-import { isSiteDomain } from '@mote/core';
+import { aliasPolicy, type AliasBindings, isSiteDomain } from '@mote/core';
 
-export interface AdminBindings extends AccessConfig {
+export interface AdminBindings extends AccessConfig, AliasBindings {
+  MOTE_DOCUMENT_VERSIONS?: string;
+  MOTE_SITE_DRAFTS?: string;
+  MOTE_PUBLICATION_RECOVERY?: string;
+  MOTE_ACCESS_WRITES?: string;
+  MOTE_SHARE_LINKS?: string;
   MOTE_SITE_DOMAIN?: string;
   MOTE_ADMIN_SUBJECT?: string;
   MOTE_SPACE_ID?: string;
@@ -45,15 +50,22 @@ export function createOwnerVerifier(keys?: KeyResolver) {
     return {
       spaceId,
       siteDomain,
+      aliases: aliasPolicy(env),
       actorId: 'owner',
+      recoverySubject: JSON.stringify([
+        'admin',
+        env.MOTE_ACCESS_ISSUER,
+        identity.kind,
+        identity.subject,
+      ]),
       writable: env.MOTE_STORAGE_MODE === 'managed',
+      accessWritable: env.MOTE_STORAGE_MODE === 'managed' && env.MOTE_ACCESS_WRITES === 'enabled',
       async csrf() {
         const signature = await crypto.subtle.sign('HMAC', key, message);
         return btoa(String.fromCharCode(...new Uint8Array(signature)));
       },
-      async allowsPost() {
+      async allowsPost(token = request.headers.get('X-Mote-CSRF')) {
         if (request.headers.get('Origin') !== 'https://' + hostname) return false;
-        const token = request.headers.get('X-Mote-CSRF');
         if (!token || !/^[A-Za-z0-9+/]{43}=$/.test(token)) return false;
         return crypto.subtle.verify(
           'HMAC',

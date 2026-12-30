@@ -1,6 +1,9 @@
+import type { AccessReceipt } from './access.js';
 import {
   isSha256Hex,
   isSiteId,
+  siteAlias,
+  aliasHostname,
   isSitePath,
   MAX_SITE_FILES,
   SITE_ENTRY,
@@ -21,6 +24,7 @@ export function deploymentSiteId(path: string) {
 }
 
 export interface SiteUpload {
+  subdomain?: string;
   version: 1;
   entry: typeof SITE_ENTRY;
   files: { path: string; field: string }[];
@@ -32,9 +36,10 @@ export interface SiteManifest {
   deploymentId: string;
   files: { path: string; size: number; contentType: SiteContentType; sha256: string }[];
 }
-export interface SitePublishResult {
+export interface SitePublishResult extends AccessReceipt {
   siteId: string;
   url: string;
+  customUrl?: string;
   deploymentId: string;
   version: number;
 }
@@ -57,7 +62,9 @@ export function isSiteUpload(value: unknown): value is SiteUpload {
     record(value) &&
     value.version === 1 &&
     value.entry === SITE_ENTRY &&
-    Object.keys(value).length === 3 &&
+    (Object.hasOwn(value, 'subdomain')
+      ? Object.keys(value).length === 4 && siteAlias(value.subdomain) !== null
+      : Object.keys(value).length === 3) &&
     validPaths(value.files) &&
     value.files.every((file, i) => Object.keys(file).length === 2 && file.field === 'file_' + i)
   );
@@ -101,6 +108,15 @@ export function isSitePublishResult(value: unknown): value is SitePublishResult 
     return false;
   try {
     const url = new URL(value.url);
+    if (value.customUrl !== undefined) {
+      if (typeof value.customUrl !== 'string') return false;
+      const custom = new URL(value.customUrl);
+      const host = aliasHostname(
+        custom.hostname.split('.')[0],
+        url.hostname.slice(value.siteId.length + 1),
+      );
+      if (!host || value.customUrl !== 'https://' + host) return false;
+    }
     return (
       url.protocol === 'https:' &&
       url.hostname.startsWith(value.siteId + '.') &&

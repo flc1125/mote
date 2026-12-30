@@ -1,3 +1,4 @@
+import { promptPassword } from '../src/password.js';
 import { PassThrough } from 'node:stream';
 import { describe, expect, it, vi } from 'vitest';
 import { loginInteraction, terminalFields, terminalText, terminalTitle } from '../src/terminal.js';
@@ -222,4 +223,18 @@ describe('desktop command lifecycle', () => {
       await desktopCommand(process.execPath, ['-e', 'process.exit(0)'], undefined, abort.signal),
     ).toBe(false);
   });
+});
+
+it('hides password input, confirms it and always restores terminal mode', async () => {
+  for (const line of ['密碼\r密碼\r', 'abcd\rmismatch\r', 'cancel\x03']) {
+    const { input, output } = setup();
+    const result = promptPassword(input as unknown as LoginInput, (t) => output.push(t));
+    expect(input.isRaw).toBe(true);
+    input.emit('data', Buffer.from(line));
+    if (line.startsWith('密')) expect(await result).toBe('密碼');
+    else await expect(result).rejects.toThrow('cancelled');
+    expect(input.isRaw).toBe(false);
+    expect(input.listenerCount('data')).toBe(0);
+    expect(output.join()).not.toMatch(/密碼|abcd|mismatch|cancel/);
+  }
 });

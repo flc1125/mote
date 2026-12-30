@@ -5,6 +5,12 @@
  * actually use is declared.
  */
 declare type R2Bucket = {
+  list(options: { prefix: string; limit: number; cursor?: string }): Promise<{
+    objects: { key: string }[];
+    truncated: boolean;
+    cursor?: string;
+  }>;
+  delete(keys: string[]): Promise<void>;
   get(key: string): Promise<{
     size: number;
     text(): Promise<string>;
@@ -17,5 +23,6 @@ declare type R2Bucket = {
 };
 
 declare type ExportedHandler<Env = unknown> = {
+  scheduled?: (event: unknown, env: Env) => Promise<void>;
   fetch: (request: Request, env: Env) => Promise<Response> | Response;
 };

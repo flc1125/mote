@@ -12,7 +12,7 @@ interface TestBucket extends LegacyBucket {
   delete(key: string | string[]): Promise<void>;
 }
 
-export async function openTestDatabase() {
+export async function openTestDatabase(schema = testSchema) {
   const mf = new Miniflare({
     modules: true,
     script: 'export default {}',
@@ -24,7 +24,7 @@ export async function openTestDatabase() {
     DOCUMENTS: TestBucket;
   }>();
   await db.batch(
-    testSchema
+    schema
       .split(';')
       .filter((s) => s.trim())
       .map((s) => db.prepare(s)),

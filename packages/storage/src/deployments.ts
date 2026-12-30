@@ -1,4 +1,6 @@
-import { generateSiteId, isSiteId } from '@mote/core';
+import { activation, readerPolicy, type PreparedAccess, type ReaderPolicy } from './access.js';
+import { aliasHostname, generateSiteId, isSiteId, type AliasPolicy } from '@mote/core';
+import { AliasConflict } from './aliases.js';
 import type { SitePublishResult } from '@mote/protocol';
 import {
   deploymentRoot,
@@ -11,12 +13,15 @@ import {
 import { advanceSiteChange, capabilityTombstone, type CatalogDatabase } from './catalog.js';
 import { mutatePublication } from './management.js';
 import type { PublicationActor } from './documents.js';
+import { checkOperationWrite, LEASE, type OperationLease } from './recovery.js';
+import { bindOperation, commitOperation, committedOperation } from './recovery-transaction.js';
 
 export { deploymentRoot, readSnapshotManifest, type PreparedSiteFile } from './snapshots.js';
 
 // Fail the reservation inside the batch on a retired capability. Live names
 // are protected by the existing UNIQUE constraints.
-const freshPreview = '(SELECT ? WHERE NOT EXISTS(SELECT 1 FROM retired_previews WHERE digest=?))';
+export const freshPreview =
+  '(SELECT ? WHERE NOT EXISTS(SELECT 1 FROM retired_previews WHERE digest=?))';
 
 interface Reservation {
   siteId: string;
@@ -26,11 +31,15 @@ interface Reservation {
   operationId: string;
   actor: PublicationActor;
   source: 'rest' | 'mcp-http';
+  alias?: string;
+  access?: PreparedAccess;
+  operation?: OperationLease;
 }
 
 async function reserve(db: CatalogDatabase, job: Reservation, fileCount: number, total: number) {
   const { siteId, hostname, operationId, deploymentId, previewId, actor } = job;
   const { actorId, spaceId, actorKind } = actor;
+  const binding = bindOperation(db, job.operation, 'create-site', operationId, 1);
   // Unique constraints reserve all three identifiers before touching the bucket.
   const writes = await db.batch([
     db
@@ -69,8 +78,12 @@ async function reserve(db: CatalogDatabase, job: Reservation, fileCount: number,
     SELECT creation_op,id,?,actor_id,'publish',?,'pending' FROM publications WHERE creation_op=? AND kind='site'`,
       )
       .bind(actorKind, deploymentId, operationId),
+    ...binding,
   ]);
-  if (writes.length !== 4 || writes.some((row) => row.meta.changes !== 1))
+  if (
+    writes.length !== 4 + binding.length ||
+    writes.slice(0, 4).some((row) => row.meta.changes !== 1)
+  )
     throw new Error('Site reservation failed');
 }
 
@@ -79,7 +92,7 @@ async function commit(db: CatalogDatabase, job: Reservation) {
   const now = new Date().toISOString();
   // Each transition depends on its predecessor. A zero-row update cannot
   // activate a publication. Both public hosts require an active publication.
-  const writes = await db.batch([
+  const statements = [
     db
       .prepare(
         `UPDATE deployments SET state='committed',committed_at=?
@@ -108,12 +121,42 @@ async function commit(db: CatalogDatabase, job: Reservation) {
      AND id IN (SELECT publication_id FROM operations WHERE operation_id=? AND result='committed')`,
       )
       .bind(now, siteId, actor.spaceId, operationId, operationId),
-  ]);
-  if (writes.length !== 4 || writes.some((row) => row.meta.changes !== 1))
+  ];
+  if (job.alias) {
+    // Claim only at activation. A unique constraint failure rolls back
+    // the pointer, publication and audit as well as the name.
+    statements.push(
+      db
+        .prepare(
+          `INSERT INTO site_aliases(digest,site_id,hostname,state)
+        SELECT ?,public_id,?,'bound' FROM publications
+        WHERE creation_op=? AND state='active' AND public_id=? AND kind='site'`,
+        )
+        .bind(await capabilityTombstone(job.alias), job.alias, operationId, siteId),
+      db
+        .prepare(
+          `UPDATE operations SET result=NULL WHERE operation_id=? AND NOT EXISTS
+        (SELECT 1 FROM site_aliases a JOIN publications p ON p.public_id=a.site_id
+         WHERE p.id=operations.publication_id AND p.state='active' AND a.hostname=? AND a.state='bound')`,
+        )
+        .bind(operationId, job.alias),
+    );
+  }
+  const access = activation(db, operationId, job.access);
+  statements.push(...access.writes);
+  const writes = await commitOperation(db, job.operation, 'create-site', operationId, statements, {
+    generated: !!job.access?.generated,
+  });
+  if (
+    writes.length !== statements.length ||
+    writes.slice(0, job.alias ? 5 : 4).some((row) => row.meta.changes !== 1)
+  )
     throw new Error('Site commit failed');
+  return access.receipt;
 }
 
 async function committed(db: CatalogDatabase, job: Reservation) {
+  if (job.operation) return committedOperation(db, job.operation, job.operationId);
   return db
     .prepare(
       `SELECT 1 FROM publications p JOIN operations o ON p.id=o.publication_id
@@ -126,15 +169,59 @@ async function committed(db: CatalogDatabase, job: Reservation) {
     .first();
 }
 
+// A lost acknowledgement is not proof of failure. Claim only our own
+// pending operation before deleting keys we actually wrote.
+async function discardUnpublished(
+  db: CatalogDatabase,
+  bucket: { delete(keys: string[]): Promise<void> },
+  job: Reservation,
+  keys: string[],
+) {
+  const { operationId, siteId, deploymentId } = job;
+  const failed = await db
+    .prepare(
+      `UPDATE operations SET result='failed',finished_at=?
+   WHERE operation_id=? AND result='pending' AND next_version=? AND publication_id IN
+   (SELECT id FROM publications WHERE kind='site' AND public_id=? AND state='pending' AND creation_op=?)`,
+    )
+    .bind(new Date().toISOString(), operationId, deploymentId, siteId, operationId)
+    .run();
+  if (!failed.meta.changes) return false;
+  if (keys.length) await bucket.delete(keys);
+  await db.batch([
+    db
+      .prepare("DELETE FROM deployments WHERE site_id=? AND deployment_id=? AND state='pending'")
+      .bind(siteId, deploymentId),
+    db.prepare('DELETE FROM sites WHERE site_id=? AND current_deployment IS NULL').bind(siteId),
+    db.prepare("DELETE FROM operations WHERE operation_id=? AND result='failed'").bind(operationId),
+    db
+      .prepare("DELETE FROM publications WHERE creation_op=? AND state='pending'")
+      .bind(operationId),
+  ]);
+  return true;
+}
+
 export async function createSite(
   db: CatalogDatabase,
-  bucket: SiteBucket,
+  bucket: SiteBucket & { delete(keys: string[]): Promise<void> },
   actor: PublicationActor,
   domain: string,
   operationId: string,
   files: PreparedSiteFile[],
   source: Reservation['source'] = 'rest',
+  subdomain?: string,
+  access?: PreparedAccess,
+  operation?: OperationLease,
 ): Promise<SitePublishResult> {
+  const alias = subdomain === undefined ? undefined : aliasHostname(subdomain, domain);
+  if (alias === null) throw new AliasConflict();
+  const taken = async () =>
+    alias &&
+    (await db
+      .prepare('SELECT 1 FROM site_aliases WHERE digest=?')
+      .bind(await capabilityTombstone(alias))
+      .first());
+  if (await taken()) throw new AliasConflict();
   const siteId = generateSiteId();
   const deploymentId = generateSiteId();
   const hostname = siteId + '.' + domain;
@@ -146,6 +233,9 @@ export async function createSite(
     operationId,
     actor,
     source,
+    alias,
+    access,
+    operation,
   };
   await reserve(
     db,
@@ -153,14 +243,37 @@ export async function createSite(
     files.length,
     files.reduce((sum, file) => sum + file.size, 0),
   );
-  await writeSnapshot(bucket, job, files);
+  const written: string[] = [];
+  let receipt;
   try {
-    await commit(db, job);
+    await writeSnapshot(
+      bucket,
+      job,
+      files,
+      !operation && (alias || access) ? written : undefined,
+      operation,
+    );
+    receipt = await commit(db, job);
   } catch (error) {
+    if (!operation && (alias || access) && (await discardUnpublished(db, bucket, job, written))) {
+      if (await taken()) throw new AliasConflict();
+      throw error;
+    }
     // The acknowledgement can be lost after a successful transaction.
-    if (!(await committed(db, job))) throw error;
+    if (!(await committed(db, job))) {
+      if (operation && (await taken())) throw new AliasConflict();
+      throw error;
+    }
+    if (access) throw error;
   }
-  return { siteId, deploymentId, version: 1, url: 'https://' + hostname };
+  return {
+    siteId,
+    deploymentId,
+    version: 1,
+    ...receipt,
+    url: 'https://' + hostname,
+    ...(alias ? { customUrl: 'https://' + alias } : {}),
+  };
 }
 
 export async function resolveSiteDeployment(
@@ -168,18 +281,26 @@ export async function resolveSiteDeployment(
   domain: string,
   id: string,
   preview: boolean,
+  aliases?: AliasPolicy,
 ) {
-  if (!isSiteId(id)) return null;
+  const alias =
+    !preview && !isSiteId(id) && aliases?.readable
+      ? aliasHostname(id, domain, aliases.reserved)
+      : null;
+  if (!alias && !isSiteId(id)) return null;
   const row = await db
     .prepare(
-      `SELECT s.site_id siteId,s.hostname,d.deployment_id deploymentId,d.manifest_key manifestKey
+      `SELECT p.*,s.site_id siteId,s.hostname,d.deployment_id deploymentId,d.manifest_key manifestKey
    FROM sites s JOIN publications p ON p.kind=s.kind AND p.public_id=s.site_id
    JOIN deployments d ON d.site_id=s.site_id
+   ${alias ? "JOIN site_aliases a ON a.site_id=s.site_id AND a.state='bound'" : ''}
    WHERE p.state='active' AND p.layout='managed' AND s.current_deployment IS NOT NULL AND d.state='committed'
-   AND ${preview ? 'd.preview_id=?' : 's.site_id=? AND d.deployment_id=s.current_deployment'}`,
+   AND ${preview ? 'd.preview_id=?' : (alias ? 'a.hostname=?' : 's.site_id=?') + ' AND d.deployment_id=s.current_deployment'}`,
     )
-    .bind(id)
-    .first<{ siteId: string; hostname: string; deploymentId: string; manifestKey: string }>();
+    .bind(alias ?? id)
+    .first<
+      ReaderPolicy & { siteId: string; hostname: string; deploymentId: string; manifestKey: string }
+    >();
   if (
     !row ||
     row.hostname !== row.siteId + '.' + domain ||
@@ -189,15 +310,16 @@ export async function resolveSiteDeployment(
     return null;
   const prefix = deploymentRoot(row.siteId, row.deploymentId);
   if (row.manifestKey !== prefix + 'manifest.json') return null;
-  return { siteId: row.siteId, deploymentId: row.deploymentId, prefix };
+  return { siteId: row.siteId, deploymentId: row.deploymentId, prefix, ...readerPolicy(row) };
 }
 
-interface SiteTarget {
+export interface SiteTarget {
   siteId: string;
   hostname: string;
   revision: number;
   current: string;
   lastChange: number;
+  customHostname?: string | null;
   nextVersion: number;
   actor: PublicationActor;
 }
@@ -207,6 +329,7 @@ export async function siteUpdateTarget(
   actor: PublicationActor,
   domain: string,
   siteId: string,
+  aliases?: AliasPolicy,
 ): Promise<SiteTarget | null> {
   if (!isSiteId(siteId)) return null;
   const hostname = siteId + '.' + domain;
@@ -215,6 +338,7 @@ export async function siteUpdateTarget(
   const row = await db
     .prepare(
       `SELECT p.revision,p.site_change AS lastChange,s.current_deployment AS current,
+    ${aliases?.readable ? "(SELECT hostname FROM site_aliases WHERE site_id=s.site_id AND state='bound') AS customHostname," : ''}
     (SELECT max(version)+1 FROM deployments WHERE site_id=s.site_id) AS nextVersion
     FROM publications p JOIN sites s ON p.kind=s.kind AND s.site_id=p.public_id
     JOIN deployments d ON d.site_id=s.site_id AND d.deployment_id=s.current_deployment
@@ -222,7 +346,15 @@ export async function siteUpdateTarget(
     AND p.state='active' AND d.state='committed'`,
     )
     .bind(siteId, hostname, actor.spaceId)
-    .first<Pick<SiteTarget, 'revision' | 'current' | 'nextVersion' | 'lastChange'>>();
+    .first<
+      Pick<SiteTarget, 'revision' | 'current' | 'nextVersion' | 'lastChange' | 'customHostname'>
+    >();
+  if (
+    row?.customHostname &&
+    aliasHostname(row.customHostname.split('.')[0], domain, aliases?.reserved) !==
+      row.customHostname
+  )
+    throw new Error('Invalid alias binding');
   return row ? { ...row, siteId, hostname, actor } : null;
 }
 
@@ -230,13 +362,19 @@ interface SiteChange {
   target: SiteTarget;
   operationId: string;
   deploymentId: string;
-  action: 'deploy' | 'rollback';
+  action: 'deploy' | 'rollback' | 'save-draft';
+  operation?: OperationLease;
 }
 
-async function reserveChange(db: CatalogDatabase, change: SiteChange) {
+// Without a public request ID, the audit itself is the lease. Start the
+// local clock before reserving so R2 puts stop no later than D1's deadline.
+export const uploadHeld = `created_at>strftime('%Y-%m-%dT%H:%M:%fZ','now','-${LEASE / 1000} seconds')`;
+
+export async function reserveChange(db: CatalogDatabase, change: SiteChange) {
   const { target, operationId, deploymentId, action } = change;
+  const lease = change.operation ?? { until: Date.now() + LEASE };
   const { actor, siteId, hostname, revision, current } = target;
-  const write = await db
+  const insert = db
     .prepare(
       `INSERT INTO operations
     (operation_id,publication_id,actor_kind,actor_id,action,previous_version,next_version,result,expected_revision)
@@ -246,7 +384,7 @@ async function reserveChange(db: CatalogDatabase, change: SiteChange) {
       AND p.state='active' AND p.revision=? AND s.current_deployment=?
       AND (?='rollback' OR (
         NOT EXISTS(SELECT 1 FROM deployments d WHERE d.site_id=s.site_id AND d.deployment_id=?)
-        AND NOT EXISTS(SELECT 1 FROM operations o WHERE o.publication_id=p.id AND o.action='deploy' AND o.next_version=?)))`,
+        AND NOT EXISTS(SELECT 1 FROM operations o WHERE o.publication_id=p.id AND o.action IN ('deploy','save-draft') AND o.next_version=?)))`,
     )
     .bind(
       operationId,
@@ -263,19 +401,44 @@ async function reserveChange(db: CatalogDatabase, change: SiteChange) {
       action,
       deploymentId,
       deploymentId,
-    )
-    .run();
-  return write.meta.changes === 1;
+    );
+  if (change.operation && action !== 'rollback') {
+    const [write] = await db.batch([
+      insert,
+      ...bindOperation(
+        db,
+        change.operation,
+        action === 'deploy' ? 'deploy-site' : 'save-draft',
+        operationId,
+        target.nextVersion,
+      ),
+    ]);
+    return write?.meta.changes === 1 ? lease : null;
+  }
+  const write = await insert.run().catch(async (error) => {
+    // D1 may have reserved the upload even if the reply was lost. Only
+    // close this reservation, never a pre-existing operation with that ID.
+    await db
+      .prepare(
+        `UPDATE operations SET result='failed',finished_at=? WHERE operation_id=?
+        AND next_version=? AND result='pending' AND action=? AND expected_revision=?`,
+      )
+      .bind(new Date().toISOString(), operationId, deploymentId, action, revision)
+      .run();
+    throw error;
+  });
+  return write.meta.changes === 1 ? lease : null;
 }
 
-async function failChange(db: CatalogDatabase, operationId: string) {
-  await db
+export async function failChange(db: CatalogDatabase, operationId: string) {
+  const result = await db
     .prepare(
       `UPDATE operations SET result='failed',finished_at=?
-    WHERE operation_id=? AND result='pending'`,
+    WHERE operation_id=? AND result='pending' AND (action='rollback' OR ${uploadHeld})`,
     )
     .bind(new Date().toISOString(), operationId)
     .run();
+  return result.meta.changes === 1;
 }
 
 interface NewSnapshot {
@@ -286,19 +449,24 @@ interface NewSnapshot {
 
 // Claim the revision and move the pointer in one D1 transaction. The operation
 // ID gates every subsequent write, including when the claim affects zero rows.
-async function switchDeployment(
+async function deploymentWrites(
   db: CatalogDatabase,
   change: SiteChange,
   snapshot: NewSnapshot | null,
 ) {
   const { target, operationId, deploymentId } = change;
   const { siteId, hostname, current, actor, revision, nextVersion } = target;
+  // Continue serving established Sites during a rolling migration.
+  const drafts = await db
+    .prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='site_drafts'")
+    .first();
   const now = new Date().toISOString();
   const writes = [
     db
       .prepare(
         `UPDATE operations SET result='committed',finished_at=?
       WHERE operation_id=? AND result='pending' AND previous_version=? AND next_version=?
+      ${snapshot && !change.operation ? `AND ${uploadHeld}` : ''}
       AND EXISTS (SELECT 1 FROM publications p JOIN sites s ON s.site_id=p.public_id AND s.kind=p.kind
         WHERE p.id=operations.publication_id AND p.revision=operations.expected_revision
         AND p.state='active' AND p.layout='managed' AND p.space_id=?
@@ -330,7 +498,7 @@ async function switchDeployment(
   writes.push(
     db
       .prepare(
-        `UPDATE sites SET current_deployment=? WHERE site_id=? AND current_deployment=?
+        `UPDATE sites SET current_deployment=?${drafts ? ',live_generation=live_generation+1' : ''} WHERE site_id=? AND current_deployment=?
        AND EXISTS (SELECT 1 FROM operations WHERE operation_id=? AND result='committed')`,
       )
       .bind(deploymentId, siteId, current, operationId),
@@ -353,10 +521,24 @@ async function switchDeployment(
       )
       .bind(operationId),
   );
+  return writes;
+}
+
+async function switchDeployment(
+  db: CatalogDatabase,
+  change: SiteChange,
+  snapshot: NewSnapshot | null,
+) {
+  const {
+    target: { siteId, actor, revision },
+    operationId,
+    deploymentId,
+  } = change;
   try {
-    const result = await db.batch(writes);
+    const writes = await deploymentWrites(db, change, snapshot);
+    const result = await commitOperation(db, change.operation, 'deploy-site', operationId, writes);
     if (result[0]?.meta.changes === 0) {
-      await failChange(db, operationId);
+      if (!change.operation) await failChange(db, operationId);
       const stillValid = await db
         .prepare(
           "SELECT 1 FROM publications WHERE kind='site' AND public_id=? AND state='active' AND revision=? AND space_id=?",
@@ -375,6 +557,10 @@ async function switchDeployment(
   } catch (error) {
     // A successful switch may already have been superseded when a response
     // is lost. Reconcile the operation, not the latest public pointer.
+    if (change.operation) {
+      if (await committedOperation(db, change.operation, operationId)) return true;
+      throw error;
+    }
     await failChange(db, operationId);
     const committed = await db
       .prepare(
@@ -395,15 +581,19 @@ export async function updateSite(
   target: SiteTarget,
   operationId: string,
   files: PreparedSiteFile[],
+  operation?: OperationLease,
 ): Promise<SitePublishResult | null> {
   const { siteId, hostname, nextVersion } = target;
   const deploymentId = generateSiteId();
-  const change: SiteChange = { target, operationId, deploymentId, action: 'deploy' };
-  if (!(await reserveChange(db, change))) return null;
+  const change: SiteChange = { target, operationId, deploymentId, action: 'deploy', operation };
+  const lease = await reserveChange(db, change);
+  if (!lease) return null;
   try {
-    await writeSnapshot(bucket, { siteId, deploymentId }, files);
+    await writeSnapshot(bucket, { siteId, deploymentId }, files, undefined, lease);
+    checkOperationWrite(lease);
   } catch (error) {
-    await failChange(db, operationId);
+    // Once the writer expires, maintenance owns the entire upload prefix.
+    if (!operation && Date.now() < lease.until) await failChange(db, operationId);
     throw error;
   }
   const switched = await switchDeployment(db, change, {
@@ -412,7 +602,13 @@ export async function updateSite(
     fileCount: files.length,
   });
   return switched
-    ? { siteId, url: 'https://' + hostname, deploymentId, version: nextVersion }
+    ? {
+        siteId,
+        url: 'https://' + hostname,
+        deploymentId,
+        version: nextVersion,
+        ...(target.customHostname ? { customUrl: 'https://' + target.customHostname } : {}),
+      }
     : null;
 }
 

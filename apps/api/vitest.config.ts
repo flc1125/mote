@@ -9,7 +9,7 @@ export default defineProject({
     cloudflareTest({
       wrangler: { configPath: './wrangler.toml' },
       miniflare: {
-        d1Databases: ['TEST_CATALOG'],
+        d1Databases: ['TEST_CATALOG', 'TEST_PRE_RECOVERY_CATALOG'],
         bindings: {
           // The legacy fixtures seed only R2. Catalog tests provide their own mode and schema.
           MOTE_STORAGE_MODE: 'r2',

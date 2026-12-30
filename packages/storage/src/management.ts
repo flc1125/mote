@@ -1,5 +1,5 @@
 import { isDocumentId, isSiteId } from '@mote/core';
-import { advanceSiteChange, type CatalogDatabase } from './catalog.js';
+import { advanceSiteChange, hasPublicationRequests, type CatalogDatabase } from './catalog.js';
 
 export type Target = ({ kind?: 'document' } | { kind: 'site'; domain: string }) & {
   id: string;
@@ -22,15 +22,23 @@ export async function mutatePublication(
   assignment: string,
   values: unknown[],
   deploymentId?: string,
+  additional?: (operation: string) => ReturnType<CatalogDatabase['prepare']>[],
 ) {
   const { id, spaceId, actorId, revision } = target;
   const site = target.kind === 'site';
   if (site ? !isSiteId(id) : !isDocumentId(id)) throw new Error('Invalid publication');
-  const cleanup = action === 'delete' || action === 'delete-version';
+  const discard = action === 'discard-draft';
+  const cleanup = action === 'delete' || action === 'delete-version' || discard;
+  const deploymentState = discard ? 'pending' : 'committed';
   const scope = site
     ? `AND EXISTS (SELECT 1 FROM sites s
     WHERE s.site_id=p.public_id AND s.hostname=? AND p.layout='managed' AND s.current_deployment IS NOT NULL
-    ${deploymentId ? `AND EXISTS(SELECT 1 FROM deployments d WHERE d.site_id=s.site_id AND d.deployment_id=? AND d.state='committed' AND d.deployment_id<>s.current_deployment)` : ''})`
+    ${
+      deploymentId
+        ? `AND EXISTS(SELECT 1 FROM deployments d WHERE d.site_id=s.site_id AND d.deployment_id=? AND d.state='${deploymentState}' AND d.deployment_id<>s.current_deployment
+      ${discard ? 'AND EXISTS(SELECT 1 FROM site_drafts f WHERE f.site_id=d.site_id AND f.deployment_id=d.deployment_id)' : ''})`
+        : ''
+    })`
     : '';
   const operationId = crypto.randomUUID();
   const now = new Date().toISOString();
@@ -67,7 +75,7 @@ export async function mutatePublication(
     writes.push(
       db
         .prepare(
-          `UPDATE deployments SET state='deleting' WHERE site_id=? AND deployment_id=? AND state='committed'
+          `UPDATE deployments SET state='deleting' WHERE site_id=? AND deployment_id=? AND state='${deploymentState}'
     AND EXISTS(SELECT 1 FROM operations WHERE operation_id=?)`,
         )
         .bind(id, deploymentId, operationId),
@@ -83,6 +91,29 @@ export async function mutatePublication(
         )
         .bind(operationId),
     );
+  const required = writes.length;
+  if (additional) writes.push(...additional(operationId));
+  // Withdraw a receipt as soon as deletion is authorized. R2 cleanup can
+  // finish much later. Existing installations may predate recovery support.
+  if (cleanup && (await hasPublicationRequests(db))) {
+    const affected = `status='committed' AND publication_id=(SELECT publication_id FROM operations WHERE operation_id=?)
+      ${deploymentId ? 'AND version=(SELECT version FROM deployments WHERE site_id=? AND deployment_id=?)' : ''}`;
+    const args = deploymentId ? [operationId, id, deploymentId] : [operationId];
+    writes.push(
+      db
+        .prepare(
+          `UPDATE publication_requests SET audit_id=NULL,publication_id=NULL,expected_revision=NULL,
+        version=NULL,base_version=NULL,access_mode=NULL,expires_at=NULL,generated=NULL WHERE ${affected}`,
+        )
+        .bind(...args),
+      db
+        .prepare(
+          `INSERT INTO publication_requests(digest) SELECT NULL
+        WHERE EXISTS(SELECT 1 FROM publication_requests WHERE ${affected})`,
+        )
+        .bind(...args),
+    );
+  }
   // Zero matching rows do not abort D1. Force a constraint violation on a
   // partial mutation so neither revocation nor a stray job can be committed.
   writes.push(
@@ -96,7 +127,10 @@ export async function mutatePublication(
   );
   const results = await db.batch(writes);
   if (results[0]?.meta.changes === 0) return null;
-  if (results.length !== writes.length || results.slice(0, -1).some((r) => r.meta.changes !== 1))
+  if (
+    results.length !== writes.length ||
+    results.slice(0, required).some((r) => r.meta.changes !== 1)
+  )
     throw new Error('Incomplete catalog change');
   const job = cleanup
     ? await db
