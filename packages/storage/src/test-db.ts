@@ -1,5 +1,5 @@
 import { testSchema } from '../test-schema.js';
-import { Miniflare } from 'miniflare';
+import { convertV4MiniflareOptions, Miniflare } from 'miniflare';
 import type { LegacyBucket } from './backfill.js';
 import type { CatalogDatabase } from './catalog.js';
 
@@ -13,12 +13,14 @@ interface TestBucket extends LegacyBucket {
 }
 
 export async function openTestDatabase(schema = testSchema) {
-  const mf = new Miniflare({
-    modules: true,
-    script: 'export default {}',
-    d1Databases: ['CATALOG'],
-    r2Buckets: ['DOCUMENTS'],
-  });
+  const mf = new Miniflare(
+    convertV4MiniflareOptions({
+      modules: true,
+      script: 'export default {}',
+      d1Databases: ['CATALOG'],
+      r2Buckets: ['DOCUMENTS'],
+    }),
+  );
   const { CATALOG: db, DOCUMENTS: bucket } = await mf.getBindings<{
     CATALOG: CatalogDatabase;
     DOCUMENTS: TestBucket;
