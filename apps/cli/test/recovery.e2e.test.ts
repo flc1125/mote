@@ -23,7 +23,7 @@ afterAll(async () => {
   await rm(root, { recursive: true, force: true });
 });
 
-function scenario() {
+function scenario(afterWrite?: () => Promise<void>) {
   const env = {
     DOCUMENTS: fixture.bucket as unknown as R2Bucket,
     CATALOG: fixture.db,
@@ -36,7 +36,9 @@ function scenario() {
     MOTE_MANAGEMENT_MODE: 'write',
     MOTE_MANAGEMENT_SUBJECT: subject,
     MOTE_SITE_DRAFTS: 'write',
+    MOTE_DOCUMENT_VERSIONS: 'write',
     MOTE_PUBLICATION_RECOVERY: 'write',
+    MOTE_SHARE_LINKS: 'off',
     MOTE_PUBLISHERS: JSON.stringify({
       spaceId: 'personal',
       actors: { ['user:' + subject]: 'owner' },
@@ -52,7 +54,12 @@ function scenario() {
     const terminal = args.includes('--generate-password');
     const code = await run(
       terminal ? args : [...args, '--json'],
-      { stdoutIsTTY: terminal, stdout: (s) => out.push(s), stderr: (s) => err.push(s) },
+      {
+        stdoutIsTTY: terminal,
+        stderrIsTTY: terminal,
+        stdout: (s) => out.push(s),
+        stderr: (s) => err.push(s),
+      },
       {
         interactive: terminal,
         store,
@@ -64,6 +71,7 @@ function scenario() {
           const operationId = request.headers.get(OPERATION_HEADER);
           if (operationId) {
             writes.push(operationId);
+            if (response.ok) await afterWrite?.();
             // Lose the entire HTTP response after the Worker has finished.
             if (disconnect && response.ok) throw new TypeError('simulated connection loss');
           }
@@ -191,4 +199,123 @@ it('recovers a Site, same-address update, draft and promotion across separate CL
       .bind(site)
       .first(),
   ).toEqual({ n: 3 });
+});
+
+it('links explicitly, keeps ordinary publications independent, and tracks update and rollback across CLI sessions', async () => {
+  const { dir, execute, recover, writes, env } = scenario();
+  await mkdir(dir);
+  const md = join(dir, 'guide.md');
+  const project = ['--project', dir];
+  await writeFile(md, '# First');
+  const created = await execute([md, '--link', ...project, '--expires-in', '7d']);
+  expect(created.code, created.error).toBe(0);
+  const { id, url, access } = created.data;
+  expect(created.data.linked).toBe(true);
+  expect((await execute([md, '--link', ...project])).code).toBe(1);
+  expect(writes).toHaveLength(1);
+  const copy = await execute([md, ...project]);
+  expect(copy.data.id).not.toBe(id);
+  expect((await execute(['doc', 'status', md, ...project])).data).toMatchObject({
+    status: 'linked',
+    documentId: id,
+  });
+  await writeFile(md, '# Second');
+  for (const bad of [
+    ['--yes'],
+    ['--if-revision', '1', '--yes'],
+    ['--document', id],
+    ['--expires-in', '7d'],
+  ]) {
+    expect((await execute([md, '--update', ...project, ...bad])).code).toBe(1);
+  }
+  expect(writes).toHaveLength(2);
+  const update = await recover(
+    [md, '--update', ...project, '--if-revision', '2', '--yes'],
+    'update-document',
+  );
+  expect(update.receipt).toMatchObject({ id, url, access, version: 2, revision: 3 });
+  const versions = await execute(['doc', 'versions', md, ...project]);
+  expect(versions.data).toMatchObject({
+    currentVersion: 2,
+    revision: 3,
+    items: [{ title: 'Second' }, { title: 'First' }],
+  });
+  const rollback = await recover(
+    ['doc', 'rollback', '--document', id, '--version', '1', '--if-revision', '3', '--yes'],
+    'rollback-document',
+  );
+  expect(rollback.receipt).toMatchObject({ id, url, access, version: 1, revision: 4 });
+  const once = await execute([md, '--document', copy.data.id, '--if-revision', '2', '--yes']);
+  expect(once.data).toMatchObject({ version: 2, id: copy.data.id });
+  expect((await execute(['doc', 'status', md, ...project])).data.documentId).toBe(id);
+  env.MOTE_DOCUMENT_VERSIONS = 'off';
+  expect((await execute([md, '--update', ...project, '--if-revision', '4', '--yes'])).code).toBe(1);
+  expect(writes).toHaveLength(5);
+});
+
+it('keeps the new URL if linking fails after the only upload, and repairs the link offline', async () => {
+  const { dir, execute, writes } = scenario(async () => {
+    await mkdir(join(dir, '.mote', '.documents.lock'));
+  });
+  await mkdir(dir);
+  const file = join(dir, 'weekly.md');
+  await writeFile(file, '# Report');
+  const project = ['--project', dir];
+  const created = await execute([file, '--link', ...project]);
+  expect(created.code).toBe(1);
+  expect(created.data).toMatchObject({
+    linked: false,
+    linkError: expect.stringContaining('Do not publish again'),
+  });
+  expect(created.data.url).toBe(api + '/' + created.data.id);
+  await rm(join(dir, '.mote', '.documents.lock'), { recursive: true });
+  expect((await execute(['doc', 'link', file, created.data.id, ...project])).data).toMatchObject({
+    status: 'linked',
+  });
+  const html = join(dir, 'index.html');
+  await writeFile(html, '<h1>Wrong file</h1>');
+  expect(
+    (await execute([html, '--document', created.data.id, '--if-revision', '2', '--yes'])).code,
+  ).toBe(1);
+  expect(writes).toHaveLength(1);
+});
+
+it('recovers a lost one-click publication by operation ID and revokes only the link after review', async () => {
+  const { dir, execute, recover, writes, env } = scenario();
+  env.MOTE_SHARE_LINKS = 'write';
+  await mkdir(dir);
+  await writeFile(join(dir, 'index.html'), '<h1>Report</h1>');
+  const { receipt } = await recover(
+    [
+      dir,
+      '--generate-password',
+      '--share-link',
+      '--expires-in',
+      '7d',
+      '--share-link-expires-in',
+      '1h',
+    ],
+    'create-site',
+  );
+  expect(receipt).toMatchObject({ generatedPasswordLost: true, access: { mode: 'password' } });
+  expect(receipt).not.toHaveProperty('shareUrl');
+  const target = ['site', receipt.siteId];
+  const show = await execute(['access', 'share-link', 'show', ...target]);
+  expect(show.data).toMatchObject({ status: 'active', followsPublication: false });
+  expect(show.data).not.toHaveProperty('shareUrl');
+  expect(Date.parse(show.data.expiresAt)).toBeLessThan(Date.parse(receipt.access.expiresAt));
+  env.MOTE_SHARE_LINKS = 'read';
+  const revoke = await execute([
+    'access',
+    'share-link',
+    'revoke',
+    ...target,
+    '--if-revision',
+    String(show.data.revision),
+    '--yes',
+  ]);
+  expect(revoke.data).toMatchObject({ status: 'revoked', revision: show.data.revision + 1 });
+  expect(revoke.data).not.toHaveProperty('shareUrl');
+  expect((await execute(['access', 'show', ...target])).data.access).toEqual(receipt.access);
+  expect(writes).toHaveLength(1);
 });

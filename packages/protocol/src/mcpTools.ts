@@ -11,7 +11,7 @@ import { z } from 'zod';
 /** MCP protocol revision this server speaks. */
 export const MCP_PROTOCOL_VERSION = '2025-06-18';
 
-export const MCP_SERVER_INFO = { name: 'mote', version: '0.10.0' } as const;
+export const MCP_SERVER_INFO = { name: 'mote', version: '0.11.0' } as const;
 
 // A Unicode escape can occupy six bytes for a single ASCII character.
 // Reserve additional space for the RPC envelope on both transports.
@@ -21,12 +21,12 @@ export function mcpMessageLimit(sites: boolean): number {
 
 // Inspect extension fields before an SDK can silently drop a misplaced ID.
 // Only decoded JSON is passed here. Avoid recursion on deeply nested metadata.
-export function hasOperationId(value: unknown) {
+function hasField(value: unknown, field: string) {
   const remaining = [value];
   while (remaining.length) {
     const item = remaining.pop();
     if (!item || typeof item !== 'object') continue;
-    if (Object.hasOwn(item, 'operationId')) return true;
+    if (Object.hasOwn(item, field)) return true;
     for (const child of Object.values(item)) {
       if (child && typeof child === 'object') remaining.push(child);
     }
@@ -34,12 +34,37 @@ export function hasOperationId(value: unknown) {
   return false;
 }
 
+export function hasOperationId(value: unknown) {
+  return hasField(value, 'operationId');
+}
+
+export function hasDocumentTarget(value: unknown) {
+  return hasField(value, 'documentId') || hasField(value, 'revision');
+}
+
+export function hasShareLinkFields(value: unknown) {
+  return (
+    !!value &&
+    typeof value === 'object' &&
+    [
+      'shareLink',
+      'shareUrl',
+      'shareLinkExpiresIn',
+      'shareLinkExpiresAt',
+      'allowShareLinkInChat',
+    ].some((k) => hasField(value, k))
+  );
+}
 export function misplacedSiteArgument(params: Record<string, unknown>) {
   if (
     Object.hasOwn(params, 'operationId') ||
     Object.keys(params).some((field) => field !== 'arguments' && hasOperationId(params[field]))
   )
     return 'operationId belongs in arguments';
+  if (
+    Object.keys(params).some((field) => field !== 'arguments' && hasDocumentTarget(params[field]))
+  )
+    return 'Management fields belong in arguments';
   if (
     [
       'draft',
@@ -53,9 +78,16 @@ export function misplacedSiteArgument(params: Record<string, unknown>) {
     ].some((k) => k in params)
   )
     return 'Site fields belong in arguments';
-  if (['revision', 'kind', 'id', 'action', 'allowPasswordInChat'].some((k) => k in params))
+  if (
+    ['revision', 'kind', 'id', 'documentId', 'action', 'allowPasswordInChat'].some(
+      (k) => k in params,
+    )
+  )
     return 'Management fields belong in arguments';
-  if (['access', 'password', 'expiresAt', 'expiresIn', 'passwordMode'].some((k) => k in params))
+  if (
+    Object.entries(params).some(([k, v]) => k !== 'arguments' && hasShareLinkFields({ [k]: v })) ||
+    ['access', 'password', 'expiresAt', 'expiresIn', 'passwordMode'].some((k) => k in params)
+  )
     return 'Use arguments.access on a protected creation tool';
   if ('subdomain' in params) return 'subdomain belongs in arguments';
   if ('siteId' in params || 'siteID' in params) return 'siteId belongs in arguments';
@@ -64,7 +96,7 @@ export function misplacedSiteArgument(params: Record<string, unknown>) {
 export const PUBLISH_MARKDOWN_TOOL_NAME = 'publish_markdown';
 
 export const PUBLISH_MARKDOWN_TOOL_DESCRIPTION =
-  'Publish Markdown content as an immutable, unguessable web page and return its shareable URL. ' +
+  'Publish a new Markdown snapshot with an independent, unguessable URL. ' +
   'Use this when you have Markdown in memory (e.g. a report you just wrote).';
 
 const MARKDOWN_DESCRIPTION = 'Markdown content to publish (max 2 MB; remote images only)';
@@ -165,7 +197,7 @@ export function shareText(result: AccessReceipt & { url: string; customUrl?: str
   );
 }
 
-export const mcpAccess = z.strictObject({
+const basicAccess = z.strictObject({
   passwordMode: z
     .enum(['pending', 'generate', 'none'])
     .describe(
@@ -180,12 +212,27 @@ export const mcpAccess = z.strictObject({
     .optional()
     .describe('RFC 3339 timestamp including timezone, exclusive with expiresIn'),
 });
-export const receiptShape = {
+export const mcpAccess = basicAccess.extend({
+  shareLink: z
+    .literal(true)
+    .optional()
+    .describe(
+      'Only with generate, explicit consent to disclose a bearer link in chat, and a tracked operationId. Anyone with the link can read the live content.',
+    ),
+  shareLinkExpiresIn: z.string().optional(),
+  shareLinkExpiresAt: z.string().optional(),
+});
+const basicReceipt = {
   access: z.strictObject({
     mode: z.enum(['link', 'password', 'pending']),
     expiresAt: z.string().nullable(),
   }),
   generatedPassword: z.string().optional(),
+};
+export const receiptShape = {
+  ...basicReceipt,
+  shareUrl: z.string().optional(),
+  shareLinkExpiresAt: z.string().nullable().optional(),
 };
 export const protectedMarkdown = publishMarkdownInputSchema.extend({ access: mcpAccess });
 export const protectedHtml = publishHtmlInputSchema
@@ -193,15 +240,15 @@ export const protectedHtml = publishHtmlInputSchema
   .extend({ access: mcpAccess });
 export const protectedDescription =
   'Create only, with required access settings. Never retry as a public upload. Generated passwords are returned to this conversation.';
-export function protectedDescriptors(html: boolean, aliases: boolean) {
+export function protectedDescriptors(html: boolean, aliases: boolean, shareEnabled = false) {
+  const access = shareEnabled ? mcpAccess : basicAccess;
+  const fields = shareEnabled ? receiptShape : basicReceipt;
   return [
     {
       name: 'publish_markdown_with_access',
       description: protectedDescription,
-      inputSchema: z.toJSONSchema(protectedMarkdown),
-      outputSchema: z.toJSONSchema(
-        z.strictObject({ ...publishMarkdownOutputShape, ...receiptShape }),
-      ),
+      inputSchema: z.toJSONSchema(protectedMarkdown.extend({ access })),
+      outputSchema: z.toJSONSchema(z.strictObject({ ...publishMarkdownOutputShape, ...fields })),
     },
     ...(html
       ? [
@@ -209,9 +256,11 @@ export function protectedDescriptors(html: boolean, aliases: boolean) {
             name: 'publish_html_with_access',
             description: protectedDescription,
             inputSchema: z.toJSONSchema(
-              aliases ? protectedHtml : protectedHtml.omit({ subdomain: true }),
+              (aliases ? protectedHtml : protectedHtml.omit({ subdomain: true })).extend({
+                access,
+              }),
             ),
-            outputSchema: z.toJSONSchema(publishSiteOutputSchema.extend(receiptShape)),
+            outputSchema: z.toJSONSchema(publishSiteOutputSchema.extend(fields)),
           },
         ]
       : []),

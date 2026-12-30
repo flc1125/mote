@@ -1,6 +1,6 @@
 # Mote Skill
 
-The `mote` skill helps an agent check a static build, publish Markdown or HTML, update a Site at its existing URL and manage a link's sharing settings. It uses the CLI or MCP tools configured for your instance.
+The `mote` skill helps an agent publish Markdown and static sites, update them at the same URL and manage sharing settings. It uses the CLI or MCP tools configured for your instance.
 
 Skills are installable via the [skills](https://github.com/vercel-labs/skills) ecosystem CLI.
 
@@ -38,11 +38,12 @@ after changing it. The existing brand check also verifies the skill's icon copie
 
 Installing the skill gives the agent instructions. Choose an available publishing tool for the content you want to share.
 
-Use `mote-cli` 0.10.0 or later for offline Site checks, project links, owner management, private drafts and recovery. Remote MCP can also provide management, drafts and recovery when the instance and account allow them. Updating the Skill leaves the CLI and MCP servers unchanged.
+Use `mote-cli` 0.11.0 or later for Markdown file associations, history, updates and rollback. Version 0.10.0 introduced offline Site checks, Site project links, owner management, private drafts and recovery. Updating the Skill leaves the CLI and MCP servers unchanged.
 
 Check `mote --version`, `mote site --help` and `mote operation --help`. For MCP, inspect the tool and its input fields with `tools/list`. Drafts and tracking also require support on the instance. See [publication recovery](mcp.md#publication-recovery) for project filters and missing records.
 
 - The **CLI** supports HTML and static directories starting with `mote-cli` 0.9.0. Check `mote --version` and `mote --help` for Site support. Older versions can still publish Markdown.
+- **One-click links** require owner OAuth on an enabled HTTPS instance. Check for `--share-link` in CLI help or `access.shareLink` and `shareUrl` in the protected MCP tool schemas. New publications with one-click links require [tracking](mcp.md#publication-recovery).
 - **Managing existing links** requires owner OAuth, an enabled instance and a client that lists `get_publication_settings` or supports `mote access show`.
 - **Custom subdomains, passwords and expiration at creation** require `mote-cli` 0.9.1 or later for CLI and local MCP, plus support on the target instance. After upgrading, restart the local MCP server and refresh the tool list.
 - For **local MCP**, set the client command to `mote` and the arguments to `["mcp"]`. This starts a stdio server that shares the CLI login and can read local paths. To publish a directory named `mcp` directly, run `mote ./mcp --json`.
@@ -57,6 +58,14 @@ Ask “Check `dist` locally and show me the preview before publishing.” The ag
 The agent checks `mote site --help` or the local MCP tool list. When available, it runs `mote site check` or `check_site_files` against the exact upload, even for a single HTML file. A failed or interrupted check stops the upload. With older clients the agent can inspect a build manually and tell you what it verified.
 
 For example, if `index.html` references `site.css`, `app.js` and `/help/`, a folder with just the HTML and CSS can still be packaged. The [Site guide](../skills/mote/references/sites.md) tells the agent to flag the missing script and `help/index.html` before uploading. This review covers the files the agent inspected. Runtime requests and interactions need separate checks.
+
+## Update a Markdown document
+
+Ask “Publish `report.md` and remember it for future updates.” For an existing document, ask “Link `report.md` to the document in this receipt without uploading anything.” The agent keeps the mapping in `.mote/documents.json`. Keep this file private.
+
+Later, ask “Show me the versions of `report.md`.” This only reads history. To replace the document, ask “Update the same link with the edited report and its images.” The agent verifies the instance, document ID, revision and permitted actions before uploading. If the association is missing or unverified, it needs an independently verified ID.
+
+To restore an earlier snapshot, ask “Roll back the published report to version 2.” The agent checks the selected version and preserves the link's current access settings. Local files stay unchanged. Previewing or deleting individual versions requires Admin. See the [CLI commands](cli.md#markdown-versions) and [MCP tools](mcp.md#markdown-versions).
 
 ## Reuse a Site across conversations
 
@@ -83,17 +92,23 @@ A one-off copy leaves the association intact. Running `mote ./dist` without `--s
 
 For protected shares the agent checks the matching [creation tool and access receipt](mcp.md#protected-creation). It stops if protection is unavailable or unconfirmed. Set your own password privately in Admin. A generated password can appear in tool history, so the agent needs explicit permission to request one through MCP.
 
+## Give readers a one-click link
+
+Ask “Publish this report for a week with a random password and a one-click link that lasts one day. Both may appear here and in tool history.” Anyone with the complete link can use it and forward it. The agent requests both secrets in the same protected call and checks both deadlines. It puts the one-click link on its own line, followed by the normal address and password. A password request alone never adds a one-click link.
+
+For a known password-protected publication, ask the agent to check the [one-click link status](mcp.md#one-click-share-links) or revoke a leaked link. Revocation preserves password access. A lost link cannot be retrieved. Replacing it requires your approval and invalidates the old link and its sessions.
+
 ## What it does
 
 For an existing Site, use [management tools](mcp.md#manage-existing-links) to bind, rename or detach a subdomain. Pass `subdomain` to a publishing tool only when creating a Site. The Skill checks CLI help or the MCP tool schema, prefers `customUrl` for sharing and keeps `siteId` for updates. If you only know the alias, look up the Site ID in Admin. See [custom subdomains](cli.md#custom-subdomains).
 
 Ask the agent to publish a document, share a self-contained HTML page, or publish a static build directory. The skill checks the configured instance, available tools, file limits and link privacy.
 
-- Markdown text uses `publish_markdown`. With local images, use the CLI or local `publish_markdown_file` and preserve relative paths. Edits require a new URL.
+- Markdown text uses `publish_markdown`. With local images, use the CLI or local `publish_markdown_file` and preserve relative paths. For explicit same-address changes, verify the association and revision first. See [Markdown versions](mcp.md#markdown-versions). Never create a substitute link when an update is unavailable.
 - HTML text uses `publish_html`. For a local file use `publish_html_file`. For a build with resources use `publish_site` on the directory containing `index.html`. Both path tools require local stdio or the corresponding CLI command. Scripts execute on the site. Inspect the full build for sensitive files.
 - A request to update a specific site requires its verified `siteId`. For example, ask “Publish the new `dist` directory at the same URL as the site we just created.” The CLI uses `mote ./dist --site "$SITE_ID" --json`. MCP tools take `siteId` inside `params.arguments` alongside `path` or `html`. Each update replaces the complete snapshot. Confirm an ambiguous target first and omit the ID only to create a new site.
 
-The agent returns one URL from the receipt and, for a Site, its ID and version. Link access is the default. For protected content, check the [access receipt](mcp.md#protected-creation) before sharing. Never publish credentials or copy private links into logs.
+By default, the agent returns the normal URL from the receipt and, for a Site, its ID and version. Link access is the default. For protected content, check the [access receipt](mcp.md#protected-creation) before sharing. Never publish credentials or copy private links into logs.
 
 The [verification guide](../skills/mote/references/verification.md) separates a successful publication from a reader's view. A password prompt can return HTTP 200. If a browser check fails after a valid receipt, the agent reports both outcomes and keeps the original link without uploading again.
 

@@ -125,4 +125,6 @@ Preserve authentication-before-body-read, capability-URL privacy, raw-HTML block
 3. Use a Conventional Commit message such as `fix: validate image paths` or `docs: clarify login setup`; mark breaking changes with `!`.
 4. Push your branch and open a PR describing the behavior, affected packages, validation, and any security or migration implications. Link relevant issues. Include screenshots for renderer/theme changes without exposing private document URLs or credentials.
 
-Production deployment and Access-policy changes require separate review. Successful local checks are not deployment authorization. Report suspected vulnerabilities through the [security policy](SECURITY.md).
+Start each change on a branch from `main`. Send that branch to `develop` for integration testing and open the production PR from the original branch. Never merge `develop` into `main`. If needed, port individual fixes to a fresh branch from `main`.
+
+Cloudflare Workers Builds automatically deploys the API, Viewer, Admin and Site on every push to `main` (production) or `develop` (test). No additional approval is needed for these routine deployments. Verify all four [rollout results](docs/deployment.md#validate-a-rollout). Access-policy changes and exceptional manual production operations require separate review. Report suspected vulnerabilities through the [security policy](SECURITY.md).

@@ -113,9 +113,13 @@ it('binds a document grant to one browser and revision, caps it on shortening, r
   const session = cookie(start);
   const login = start.headers.get('location')!;
   expect(login).not.toContain(id);
-  const html = await (await unlock(db, page(login, session))).text();
+  const form = await unlock(db, page(login, session));
+  expect(form.headers.get('Cache-Control')).toBe('no-store, no-transform');
+  const html = await form.text();
   const csrf = html.match(/name="csrf" value="([^"]+)"/)![1]!;
-  expect((await unlock(db, post(login, session, { csrf, password: 'invalid' }))).status).toBe(403);
+  const wrong = await unlock(db, post(login, session, { csrf, password: 'invalid' }));
+  expect(wrong.status).toBe(403);
+  expect(wrong.headers.get('Cache-Control')).toBe('no-store, no-transform');
   const ok = await unlock(db, post(login, session, { csrf, password }));
   expect(ok.headers.get('location')).toBe(url);
   expect(await read(session)).toBeNull();

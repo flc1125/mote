@@ -267,15 +267,15 @@ MOTE_ACCESS_HOSTNAME = "mote.example.com"
 
 ## 部署自动化
 
-生产 `mote-api`、`mote-viewer` 在每次推送 `main` 时，由 Cloudflare Workers Builds 分别部署。GitHub Actions 在 PR 和 `main` 上执行 CI；稳定 `vX.Y.Z` 标签仅发布 CLI 包与 GitHub Release。仓库没有 GitHub 手动 Worker 部署工作流。
+Mote 在 `main` 上自动部署生产环境，在 `develop` 上自动部署 `access-test`。提交生产 PR 时使用独立开发分支，禁止将 `develop` 合并到 `main`。GitHub Actions 负责 CI 和稳定版本发布。
 
-资源、路由和鉴权审核完成后，再将两个生产 Worker 分别连接到自己的仓库。按[Workers Builds 预期设置](deployment.md#workers-builds-预期设置)使用 workspace 根目录 `/`、空 build command 和对应应用的 filtered Wrangler deploy command。构建凭据与构建变量配置在 Cloudflare，运行时 Secret 独立管理。步骤 5 的命令仍可用于首次自托管和明确获准的人工操作。
+完成资源、路由和鉴权检查后，按 [Workers Builds 预期设置](deployment.md#workers-builds-预期设置)为每个环境的每个 Worker 单独连接仓库。仅启用已准备好的目标。生产与测试分别指定分支、命令和绑定。构建凭据与运行时密钥分开管理。
 
 启用 CI 前先适配 [fork 构建检查](#fork-构建检查)。
 CLI Release 代码还将仓库名和包名固定为 `flc1125/mote` 和 `mote-cli`。
 在 fork 中启用包发布前，审核 `scripts/release/` 与 npm Trusted Publishing。
 
-API 和 Viewer 最终必须对应同一个预期源码 SHA。使用[托管模式](deployment.md#逐个准备-worker)时，单独核实 Admin 和 Site。各 Worker 独立上线期间保持向后兼容。验收、故障、重试和回退见[部署操作手册](deployment.md)。Workers Builds 不代建 DNS、R2 或 Access 策略；本生产方案也不自动部署独立的 `access-test` 环境。
+同一环境的各 Worker 应指向相同的源码提交。独立上线期间保持向后兼容。参阅[部署操作手册](deployment.md)核验部署、处理失败与回退。DNS、R2、D1 和 Access 需要单独配置。
 
 ## 下一步
 

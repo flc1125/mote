@@ -82,7 +82,7 @@ export async function recoveryFor(
       publisher.subject,
     ]);
   }
-  const actions: OperationAction[] = [];
+  const actions: OperationCapabilities['actions'] = [];
   if (mode === 'write') {
     actions.push('create-document');
     if (env.MOTE_SITE_DOMAIN === domain) actions.push('create-site', 'deploy-site');
@@ -97,6 +97,7 @@ export async function recoveryFor(
       spaceId: target.actor.spaceId,
       aliases: aliasPolicy(env),
       canReadSettings: !!owner,
+      canManageDocuments: !!owner?.documents,
       canReadSiteSettings: !!owner?.sites,
       canManageDrafts: !!owner?.drafts,
     },

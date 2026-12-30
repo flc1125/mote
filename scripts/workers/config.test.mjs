@@ -1,3 +1,4 @@
+import { spawnSync } from 'node:child_process';
 import { access, readFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import { join } from 'node:path';
@@ -233,6 +234,10 @@ describe('Worker source configuration allowlist', () => {
     const { storage } = targetFor('production');
     expect(config.compatibility_flags).toContain('nodejs_compat');
     expect(storage.spaceId).toBe('mote-production');
+    expect(storage.shareLinks).toBe('write');
+    expect(config.vars.MOTE_SHARE_LINKS).toBe('write');
+    expect(config.vars.MOTE_SITE_DOMAIN).toBe('mote.pub');
+    expect(config.vars.MOTE_SITE_ALIASES).toBe('write');
     expect(storage.databaseId).not.toBe(targetFor('access-test').storage.databaseId);
     expect(config.vars.MOTE_STORAGE_MODE).toBe('managed');
     expect(config.vars).not.toHaveProperty('MOTE_SITE_DRAFTS_EPOCH');
@@ -243,10 +248,9 @@ describe('Worker source configuration allowlist', () => {
     if (role === 'viewer') {
       expect(config.triggers).toBeUndefined();
       expect(config.vars).not.toHaveProperty('MOTE_PUBLICATION_RECOVERY');
+      expect(config.vars).not.toHaveProperty('MOTE_DOCUMENT_VERSIONS');
       expect(config.cache.enabled).toBe(false);
       expect(config.vars).not.toHaveProperty('MOTE_SITE_DRAFTS');
-      expect(config.vars).not.toHaveProperty('MOTE_SITE_DOMAIN');
-      expect(config.vars).not.toHaveProperty('MOTE_SITE_ALIASES');
       expect(config.vars).not.toHaveProperty('MOTE_ACCESS_WRITES');
     } else {
       expect(storage.sites).toBe(true);
@@ -254,12 +258,12 @@ describe('Worker source configuration allowlist', () => {
       expect(storage.accessWrites).toBe(true);
       expect(storage.drafts).toBe('write');
       expect(storage.recovery).toBe('write');
+      expect(storage.documentVersions).toBe('write');
+      expect(config.vars.MOTE_DOCUMENT_VERSIONS).toBe('write');
       expect(config.vars.MOTE_PUBLICATION_RECOVERY).toBe('write');
       expect(config.triggers).toEqual({ crons: ['*/5 * * * *'] });
       expect(config.vars.MOTE_SITE_DRAFTS).toBe('write');
       expect(config.vars.MOTE_ACCESS_WRITES).toBe('enabled');
-      expect(config.vars.MOTE_SITE_ALIASES).toBe('write');
-      expect(config.vars.MOTE_SITE_DOMAIN).toBe('mote.pub');
     }
   });
 
@@ -267,6 +271,7 @@ describe('Worker source configuration allowlist', () => {
     'keeps %s on the managed test catalog with only its canonical route',
     (role) => {
       const config = sourceConfig(role).env['access-test'];
+      expect(config.vars).not.toHaveProperty('MOTE_SHARE_LINKS');
       const suffix = role === 'api' ? '/api/*' : '/*';
       expect(config.routes).toEqual([{ pattern: 'test.mote.pub' + suffix, zone_name: 'mote.pub' }]);
       expect(config.vars.MOTE_STORAGE_MODE).toBe('managed');
@@ -348,6 +353,29 @@ describe('Worker source configuration allowlist', () => {
 });
 
 describe('Workers Builds migration contract', () => {
+  it('keeps the test check separate and rejects develop as a source for main before checkout', async () => {
+    const ci = await readFile(join(root, '.github/workflows/ci.yml'), 'utf8');
+    expect(ci).toContain('branches: [main, develop]');
+    expect(ci).toContain('types: [opened, synchronize, reopened, edited]');
+    expect(ci).toContain(
+      "(github.base_ref || github.ref_name) == 'develop' && 'check-develop' || 'check'",
+    );
+    const guard = ci.split('      - uses: actions/checkout')[0].split('        run: |\n')[1];
+    expect(guard).toBeTruthy();
+    for (const [head, base, status] of [
+      ['develop', 'main', 1],
+      ['main', 'develop', 0],
+      ['fix/site', 'main', 0],
+      ['fix/site', 'develop', 0],
+      ['', '', 0],
+    ]) {
+      const result = spawnSync('sh', ['-c', guard], {
+        env: { GITHUB_BASE_REF: base, GITHUB_HEAD_REF: head },
+      });
+      expect(result.status, head + ' -> ' + base).toBe(status);
+    }
+  });
+
   it('keeps CI quality checks, Worker dry-runs and CLI package verification', async () => {
     const ci = await readFile(join(root, '.github/workflows/ci.yml'), 'utf8');
     for (const command of [
@@ -396,7 +424,15 @@ it('keeps owner management off unless the managed API explicitly enables it', ()
     const config = (role, management, extra = {}) =>
       expectedConfig(role, env, {
         ...base,
-        storage: { ...base.storage, drafts: 'off', recovery: 'off', management, ...extra },
+        storage: {
+          ...base.storage,
+          drafts: 'off',
+          recovery: 'off',
+          documentVersions: 'off',
+          shareLinks: 'off',
+          management,
+          ...extra,
+        },
       }).vars;
     expect(config('api', 'off')).not.toHaveProperty('MOTE_MANAGEMENT_MODE');
     for (const mode of ['read', 'write']) {

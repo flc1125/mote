@@ -39,7 +39,7 @@ API 和 Viewer 共用根域。`/api/*` 交给 API，Markdown 发布使用 `POST 
 
 Markdown 与[静态站点](#静态站点)的发布方式决定了同一链接下的内容能否更新。
 
-- 每次 Markdown 发布都会创建新文档和新链接。R2 保留原文、上传的图片和清单，Viewer 按需渲染 HTML。渲染器或主题更新可能改变外观，远程图片依赖外部站点。
+- 普通 Markdown 发布创建新文档和新链接。启用文档版本管理后，本人可显式更新原链接。R2 保留原文、上传的图片和清单，Viewer 按需渲染 HTML。渲染器或主题更新可能改变外观，远程图片依赖外部站点。
 - 同址更新 Site 时，API 保存新快照并切换正式版本指针。站点地址和已有访问限制沿用原值。保存草稿只供本人预览，上线前不改变正式版本。
 - 纯 R2 模式可以在 Viewer 执行前使用缓存。托管模式下页面访问依赖 D1 和 R2。参见[边缘缓存](#边缘缓存)。
 
@@ -103,7 +103,7 @@ API 和 Viewer 使用仓库中的 Wrangler 部署配置。Admin 与 Site 的配�
 
 ## R2 数据模型
 
-每个 Document 是一个不可变 Bundle：
+文档的每个版本保存一个不可变 Bundle。原始版本的目录示例如下。
 
 ```text
 documents/
@@ -116,7 +116,7 @@ documents/
 
 - **Document ID**：16 字符 Base58（约 94 bit 熵，`crypto.getRandomValues()`），本身即 Capability URL 的 secret。
 - **Asset ID**：12 字符 Base58。
-- **原子发布**：写入顺序为 assets → `document.md` → `manifest.json`。Viewer 只认 `manifest.json`：不存在即 404，保证不会暴露半完成的 Document。
+- **原子发布**：写入顺序为 assets → `document.md` → `manifest.json`。托管 Viewer 先查 D1 的当前版本及权限，再核验该目录的清单。新版本在 D1 提交前不可见。
 
 ## 渲染与缓存
 
@@ -191,3 +191,11 @@ Light 和 Dark 选择存入 `localStorage["mote-theme"]`；Auto 清除该值并�
 | §43、§45、plan 002 Phase 1 | [MCP（英文）](mcp.md)的远程无状态协议、本地工具与共享发布管线                                                                                |
 | §47、§52、§53、§65.14      | [自托管](zh-CN/self-hosting.md)的健康检查与部署配置；本文的渲染与缓存；当前兼容日期以 Worker 配置为准                                        |
 | §57–§59                    | [安全模型](security.md)的 XSS 回归测试；`apps/api/src/m3.integration.test.ts` 与 `apps/cli/test/e2e.test.ts` 的集成测试契约                  |
+
+## Markdown 同址更新
+
+[文档版本迁移](../packages/storage/migrations/0010_document_versions.sql)在 `publications` 上保存 `document_version` 与 `document_max`。两者为空的原始文档继续读取旧目录，其逻辑版本为 1。第一次更新验证原文与图片后，在一次 D1 提交中将原目录和新目录登记到 `document_versions`。无需搬迁原始对象。之后的读取必须找到属于该文档的已提交版本，指针失效时拒绝读取。
+
+候选版本使用独立的 `managed/document-versions/<id>/<audit-id>/`，依次写入图片、原文和清单。公开读取只使用当前清单。`document_asset_ids` 保留同一文档内旧图片 ID 的占用。提交时核对修订号与操作租约，原子更新指针、摘要、审计和回执。回滚只切换指针，后续版本号从历史最大值递增。历史预览仅通过 Admin 的本人请求加载，禁用脚本与主动外部请求。
+
+单版删除先标记为删除中，按版本独立目录清除。整篇删除先停读，等待在途上传和迟到写入清理，再移除初始目录、后续版本和关联记录。维护任务始终依据失败操作的独立目录清理。已提交的版本不得按孤立文件清理。

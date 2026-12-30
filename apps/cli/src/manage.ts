@@ -5,6 +5,9 @@ import {
   ManagementError,
   managementSummary,
   requestManagement,
+  requestShareLink,
+  shareLinkRequest,
+  type ShareLinkResult,
   type ManagementRequest,
   type PublicationSettings,
 } from '@mote/protocol';
@@ -16,6 +19,8 @@ import { terminalText } from './terminal.js';
 
 export const MANAGEMENT_HELP = `Manage existing publications by ID (owner OAuth):
   mote access show <document|site> <id>
+  mote access share-link show|revoke <document|site> <id>
+  mote access share-link create|rotate <document|site> <id> [--expires-in 24h | --expires-at <timestamp>]
   mote site subdomain check|set <siteId> <name>
   mote site subdomain remove <siteId>
   mote access password set <document|site> <id> [--password-stdin | --generate-password | --lock-until-set]
@@ -28,6 +33,8 @@ Use --api <origin> to select the instance. Use --json for structured results.
 Writes prompt for confirmation. For automation supply --if-revision <n> --yes.
 Set a password privately at the prompt or pipe a single line via --password-stdin.
 Generated passwords require an interactive terminal and cannot be used with --json.
+Creating or rotating a share link requires an interactive terminal and confirmation.
+Rotation invalidates the old link and preserves its deadline unless you specify a new one.
 Removing a password or renewing a link may restore reader access.`;
 
 interface Options {
@@ -60,6 +67,14 @@ export class ManagementPromptError extends Error {
 }
 function invalid(): never {
   throw new ManagementError('INVALID_ARGUMENT');
+}
+
+function checkFlags(values: Options, flags: string[], allowed: string[]) {
+  if (flags.some((f) => !allowed.includes(f)) || new Set(flags).size !== flags.length) invalid();
+  const expected = values['if-revision'];
+  if (expected === undefined) return;
+  if (!/^[1-9]\d*$/.test(expected) || !Number.isSafeInteger(Number(expected))) invalid();
+  return Number(expected);
 }
 
 function command(parts: string[], values: Options, flags: string[]) {
@@ -103,12 +118,8 @@ function command(parts: string[], values: Options, flags: string[]) {
   } else return invalid();
   const write = input.action !== 'settings' && input.action !== 'check-subdomain';
   if (write) allowed.push('yes', 'if-revision');
-  if (flags.some((f) => !allowed.includes(f)) || new Set(flags).size !== flags.length) invalid();
-  const expected = values['if-revision'];
-  if (expected !== undefined && !/^[1-9]\d*$/.test(expected)) invalid();
-  const revision = expected === undefined ? undefined : Number(expected);
+  const revision = checkFlags(values, flags, allowed);
   // Validate the target and options before opening a terminal or loading credentials.
-  if (revision !== undefined && !Number.isSafeInteger(revision)) invalid();
   // Until private input is available, a password command only has a target.
   const probe = managementRequest.safeParse(
     input.action === 'password'
@@ -140,14 +151,20 @@ function confirmationText(current: PublicationSettings, cmd: ReturnType<typeof c
         ? 'Already bound. No change.'
         : 'Bind ' + nextLabel + '.' + (current.customUrl ? ' ' + detach : ''),
     'remove-subdomain': detach,
-    password: 'Set a new password and invalidate reader sessions.',
-    generate: 'Replace the password, invalidate sessions and display the new password once.',
+    password: 'Set a new password and invalidate reader sessions and any one-click link.',
+    generate:
+      'Replace the password, invalidate sessions and any one-click link, and display the new password once.',
     lock: 'Block all readers until you set a password or explicitly allow link access.',
-    'remove-password': 'Allow anyone with the link when active and unexpired.',
-    revoke: 'Require readers to verify again. The password stays the same.',
+    'remove-password':
+      'Invalidate any one-click link and allow anyone with the normal URL when active and unexpired.',
+    revoke:
+      'Require readers to verify again. The password stays the same. An active one-click link stays valid.',
     expiry:
-      'Set expiry ' + (input.expiresAt ?? 'in ' + input.expiresIn) + '. This may reopen the link.',
-    'clear-expiry': 'Remove the deadline. This may reopen the link.',
+      'Set expiry ' +
+      (input.expiresAt ?? 'in ' + input.expiresIn) +
+      '. This may reopen access or extend an active one-click link.',
+    'clear-expiry':
+      'Remove the deadline. This may reopen access or extend an active one-click link.',
   };
   return managementSummary(current) + '\n' + consequences[action] + '\nConfirm this change? [y/N]';
 }
@@ -194,6 +211,129 @@ export function managementFailure(io: CliIO, json: boolean, error: unknown) {
   return 1;
 }
 
+export function shareLinkDelivery(url: string, expiresAt: string | null | undefined) {
+  return [
+    'One-click link (shown once): ' + url,
+    'Anyone with the full link can open and forward it.',
+    expiresAt
+      ? 'Link expires: ' + expiresAt
+      : 'Valid until revoked or publication protection changes.',
+  ].join('\n');
+}
+
+function shareLinkSummary(result: ShareLinkResult) {
+  return [
+    result.kind + ' ' + result.id + ' (revision ' + result.revision + ')',
+    'One-click link: ' + result.status,
+    ...(result.issuedAt
+      ? [
+          'Issued: ' + result.issuedAt,
+          result.followsPublication
+            ? 'Follows publication expiry'
+            : 'Independent deadline: ' + (result.independentExpiresAt ?? result.expiresAt),
+          ...(result.shareUrl ? [] : ['Link expires: ' + (result.expiresAt ?? 'never')]),
+        ]
+      : []),
+    ...(result.actions.length ? ['Actions: ' + result.actions.join(', ')] : []),
+  ].join('\n');
+}
+
+async function runShareLink(
+  parts: string[],
+  values: Options,
+  flags: string[],
+  io: CliIO,
+  deps: RunDeps,
+) {
+  const [, , verb, kind, id] = parts;
+  if (parts.length !== 5) invalid();
+  const show = verb === 'show';
+  const issue = verb === 'create' || verb === 'rotate';
+  const allowed = ['api', 'auth-mode'];
+  if (!show) allowed.push('if-revision');
+  if (issue) allowed.push(...expiryFlags);
+  else allowed.push('json');
+  if (verb === 'revoke') allowed.push('yes');
+  const revision = checkFlags(values, flags, allowed);
+  const interactive = (deps.interactive ?? process.stdin.isTTY) && io.stderrIsTTY;
+  if (issue && (!interactive || !io.stdoutIsTTY))
+    throw new ManagementPromptError(
+      'CONFIRMATION_REQUIRED',
+      'Share link creation and rotation require an interactive terminal.',
+    );
+  if (
+    verb === 'revoke' &&
+    (!interactive || values.json || values.yes) &&
+    (!values.yes || !revision)
+  )
+    throw new ManagementPromptError(
+      'CONFIRMATION_REQUIRED',
+      'Review access share-link show, then supply --if-revision <n> --yes to revoke.',
+    );
+  const expiresAt = values['expires-at']?.[0];
+  const expiresIn = values['expires-in']?.[0];
+  const parsed = shareLinkRequest.safeParse({
+    kind,
+    id,
+    action: show ? 'share-link-status' : verb + '-share-link',
+    ...(!show ? { revision: revision ?? 1 } : {}),
+    ...(issue ? { expiresIn, expiresAt } : {}),
+  });
+  if (!parsed.success) invalid();
+  const input = parsed.data;
+  const options = await managementOptions(values, deps);
+  let current: ShareLinkResult | undefined;
+  if (input.action !== 'share-link-status' && !values.yes) {
+    current = await requestShareLink(options, {
+      action: 'share-link-status',
+      kind: input.kind,
+      id: input.id,
+    });
+    if (revision !== undefined && current.revision !== revision)
+      throw new ManagementError('REVISION_CONFLICT');
+    if (!current.actions.includes(input.action)) throw new ManagementError('STATE_CONFLICT');
+    const message = [
+      terminalText(options.apiUrl),
+      shareLinkSummary(current),
+      ...(issue
+        ? [
+            ...(verb === 'rotate' ? ['This will invalidate the old link and its sessions.'] : []),
+            'Anyone with the new link can open and forward it.',
+            'New link expiry: ' +
+              (expiresAt ??
+                (expiresIn
+                  ? 'in ' + expiresIn
+                  : verb === 'rotate'
+                    ? 'unchanged'
+                    : 'follows the publication')),
+          ]
+        : ['Revoke the link and its sessions. The password stays valid.']),
+      'Confirm this change? [y/N]',
+    ].join('\n');
+    if (!(await (deps.confirmManagement ?? confirm)(message, io)))
+      throw new ManagementPromptError('CANCELLED');
+    input.revision = current.revision;
+  }
+  const result = await requestShareLink(options, input);
+  if (
+    current &&
+    verb === 'rotate' &&
+    !expiresAt &&
+    !expiresIn &&
+    (result.followsPublication !== current.followsPublication ||
+      result.expiresAt !== current.expiresAt ||
+      result.independentExpiresAt !== current.independentExpiresAt)
+  )
+    throw new ManagementError('RESULT_UNKNOWN');
+  if (values.json) io.stdout(JSON.stringify(result));
+  else
+    io.stdout(
+      shareLinkSummary(result) +
+        (result.shareUrl ? '\n' + shareLinkDelivery(result.shareUrl, result.expiresAt) : ''),
+    );
+  return 0;
+}
+
 export async function runManagement(
   parts: string[],
   values: Options,
@@ -202,6 +342,8 @@ export async function runManagement(
   deps: RunDeps,
 ) {
   try {
+    if (parts[0] === 'access' && parts[1] === 'share-link')
+      return await runShareLink(parts, values, flags, io, deps);
     const cmd = command(parts, values, flags);
     const interactive = deps.interactive ?? !!(process.stdin.isTTY && io.stderrIsTTY);
     if (

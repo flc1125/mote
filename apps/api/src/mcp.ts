@@ -1,6 +1,17 @@
 import { readMessage } from './read-message.js';
+import { writeDocument } from './document-versions.js';
+import { listDocumentVersions, DocumentConflict, MissingDocument } from '@mote/storage';
+import {
+  documentDescriptor,
+  listDocumentTool,
+  rollbackDocumentTool,
+  documentWriteInput,
+  updateFieldsJson,
+  updateResultJson,
+  describeDocumentReceipt,
+} from '@mote/protocol';
 import { draftScope, ownerTools, managementFailure, type OwnerScope } from './management.js';
-import { manageDraft, managePublication, latestSiteChange } from '@mote/storage';
+import { manageDraft, managePublication, manageShareLink, latestSiteChange } from '@mote/storage';
 import {
   draftCall,
   draftDescriptor,
@@ -9,6 +20,8 @@ import {
   getPublicationOperationDescriptor,
   getPublicationOperationTool,
   hasOperationId,
+  hasDocumentTarget,
+  hasShareLinkFields,
   newPublicationOperationIdDescriptor,
   newPublicationOperationIdTool,
   operationIdSchema,
@@ -25,6 +38,10 @@ import {
   ManagementError,
   ErrorCode,
   shareText,
+  shareLinkDescriptor,
+  shareLinkTools,
+  parseShareLinkTool,
+  shareLinkToolResult,
   protectedDescriptors,
   protectedMarkdown,
   protectedHtml,
@@ -43,7 +60,7 @@ import {
 } from '@mote/protocol';
 
 import { publishSiteRequest, saveDraftRequest, type SitePublisher } from './sites.js';
-import { publishDocument, type PublishTarget, PublishError } from './publish.js';
+import { documentReceipt, publishDocument, type PublishTarget, PublishError } from './publish.js';
 import {
   getOperation,
   publication,
@@ -89,6 +106,7 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 }
 
 const publicationTools = new Set([
+  rollbackDocumentTool.name,
   PUBLISH_MARKDOWN_TOOL_NAME,
   PUBLISH_HTML_TOOL_NAME,
   'publish_markdown_with_access',
@@ -105,14 +123,40 @@ function listTools(
 ) {
   const tools = [
     ...ownerTools(owner).map(managementDescriptor),
+    ...shareLinkTools
+      .filter((tool) => owner?.shareCapabilities.actions.includes(tool.action))
+      .map(shareLinkDescriptor),
     ...draftTools.filter((tool) => draftScope(owner, tool.action)).map(draftDescriptor),
     ...(draftScope(owner, 'save-draft') ? [saveHtmlDraftDescriptor] : []),
-    PUBLISH_MARKDOWN_TOOL_DESCRIPTOR,
+    ...(owner?.documents ? [documentDescriptor(listDocumentTool)] : []),
+    ...(owner?.documents?.writable ? [documentDescriptor(rollbackDocumentTool)] : []),
+    owner?.documents?.writable
+      ? {
+          ...PUBLISH_MARKDOWN_TOOL_DESCRIPTOR,
+          description:
+            PUBLISH_MARKDOWN_TOOL_DESCRIPTOR.description +
+            ' Only for an explicitly requested replacement, supply documentId, revision and a fresh operationId. This replaces all images too.',
+          inputSchema: {
+            ...PUBLISH_MARKDOWN_TOOL_DESCRIPTOR.inputSchema,
+            properties: {
+              ...PUBLISH_MARKDOWN_TOOL_DESCRIPTOR.inputSchema.properties,
+              ...updateFieldsJson,
+            },
+          },
+          outputSchema: {
+            ...PUBLISH_MARKDOWN_TOOL_DESCRIPTOR.outputSchema,
+            properties: {
+              ...PUBLISH_MARKDOWN_TOOL_DESCRIPTOR.outputSchema.properties,
+              ...updateResultJson,
+            },
+          },
+        }
+      : PUBLISH_MARKDOWN_TOOL_DESCRIPTOR,
     ...(sites
       ? [sites.aliases.writable ? PUBLISH_HTML_WITH_SUBDOMAIN : PUBLISH_HTML_TOOL_DESCRIPTOR]
       : []),
     ...(target.mode === 'managed' && target.accessEnabled
-      ? protectedDescriptors(!!sites, !!sites?.aliases.writable)
+      ? protectedDescriptors(!!sites, !!sites?.aliases.writable, target.shareEnabled)
       : []),
   ];
   if (!recovery.scope) return tools;
@@ -147,9 +191,10 @@ async function handleOwnerCall(
   tracking?: Tracking,
 ): Promise<Response | undefined> {
   const tool = managementTools.find((t) => t.name === params.name);
+  const share = shareLinkTools.find((t) => t.name === params.name);
   const draft = draftTools.find((t) => t.name === params.name);
   const save = params.name === saveHtmlDraftTool.name;
-  if (!tool && !draft && !save) return;
+  if (!tool && !share && !draft && !save) return;
   try {
     if (!owner || (tool && !ownerTools(owner).includes(tool)))
       throw new ManagementError('FORBIDDEN');
@@ -162,6 +207,13 @@ async function handleOwnerCall(
       const input = managementCall(tool, params.arguments);
       if (!input) return rpcError(id, INVALID_PARAMS, 'invalid management arguments');
       return rpcResult(id, managementToolResult(await managePublication(owner, input)));
+    }
+    if (share) {
+      if (!owner.shareCapabilities.actions.includes(share.action))
+        throw new ManagementError('FORBIDDEN');
+      const input = parseShareLinkTool(share.name, params.arguments);
+      if (!input) return rpcError(id, INVALID_PARAMS, 'invalid share link arguments');
+      return rpcResult(id, shareLinkToolResult(await manageShareLink(owner, input)));
     }
     const scope = draftScope(owner, draft?.action ?? 'save-draft');
     if (!scope) throw new ManagementError('FORBIDDEN');
@@ -266,13 +318,7 @@ async function handleToolCall(
 
   const result = await publication(tracking, 'create-document', async (operation) => {
     const bundle = await publishDocument(form, env.DOCUMENTS, target, 'mcp-http', operation);
-    return {
-      id: bundle.id,
-      ...(bundle.access
-        ? { access: bundle.access, generatedPassword: bundle.generatedPassword }
-        : {}),
-      url: `${env.VIEWER_BASE_URL}/${bundle.id}`,
-    };
+    return documentReceipt(bundle, env.VIEWER_BASE_URL);
   });
   return rpcResult(id, {
     content: [{ type: 'text', text: shareText(result) }],
@@ -293,6 +339,12 @@ async function prepareCall(
   if (!isRecord(params)) return rpcError(id, INVALID_PARAMS, 'invalid tool call');
   if (hasOperationId(envelope))
     return rpcError(id, INVALID_PARAMS, 'operationId belongs in arguments');
+  if (hasDocumentTarget(envelope))
+    return rpcError(id, INVALID_PARAMS, 'Management fields belong in arguments');
+  if (hasShareLinkFields(envelope))
+    return rpcError(id, INVALID_PARAMS, 'Share link fields belong in arguments');
+  if (size > MANAGEMENT_BYTES && shareLinkTools.some((tool) => tool.name === params.name))
+    return rpcError(id, INVALID_PARAMS, 'share link request exceeds size limit');
   const misplaced = misplacedSiteArgument(params);
   if (misplaced) return rpcError(id, INVALID_PARAMS, misplaced);
   const { arguments: args, ...fields } = params;
@@ -404,6 +456,88 @@ export async function handleMcp(
         const call = await prepareCall(message, request, recovery, size);
         if (call instanceof Response) return call;
         const { input, tracking } = call;
+        const args = input.arguments;
+        if (
+          input.name === listDocumentTool.name ||
+          input.name === rollbackDocumentTool.name ||
+          (input.name === PUBLISH_MARKDOWN_TOOL_NAME &&
+            isRecord(args) &&
+            ('documentId' in args || 'revision' in args))
+        ) {
+          const documents = owner?.documents;
+          const invalid = () =>
+            rpcError(message.id, INVALID_PARAMS, 'invalid document version arguments');
+          if (!documents || !isRecord(args) || new URL(request.url).search) return invalid();
+          if (input.name === listDocumentTool.name) {
+            const parsed = listDocumentTool.inputSchema.safeParse(args);
+            if (!parsed.success || size > MANAGEMENT_BYTES) return invalid();
+            const history = await listDocumentVersions(
+              documents,
+              parsed.data.documentId,
+              parsed.data.before,
+            );
+            return rpcResult(message.id, {
+              structuredContent: history,
+              content: [
+                {
+                  type: 'text',
+                  text:
+                    'Current v' +
+                    history.currentVersion +
+                    ' · revision ' +
+                    history.revision +
+                    ' · ' +
+                    history.state,
+                },
+              ],
+            });
+          }
+          if (!tracking || !documents.writable) return invalid();
+          const fields = { ...args, operationId: tracking.operationId };
+          if (input.name === rollbackDocumentTool.name) {
+            const parsed = rollbackDocumentTool.inputSchema.safeParse(fields);
+            if (!parsed.success || size > MANAGEMENT_BYTES) return invalid();
+            const result = await writeDocument(
+              env,
+              documents,
+              recovery,
+              parsed.data,
+              async () => parsed.data.version,
+              'rollback-document',
+              'mcp-http',
+            );
+            return rpcResult(message.id, {
+              structuredContent: result,
+              content: [{ type: 'text', text: describeDocumentReceipt(result) }],
+            });
+          }
+          const parsed = publishMarkdownInputSchema
+            .extend(documentWriteInput.shape)
+            .safeParse(fields);
+          if (!parsed.success) return invalid();
+          const result = await writeDocument(
+            env,
+            documents,
+            recovery,
+            parsed.data,
+            async () => {
+              const form = new FormData();
+              const entry = parsed.data.name ?? 'document.md';
+              form.set(
+                'document',
+                new File([parsed.data.markdown], entry, { type: 'text/markdown' }),
+              );
+              form.set('manifest', JSON.stringify({ version: 1, entry, assets: [] }));
+              return form;
+            },
+            'update-document',
+            'mcp-http',
+          );
+          return rpcResult(message.id, {
+            structuredContent: result,
+            content: [{ type: 'text', text: describeDocumentReceipt(result) }],
+          });
+        }
         const response = await handleOwnerCall(
           message.id,
           input,
@@ -415,6 +549,11 @@ export async function handleMcp(
         if (response) return response;
         return await handleToolCall(message.id, input, env, target, siteCall, tracking);
       } catch (error) {
+        if (error instanceof MissingDocument || error instanceof DocumentConflict)
+          return rpcResult(message.id, {
+            isError: true,
+            content: [{ type: 'text', text: 'Document unavailable or changed.' }],
+          });
         if (!(error instanceof PublishError)) throw error;
         return rpcResult(message.id, {
           isError: true,

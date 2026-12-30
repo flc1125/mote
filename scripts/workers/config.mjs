@@ -75,6 +75,18 @@ export function draftVars(storage, preview = false) {
 }
 
 export function recoveryVars(storage) {
+  const versions = storage.documentVersions ?? 'off';
+  assert(['off', 'read', 'write'].includes(versions), 'Unknown Markdown version mode');
+  assert(
+    versions === 'off' ||
+      (['read', 'write'].includes(storage.management) &&
+        ['read', 'write'].includes(storage.recovery)),
+    'Markdown versions require owner management and publication recovery',
+  );
+  assert(
+    versions !== 'write' || (storage.management === 'write' && storage.recovery === 'write'),
+    'Markdown writes require writable management and recovery',
+  );
   const { recovery = 'off' } = storage;
   assert(['off', 'read', 'write'].includes(recovery), 'Unknown publication recovery mode');
   if (recovery === 'off') return {};
@@ -82,7 +94,30 @@ export function recoveryVars(storage) {
     storage.api === 'managed' && storage.viewer === 'managed',
     'Publication recovery requires managed storage',
   );
-  return { MOTE_PUBLICATION_RECOVERY: recovery };
+  return {
+    MOTE_PUBLICATION_RECOVERY: recovery,
+    ...(versions === 'off' ? {} : { MOTE_DOCUMENT_VERSIONS: versions }),
+  };
+}
+
+export function shareVars(storage) {
+  const mode = storage.shareLinks ?? 'off';
+  assert(['off', 'read', 'write'].includes(mode), 'Unknown share link mode');
+  if (mode === 'off') return {};
+  assert(
+    storage.api === 'managed' &&
+      storage.viewer === 'managed' &&
+      ['read', 'write'].includes(storage.management),
+    'Share links require managed storage and owner management',
+  );
+  assert(
+    mode !== 'write' ||
+      (storage.accessWrites === true &&
+        storage.management === 'write' &&
+        storage.recovery === 'write'),
+    'Issuing links requires writable access, owner management and recovery',
+  );
+  return { MOTE_SHARE_LINKS: mode };
 }
 
 export function accessVars(storage) {
@@ -127,6 +162,7 @@ export function expectedConfig(component, environment, target = targetFor(enviro
     );
   }
   const access = accessVars(storage);
+  const shares = shareVars(storage);
   const recovery = recoveryVars(storage);
   const management = storage.management ?? 'off';
   assert(['off', 'read', 'write'].includes(management), 'Unknown owner management mode');
@@ -172,11 +208,21 @@ export function expectedConfig(component, environment, target = targetFor(enviro
         }
       : {}),
     ...(component === 'viewer'
-      ? { cache: { enabled: !useCatalog }, vars: { MOTE_STORAGE_MODE: mode } }
+      ? {
+          cache: { enabled: !useCatalog },
+          vars: {
+            MOTE_STORAGE_MODE: mode,
+            ...shares,
+            ...(shares.MOTE_SHARE_LINKS
+              ? { MOTE_SITE_DOMAIN: target.hostname, ...aliasVars(storage) }
+              : {}),
+          },
+        }
       : {
           ...(recovery.MOTE_PUBLICATION_RECOVERY ? { triggers: { crons: ['*/5 * * * *'] } } : {}),
           vars: {
             ...recovery,
+            ...shares,
             MOTE_STORAGE_MODE: mode,
             ...(storage.sites ? { MOTE_SITE_DOMAIN: target.hostname } : {}),
             ...aliasVars(storage),

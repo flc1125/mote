@@ -4,6 +4,8 @@ import {
   accessMode,
   deadline,
   ERROR_HTTP_STATUS,
+  documentCapabilitiesSchema,
+  DOCUMENT_VERSIONS_PATH,
   ErrorCode,
   OPERATION_HEADER,
   OPERATIONS_PATH,
@@ -12,6 +14,7 @@ import {
   operationPath,
   operationStatusSchema,
   receiptShape,
+  requestShareLinkCapabilities,
   type OperationAction,
   type OperationStatus,
   type OperationReceipt,
@@ -73,21 +76,24 @@ export function isPublicationError(code: string): code is ErrorCode {
 
 // Probing and querying are independent, small authenticated POST requests. A status
 // query never depends on the current ability to submit new writes.
-async function post(options: PublishClientOptions, operationId?: string) {
+async function post(options: PublishClientOptions, operationId?: string, versions = false) {
   const { apiUrl } = instance(options);
   const id = operationId ?? options.recovery?.operationId;
   if (id && apiUrl.includes(id)) throw invalidResult();
   const headers = options.headers ?? { Authorization: 'Bearer ' + (options.token ?? '') };
   try {
-    const response = await (options.fetchImpl ?? fetch)(apiUrl + OPERATIONS_PATH, {
-      method: 'POST',
-      redirect: 'error',
-      headers: { ...headers, 'Content-Type': 'application/json' },
-      body: JSON.stringify(
-        operationId ? { action: 'status', operationId } : { action: 'capabilities' },
-      ),
-      signal: AbortSignal.timeout(15000),
-    });
+    const response = await (options.fetchImpl ?? fetch)(
+      apiUrl + (versions ? DOCUMENT_VERSIONS_PATH : OPERATIONS_PATH),
+      {
+        method: 'POST',
+        redirect: 'error',
+        headers: { ...headers, 'Content-Type': 'application/json' },
+        body: JSON.stringify(
+          operationId ? { action: 'status', operationId } : { action: 'capabilities' },
+        ),
+        signal: AbortSignal.timeout(15000),
+      },
+    );
     if (response.status === 401 || response.status === 403)
       throw new OperationError(
         'OPERATION_UNAVAILABLE',
@@ -120,6 +126,8 @@ type Target = {
   revision?: number;
 };
 function target(input: Target, access: PublishClientOptions['access']) {
+  if (input.action === 'update-document' || input.action === 'rollback-document')
+    return targetDigest(input.id, input.revision! + 1, input.version);
   if (input.action === 'create-document' || input.action === 'create-site') {
     const mode = access ? accessMode(access) : 'link';
     const generated = access?.passwordMode === 'generate';
@@ -137,6 +145,15 @@ function target(input: Target, access: PublishClientOptions['access']) {
 }
 
 function matches(record: PendingRecord, receipt: OperationReceipt) {
+  if (record.action === 'update-document' || record.action === 'rollback-document')
+    return (
+      record.target ===
+      targetDigest(
+        receipt.id,
+        receipt.revision,
+        record.action === 'rollback-document' ? receipt.version : undefined,
+      )
+    );
   if (record.action === 'promote-draft')
     return (
       record.target ===
@@ -168,21 +185,39 @@ function matches(record: PendingRecord, receipt: OperationReceipt) {
 /** @internal Prepare after validation, immediately before the single authorized write. */
 export async function beginOperation(options: PublishClientOptions, input: Target) {
   const tracking = options.recovery;
+  if (options.access?.shareLink) {
+    if (
+      !tracking ||
+      options.authMode !== 'oauth' ||
+      !options.headers ||
+      (input.action !== 'create-document' && input.action !== 'create-site')
+    )
+      throw new CliError('One-click share links require a tracked creation with owner OAuth.');
+    const capability = await requestShareLinkCapabilities(options);
+    const kind = input.action === 'create-document' ? 'document' : 'site';
+    if (capability.mode !== 'write' || !capability.create.includes(kind))
+      throw new CliError(
+        'One-click share links are unavailable for this publication. No upload attempted.',
+      );
+  }
   if (!tracking) return;
   if (
     tracking.operationId !== undefined &&
     !operationIdSchema.safeParse(tracking.operationId).success
   )
     throw unavailable();
-  const probe = operationCapabilitiesSchema.safeParse(await post(options));
+  const versions = input.action === 'update-document' || input.action === 'rollback-document';
+  const probe = (versions ? documentCapabilitiesSchema : operationCapabilitiesSchema).safeParse(
+    await post(options, undefined, versions),
+  );
   if (!probe.success) throw unavailable();
-  if (probe.data.mode === 'off' && !tracking.operationId) {
+  if (probe.data.mode === 'off' && !tracking.operationId && !options.access?.shareLink) {
     tracking.warn?.(
       'This instance cannot recover publication results. The upload will be untracked.',
     );
     return;
   }
-  if (probe.data.mode !== 'write' || !probe.data.actions.includes(input.action))
+  if (probe.data.mode !== 'write' || !probe.data.actions.some((a) => a === input.action))
     throw unavailable();
   const scope = instance(options);
   const operationId = tracking.operationId ?? randomUUID();
@@ -279,7 +314,8 @@ export async function queryOperation(
   if (!operationIdSchema.safeParse(operationId).success) throw invalidResult();
   const scope = instance(options);
   const record = await pendingRecord(scope, operationId);
-  const parsed = operationStatusSchema.safeParse(await post(options, operationId));
+  const versions = record?.action === 'update-document' || record?.action === 'rollback-document';
+  const parsed = operationStatusSchema.safeParse(await post(options, operationId, versions));
   if (!parsed.success || parsed.data.operationId !== operationId) throw invalidResult();
   const result = parsed.data;
   verifyStatus(scope.apiUrl, result, record);

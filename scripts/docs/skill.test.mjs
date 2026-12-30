@@ -15,6 +15,7 @@ import { expect, it, vi } from 'vitest';
 import { run } from '../../apps/cli/src/run.ts';
 import { managementCall, managementTools } from '../../packages/protocol/src/management.ts';
 import { draftTools, draftCall, saveHtmlDraftTool } from '../../packages/protocol/src/drafts.ts';
+import { rollbackDocumentTool } from '../../packages/protocol/src/document-versions.ts';
 import {
   getPublicationOperationTool,
   newPublicationOperationIdTool,
@@ -88,6 +89,64 @@ it('maps the owner tools to their actual permissions and sends a revision for re
     subdomain: 'report',
     revision: 12,
   });
+});
+
+it('runs the Markdown association examples offline without creating or updating a document', async () => {
+  const commands = guideTokens('markdown')
+    .flatMap((token) => token.children ?? [])
+    .filter((token) => token.type === 'code_inline')
+    .map((token) => token.content);
+  const root = mkdtempSync(join(tmpdir(), 'mote-skill-doc-'));
+  const project = join(root, 'project');
+  const file = join(project, 'report.md');
+  const documentId = 'B'.repeat(16);
+  const fetchImpl = vi.fn();
+  async function example(action) {
+    const command = commands.find((text) => text.startsWith('mote doc ' + action));
+    expect(command, action).toBeDefined();
+    const args = command
+      .split(' ')
+      .slice(1)
+      .map((arg) => (arg === '"$DOC_ID"' ? documentId : arg === 'report.md' ? file : arg));
+    const stdout = vi.fn();
+    const stderr = vi.fn();
+    const code = await run(
+      [...args, '--project', project],
+      { stdout, stderr },
+      { env: { MOTE_API_URL: api }, configPath: join(root, 'config.json'), fetchImpl },
+    );
+    expect(code, command).toBe(0);
+    expect(stderr).not.toHaveBeenCalled();
+    return JSON.parse(stdout.mock.calls[0][0]);
+  }
+  try {
+    mkdirSync(project);
+    writeFileSync(file, '# Report');
+    expect(await example('link')).toMatchObject({ changed: true, documentId });
+    expect(await example('status')).toMatchObject({ status: 'linked', api, documentId });
+    expect(await example('list')).toMatchObject({ items: [{ file: 'report.md', documentId }] });
+    expect(await example('unlink')).toMatchObject({ changed: true, status: 'unlinked' });
+    expect((await example('list')).items).toEqual([]);
+    expect(fetchImpl).not.toHaveBeenCalled();
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+it('uses the reviewed revision and selected version in the Markdown rollback example', () => {
+  const call = guideTokens('markdown')
+    .filter((token) => token.type === 'fence' && token.info === 'json')
+    .map((token) => JSON.parse(token.content))
+    .find((params) => params.name === rollbackDocumentTool.name);
+  const documentId = 'B'.repeat(16);
+  const operationId = 'e22a7830-463b-4907-84a3-688966042044';
+  expect(call.arguments).toMatchObject({
+    documentId: '<documentId>',
+    operationId: '<operationId>',
+  });
+  expect(
+    rollbackDocumentTool.inputSchema.parse({ ...call.arguments, documentId, operationId }),
+  ).toEqual({ documentId, version: 2, revision: 9, operationId });
 });
 
 it('runs the four local Site examples without login, upload or an existing profile', async () => {

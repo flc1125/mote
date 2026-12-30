@@ -36,6 +36,7 @@ it('keeps production Admin on its exact hostname alongside the Site wildcard', (
   expect(site.vars).toEqual({
     MOTE_STORAGE_MODE: 'managed',
     MOTE_SITE_DOMAIN: 'mote.pub',
+    MOTE_SHARE_LINKS: 'write',
     MOTE_SITE_ALIASES: 'write',
     MOTE_SITE_DRAFTS: 'write',
     MOTE_SITE_DRAFTS_EPOCH: expect.stringMatching(/^\d{13}$/),
@@ -56,9 +57,11 @@ it('keeps production Admin on its exact hostname alongside the Site wildcard', (
   expect(admin.vars).toEqual({
     MOTE_STORAGE_MODE: 'managed',
     MOTE_SITE_DOMAIN: 'mote.pub',
+    MOTE_SHARE_LINKS: 'write',
     MOTE_SITE_ALIASES: 'write',
     MOTE_SITE_DRAFTS: 'write',
     MOTE_PUBLICATION_RECOVERY: 'write',
+    MOTE_DOCUMENT_VERSIONS: 'write',
     MOTE_ACCESS_WRITES: 'enabled',
     MOTE_ACCESS_HOSTNAME: 'admin.mote.pub',
     MOTE_ACCESS_ISSUER: targets.issuer,
@@ -83,6 +86,7 @@ it('can prepare a read-only production Admin before enabling Site', () => {
       aliases: 'off',
       accessWrites: false,
       drafts: 'off',
+      shareLinks: 'off',
     },
   );
   const vars = { ...admin.vars, MOTE_STORAGE_MODE: 'migrating' };
@@ -90,6 +94,8 @@ it('can prepare a read-only production Admin before enabling Site', () => {
   delete vars.MOTE_ACCESS_WRITES;
   delete vars.MOTE_SITE_DRAFTS;
   delete vars.MOTE_PUBLICATION_RECOVERY;
+  delete vars.MOTE_DOCUMENT_VERSIONS;
+  delete vars.MOTE_SHARE_LINKS;
   expect(fallback).toEqual({
     admin: { ...admin, vars },
     site: null,
@@ -111,7 +117,9 @@ it('keeps disabled production Workers out of the deployment plan', () => {
     drafts: 'off',
   };
   expect(() => publishingPlan('production', off, storage)).toThrow(/access requires managed Admin/);
-  expect(publishingPlan('production', off, { ...storage, accessWrites: false })).toEqual({
+  const noWrites = { ...storage, accessWrites: false, shareLinks: 'write' };
+  expect(() => publishingPlan('production', off, noWrites)).toThrow(/Issuing links requires/);
+  expect(publishingPlan('production', off, { ...noWrites, shareLinks: 'off' })).toEqual({
     admin: null,
     site: null,
   });
@@ -329,4 +337,66 @@ it('gates recovery and reconciliation together on the managed API and keeps read
       expectedConfig('viewer', 'access-test', { ...t, storage: { ...storage, recovery } }).vars,
     ).not.toHaveProperty('MOTE_PUBLICATION_RECOVERY');
   }
+});
+
+it('gates Markdown history and writes independently on API and Admin only', () => {
+  const target = targetFor('access-test');
+  for (const documentVersions of ['read', 'write']) {
+    const changes = { documentVersions, recovery: 'write', management: 'write' };
+    const { admin, site } = plan({}, changes);
+    const override = { ...target, storage: { ...storage, ...changes } };
+    expect(admin.vars.MOTE_DOCUMENT_VERSIONS).toBe(documentVersions);
+    expect(expectedConfig('api', 'access-test', override).vars.MOTE_DOCUMENT_VERSIONS).toBe(
+      documentVersions,
+    );
+    expect(site.vars).not.toHaveProperty('MOTE_DOCUMENT_VERSIONS');
+    expect(expectedConfig('viewer', 'access-test', override).vars).not.toHaveProperty(
+      'MOTE_DOCUMENT_VERSIONS',
+    );
+  }
+  expect(plan().admin.vars).not.toHaveProperty('MOTE_DOCUMENT_VERSIONS');
+  for (const disabled of [{ management: 'off' }, { recovery: 'off' }]) {
+    expect(() =>
+      plan({}, { documentVersions: 'read', management: 'read', recovery: 'read', ...disabled }),
+    ).toThrow('Markdown versions require owner management and publication recovery');
+  }
+  for (const mode of ['read', 'off']) {
+    const message =
+      mode === 'read'
+        ? 'Markdown writes require writable management and recovery'
+        : 'Markdown versions require owner management and publication recovery';
+    expect(() =>
+      plan({}, { documentVersions: 'write', recovery: mode, management: 'write' }),
+    ).toThrow(message);
+    expect(() =>
+      plan({}, { documentVersions: 'write', recovery: 'write', management: mode }),
+    ).toThrow(message);
+  }
+  expect(() => plan({}, { documentVersions: 'unknown' })).toThrow();
+});
+
+it('keeps share links off unless every reader and owner path is ready', () => {
+  const target = targetFor('production');
+  const vars = (role, updates) =>
+    expectedConfig(role, 'production', { ...target, storage: { ...target.storage, ...updates } })
+      .vars;
+  for (const role of ['api', 'viewer']) {
+    expect(vars(role, { shareLinks: 'off' })).not.toHaveProperty('MOTE_SHARE_LINKS');
+    expect(() => vars(role, { shareLinks: 'invalid' })).toThrow();
+    expect(() =>
+      vars(role, { shareLinks: 'write', recovery: 'read', documentVersions: 'read' }),
+    ).toThrow();
+    expect(() => vars(role, { shareLinks: 'write', accessWrites: false })).toThrow();
+    expect(vars(role, { shareLinks: 'write' }).MOTE_SHARE_LINKS).toBe('write');
+  }
+  expect(vars('viewer', { shareLinks: 'read' })).toMatchObject({
+    MOTE_SITE_DOMAIN: target.hostname,
+    MOTE_SHARE_LINKS: 'read',
+    MOTE_SITE_ALIASES: 'write',
+  });
+  const { admin, site } = publishingPlan('production', undefined, {
+    ...target.storage,
+    shareLinks: 'read',
+  });
+  for (const worker of [admin, site]) expect(worker.vars.MOTE_SHARE_LINKS).toBe('read');
 });

@@ -6,6 +6,59 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Added
+
+- Share a password-protected Site or Markdown document with a [one-click link](docs/cli.md#one-click-share-links). Readers open the current publication at its normal address. The password stays out of the URL.
+- Issue links during protected creation in the CLI or either MCP server. Use Admin, the CLI or MCP to create, rotate or revoke a link for an existing publication. Each link can expire before the publication. Revoking it preserves independent password sessions.
+- Self-hosted instances need [migration 0011 and a staged rollout](docs/deployment.md#one-click-links). The feature defaults to off.
+
+## [0.11.0] - 2026-12-29
+
+**Keep the Markdown URL you've already shared.** Mote 0.11.0 lets you replace a report and its images, review earlier versions and roll back at the original address. You can start with a new file or bring an existing Mote document under version management.
+
+### Publish once, update the same link
+
+For a new report, run `mote report.md --link` once. If the report is already online, get its document ID from Admin or the original receipt and run `mote doc link report.md "$DOC_ID"` instead. Linking an existing document uploads nothing.
+
+```sh
+# After editing report.md, check the target and review the current version.
+mote doc status report.md
+mote doc versions report.md
+mote report.md --update
+```
+
+The CLI remembers each file in `.mote/documents.json`. Multiple documents and a Site can share a project. Keep the file private and out of Git. Plain `mote report.md` still creates an independent URL, even for a linked file.
+
+### Restore the document and its images together
+
+- Each update replaces the complete Markdown and uploaded images. Readers can fetch only images in the current version. Passwords, reader sessions and expiration dates stay in effect.
+- Preview a version privately in Admin. After reviewing the history, run `mote doc rollback report.md --version 1` to restore version 1 at the same URL. Rollback leaves local files untouched and creates no extra version. Admin can also delete a non-current version.
+- Scripts must pass the reviewed `revision` with `--if-revision` and `--yes`. A conflict stops the write. If the response is lost, [look up the original operation](https://github.com/flc1125/mote/blob/v0.11.0/docs/cli.md#recover-a-publication) before taking further action.
+
+### Use Markdown versions with MCP and the Mote Skill
+
+Both MCP servers support [document history and rollback](https://github.com/flc1125/mote/blob/v0.11.0/docs/mcp.md#markdown-versions) on enabled instances. Call `list_document_versions` first. For an update, pass `documentId`, the reviewed `revision` and a fresh `operationId` to `publish_markdown` or the local `publish_markdown_file`. Use the file tool for local images. To restore a version, pass the same target fields, a new operation ID and the selected `version` to `rollback_document`.
+
+The [Mote Skill](https://github.com/flc1125/mote/blob/v0.11.0/docs/skill.md#update-a-markdown-document) distinguishes a new share from an update. It checks the linked file, access settings and revision, and stops if it cannot verify the target.
+
+### Upgrade
+
+```sh
+npm install -g mote-cli@0.11.0
+mote --version
+mote doc --help
+```
+
+Restart `mote mcp` and refresh the tool list. Remote MCP follows the API deployment. Update the Skill separately with `npx skills add flc1125/mote --skill mote` in your usual installation scope.
+
+Self-hosted instances need [D1 migration 0010 and compatible Workers](https://github.com/flc1125/mote/blob/v0.11.0/docs/deployment.md#markdown-versions) before enabling writes. Updates and rollbacks require owner OAuth, owner management and publication recovery. Existing documents need no re-upload.
+
+### Other fixes
+
+- The CLI and MCP check publication receipts more closely and retain pending records when a result cannot be verified.
+- Older Site links verified by path alone may appear as `unverified`. Check the original Site ID before linking the project again. Offline checks now ignore base URLs inside HTML templates.
+- The server can clean up interrupted, untracked Site uploads. Private drafts remain available when custom subdomains are disabled.
+
 ## [0.10.0] - 2026-12-27
 
 **Check a build locally, review a private draft and recover a lost publication result.** The CLI and MCP tools also let owners change sharing settings without uploading the content again.
@@ -331,7 +384,8 @@ Published manually to npm without a matching Git tag or GitHub Release; v0.1.1 i
 - **Docs** — architecture, publish protocol, security model, self-hosting guide, CLI and MCP references (English + 中文) ([initial commit](https://github.com/flc1125/mote/commit/214ded08ef6f19483e8cba460ba268e756fe49d5); no PR)
 - **Infrastructure** — Cloudflare Workers + R2 only; Workers Cache with per-version cache namespaces; runs on the free tier ([initial commit](https://github.com/flc1125/mote/commit/214ded08ef6f19483e8cba460ba268e756fe49d5); no PR)
 
-[Unreleased]: https://github.com/flc1125/mote/compare/v0.10.0...HEAD
+[Unreleased]: https://github.com/flc1125/mote/compare/v0.11.0...HEAD
+[0.11.0]: https://github.com/flc1125/mote/releases/tag/v0.11.0
 [0.10.0]: https://github.com/flc1125/mote/releases/tag/v0.10.0
 [0.9.1]: https://github.com/flc1125/mote/releases/tag/v0.9.1
 [0.9.0]: https://github.com/flc1125/mote/releases/tag/v0.9.0

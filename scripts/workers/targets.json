@@ -39,6 +39,8 @@
         "management": "write",
         "drafts": "write",
         "recovery": "write",
+        "documentVersions": "write",
+        "shareLinks": "write",
         "databaseName": "mote-catalog",
         "databaseId": "67357347-3c0b-4904-924d-ee16a5f91e11",
         "spaceId": "mote-production"

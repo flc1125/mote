@@ -59,11 +59,17 @@ describe('MCP server (protocol level)', () => {
       'check_site_files',
       'check_site_subdomain',
       'clear_publication_expiry',
+      'create_share_link',
       'discard_site_draft',
+      'get_document_link',
       'get_publication_operation',
       'get_publication_settings',
+      'get_share_link_status',
       'get_site_link',
+      'link_document',
       'link_site',
+      'list_document_links',
+      'list_document_versions',
       'list_pending_publication_operations',
       'list_site_drafts',
       'new_publication_operation_id',
@@ -81,11 +87,15 @@ describe('MCP server (protocol level)', () => {
       'remove_publication_password',
       'remove_site_subdomain',
       'revoke_publication_sessions',
+      'revoke_share_link',
+      'rollback_document',
+      'rotate_share_link',
       'save_html_draft',
       'save_site_draft',
       'set_publication_expiry',
       'set_publication_password',
       'set_site_subdomain',
+      'unlink_document',
       'unlink_site',
     ]);
   });
@@ -812,4 +822,315 @@ it('tracks a local draft save and promotion with distinct headers and the origin
     (await client.callTool({ name: 'list_pending_publication_operations', arguments: {} }))
       .structuredContent,
   ).toEqual({ operations: [] });
+});
+
+it('uses one Markdown history across local file MCP, remote text MCP and owner rollback', async () => {
+  const { openTestDatabase } = await import('../../../packages/storage/src/test-db.js');
+  const { createApiWorker } = await import('../../api/src/index.js');
+  const fixture = await openTestDatabase();
+  closers.push(fixture.close);
+  const root = await mkdtemp(join(tmpdir(), 'mote-version-mcp-'));
+  closers.push(() => rm(root, { recursive: true, force: true }));
+  const projectRoot = join(root, 'project');
+  await mkdir(projectRoot);
+  const file = 'guide.md',
+    path = join(projectRoot, file);
+  await writeFile(path, '# First');
+  const apiUrl = 'https://mote.example';
+  const worker = createApiWorker(async () => ({ kind: 'user', subject: 'owner' }));
+  const env = {
+    DOCUMENTS: fixture.bucket as unknown as R2Bucket,
+    CATALOG: fixture.db,
+    MOTE_AUTH_MODE: 'cloudflare-access',
+    MOTE_MANAGEMENT_MODE: 'write',
+    MOTE_MANAGEMENT_SUBJECT: 'owner',
+    MOTE_STORAGE_MODE: 'managed',
+    MOTE_DOCUMENT_VERSIONS: 'write',
+    MOTE_PUBLICATION_RECOVERY: 'write',
+    MOTE_PUBLISHERS: JSON.stringify({ spaceId: 'personal', actors: { 'user:owner': 'owner' } }),
+    VIEWER_BASE_URL: apiUrl,
+  };
+  const client = await connect({
+    ...realDeps,
+    projectConfigPath: join(root, 'private', 'config.json'),
+    resolveConfig: async () => ({ apiUrl, authMode: 'oauth' }),
+    prepareAuth: async () => ({ mode: 'oauth', headers: { Authorization: 'Bearer fake' } }),
+    fetchImpl: async (url, init) => worker.fetch(new Request(url, init), env),
+  });
+  const local = async (name: string, args: object) =>
+    (await client.callTool({ name, arguments: { ...args } })) as ToolResult;
+  const remote = async (name?: string, args?: object) => {
+    const request = new Request(apiUrl + '/api/mcp', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        jsonrpc: '2.0',
+        id: 1,
+        method: name ? 'tools/call' : 'tools/list',
+        params: name ? { name, arguments: args } : {},
+      }),
+    });
+    const res = await worker.fetch(request, env);
+    return (await res.json()) as {
+      result: ToolResult & {
+        tools: { name: string; inputSchema: { properties: Record<string, unknown> } }[];
+      };
+      error?: unknown;
+    };
+  };
+  const tools = (await remote()).result.tools;
+  expect(tools.map((t) => t.name)).toEqual(
+    expect.arrayContaining(['list_document_versions', 'rollback_document']),
+  );
+  expect(
+    tools.find((t) => t.name === 'publish_markdown')?.inputSchema.properties.documentId,
+  ).toBeTruthy();
+  expect(tools.map((t) => t.name)).not.toContain('link_document');
+  const create = await local('publish_markdown_file', { path });
+  const documentId = create.structuredContent!.id;
+  expect(
+    (await local('link_document', { projectRoot, file, documentId })).structuredContent,
+  ).toMatchObject({ status: 'linked' });
+  expect((await local('get_document_link', { projectRoot, file })).structuredContent).toMatchObject(
+    { documentId },
+  );
+  expect((await local('publish_markdown', { markdown: 'oops', documentId })).isError).toBe(true);
+  expect(
+    (await remote('publish_markdown', { markdown: 'oops', documentId, revision: 2 })).error,
+  ).toBeDefined();
+  const incomplete = { markdown: '![local][ref]\n\n[ref]: chart.png', documentId, revision: 2 };
+  expect(
+    (await local('publish_markdown', { ...incomplete, operationId: randomUUID() })).isError,
+  ).toBe(true);
+  expect(
+    (await remote('publish_markdown', { ...incomplete, operationId: randomUUID() })).result.isError,
+  ).toBe(true);
+  const text = await remote('publish_markdown', {
+    markdown: '# Next',
+    documentId,
+    revision: 2,
+    operationId: randomUUID(),
+  });
+  expect(text.result.structuredContent).toMatchObject({ id: documentId, version: 2, revision: 3 });
+  await writeFile(path, '# Third\n\n![image](img.png)');
+  await writeFile(
+    join(projectRoot, 'img.png'),
+    new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10, 1]),
+  );
+  const updated = await local('publish_markdown_file', {
+    path,
+    documentId,
+    revision: 3,
+    operationId: randomUUID(),
+  });
+  expect(updated.structuredContent).toMatchObject({ version: 3, revision: 4, assetCount: 1 });
+  expect(updated.content).toEqual([
+    expect.objectContaining({ text: expect.stringContaining('v2 → v3') }),
+  ]);
+  const list = await remote('list_document_versions', { documentId });
+  expect(list.result.structuredContent).toMatchObject({ currentVersion: 3, revision: 4 });
+  const rolled = await local('rollback_document', {
+    documentId,
+    revision: 4,
+    version: 1,
+    operationId: randomUUID(),
+  });
+  expect(rolled.structuredContent).toMatchObject({ version: 1, revision: 5 });
+  const again = await remote('rollback_document', {
+    documentId,
+    revision: 5,
+    version: 3,
+    operationId: randomUUID(),
+  });
+  expect(again.result.structuredContent).toMatchObject({ version: 3, revision: 6 });
+  expect((await local('list_document_versions', { documentId })).structuredContent).toMatchObject({
+    currentVersion: 3,
+    revision: 6,
+  });
+  expect(
+    (await local('unlink_document', { projectRoot, file, ifDocumentId: documentId }))
+      .structuredContent,
+  ).toMatchObject({ changed: true });
+  env.MOTE_DOCUMENT_VERSIONS = 'off';
+  expect(
+    (
+      await remote('publish_markdown', {
+        markdown: 'no fallback',
+        documentId,
+        revision: 6,
+        operationId: randomUUID(),
+      })
+    ).error,
+  ).toBeDefined();
+  expect(
+    await fixture.db.prepare("SELECT count(*) n FROM publications WHERE kind='document'").first(),
+  ).toEqual({ n: 1 });
+});
+
+it('uses tracked owner calls for every protected local input and keeps share credentials out of summaries', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'mote-mcp-share-'));
+  closers.push(() => rm(root, { recursive: true, force: true }));
+  const path = join(root, 'dist');
+  await mkdir(path);
+  await writeFile(join(path, 'index.html'), '<h1>Example</h1>');
+  await writeFile(join(root, 'report.md'), '# Report');
+  const apiUrl = 'https://mote.pub';
+  const generatedPassword = 'a'.repeat(32);
+  const shareUrl = apiUrl + '/s#' + 'b'.repeat(64);
+  const shareLinkExpiresAt = '2099-01-01T00:00:00.000Z';
+  const access = { passwordMode: 'generate', shareLink: true, shareLinkExpiresAt };
+  const siteId = 'c'.repeat(20);
+  const fetchImpl = vi.fn<typeof fetch>(async (url, init) => {
+    if (url === apiUrl + '/api/v1/management')
+      return Response.json({
+        mode: 'write',
+        create: ['document', 'site'],
+        actions: [
+          'share-link-status',
+          'create-share-link',
+          'rotate-share-link',
+          'revoke-share-link',
+        ],
+      });
+    if (url === apiUrl + '/api/v1/operations')
+      return Response.json({
+        mode: 'write',
+        actions: ['create-document', 'create-site'],
+        retentionDays: 30,
+      });
+    const target = String(url).endsWith('/sites')
+      ? { siteId, deploymentId: 'd'.repeat(20), version: 1, url: 'https://' + siteId + '.mote.pub' }
+      : { id: DOC_ID, url: DOC_URL };
+    return Response.json(
+      {
+        ...target,
+        shareUrl,
+        generatedPassword,
+        shareLinkExpiresAt,
+        access: { mode: 'password', expiresAt: null },
+        operationId: new Headers(init?.headers).get('Mote-Operation-Id'),
+      },
+      { status: 201 },
+    );
+  });
+  const client = await connect({
+    ...realDeps,
+    fetchImpl,
+    projectConfigPath: join(root, 'config.json'),
+    resolveConfig: async () => ({ apiUrl }),
+    prepareAuth: async () => ({ mode: 'oauth', headers: { Authorization: 'Bearer fake' } }),
+  });
+  const tools = (await client.listTools()).tools;
+  for (const [name, fields] of [
+    ['publish_markdown_with_access', { markdown: '# Report' }],
+    ['publish_markdown_file_with_access', { path: join(root, 'report.md') }],
+    ['publish_html_with_access', { html: '<h1>Example</h1>' }],
+    ['publish_html_file_with_access', { path: join(path, 'index.html') }],
+    ['publish_site_with_access', { path }],
+  ] as const) {
+    const tool = tools.find((t) => t.name === name)!;
+    expect(tool.outputSchema?.properties?.shareUrl).toBeDefined();
+    expect(tool.outputSchema?.properties?.shareLinkExpiresAt).toBeDefined();
+    const operationId = randomUUID();
+    const result = await client.callTool({ name, arguments: { ...fields, operationId, access } });
+    expect(result.structuredContent, JSON.stringify(result.content)).toMatchObject({
+      generatedPassword,
+      shareUrl,
+      shareLinkExpiresAt,
+      operationId,
+    });
+    expect(JSON.stringify(result.content)).not.toContain(shareUrl);
+    expect(JSON.stringify(result.content)).not.toContain(generatedPassword);
+    const body = fetchImpl.mock.lastCall![1]!.body as FormData;
+    expect(JSON.parse(String(body.get('manifest'))).access).toEqual(access);
+  }
+  const calls = fetchImpl.mock.calls.length;
+  for (const invalid of [
+    { ...access, passwordMode: 'pending' },
+    { ...access, passwordMode: 'provided', password: 'invalid' },
+    { ...access, shareLink: false },
+    { passwordMode: 'generate', shareLinkExpiresAt },
+    { ...access, shareLinkExpiresIn: '1h' },
+  ]) {
+    const result = await client.callTool({
+      name: 'publish_markdown_with_access',
+      arguments: { markdown: '# Example', access: invalid },
+    });
+    expect(result.isError).toBe(true);
+  }
+  expect(fetchImpl).toHaveBeenCalledTimes(calls);
+});
+
+it('requires consent and an exact revision to issue or rotate a share link, and keeps status read-only', async () => {
+  const apiUrl = 'https://mote.pub';
+  const shareUrl = apiUrl + '/s#' + 'e'.repeat(64);
+  const target = { kind: 'document', id: DOC_ID };
+  const none = {
+    ...target,
+    status: 'none',
+    revision: 4,
+    issuedAt: null,
+    followsPublication: true,
+    expiresAt: null,
+    actions: ['create-share-link'],
+  };
+  const active = {
+    ...none,
+    status: 'active',
+    revision: 5,
+    issuedAt: new Date().toISOString(),
+    changed: true,
+    shareUrl,
+    actions: ['rotate-share-link', 'revoke-share-link'],
+  };
+  const revoked = {
+    ...none,
+    status: 'revoked',
+    revision: 7,
+    issuedAt: active.issuedAt,
+    changed: true,
+  };
+  const fetchImpl = vi
+    .fn<typeof fetch>()
+    .mockResolvedValueOnce(Response.json(none))
+    .mockResolvedValueOnce(Response.json(active))
+    .mockResolvedValueOnce(Response.json({ ...active, revision: 6 }))
+    .mockResolvedValueOnce(Response.json(revoked))
+    .mockResolvedValueOnce(Response.json({ ...none, shareUrl }));
+  const client = await connect({
+    ...realDeps,
+    fetchImpl,
+    resolveConfig: async () => ({ apiUrl }),
+    prepareAuth: async () => ({ mode: 'oauth', headers: { Authorization: 'Bearer fake' } }),
+  });
+  const call = (name: string, fields = {}) =>
+    client.callTool({ name, arguments: { ...target, ...fields } });
+  for (const name of ['create_share_link', 'rotate_share_link']) {
+    expect((await call(name, { revision: 4 })).isError).toBe(true);
+    expect((await call(name, { allowShareLinkInChat: true })).isError).toBe(true);
+    expect(
+      (await call(name, { revision: 4, allowShareLinkInChat: true, password: 'private' })).isError,
+    ).toBe(true);
+  }
+  expect(fetchImpl).not.toHaveBeenCalled();
+  expect((await call('get_share_link_status')).structuredContent).toEqual(none);
+  for (const [name, revision] of [
+    ['create_share_link', 4],
+    ['rotate_share_link', 5],
+  ] as const) {
+    const result = await call(name, { revision, allowShareLinkInChat: true });
+    expect(result.structuredContent).toMatchObject({ shareUrl, revision: revision + 1 });
+    expect(JSON.stringify(result.content)).not.toContain(shareUrl);
+  }
+  expect((await call('revoke_share_link', { revision: 6 })).structuredContent).toEqual(revoked);
+  const invalid = await call('get_share_link_status');
+  expect(invalid.isError).toBe(true);
+  expect(JSON.stringify(invalid)).not.toContain(shareUrl);
+  expect(fetchImpl.mock.calls.map(([, init]) => JSON.parse(String(init?.body)))).toEqual([
+    { ...target, action: 'share-link-status' },
+    { ...target, action: 'create-share-link', revision: 4 },
+    { ...target, action: 'rotate-share-link', revision: 5 },
+    { ...target, action: 'revoke-share-link', revision: 6 },
+    { ...target, action: 'share-link-status' },
+  ]);
 });

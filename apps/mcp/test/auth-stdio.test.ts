@@ -152,11 +152,17 @@ async function connect(extra: Record<string, string> = {}) {
     'check_site_files',
     'check_site_subdomain',
     'clear_publication_expiry',
+    'create_share_link',
     'discard_site_draft',
+    'get_document_link',
     'get_publication_operation',
     'get_publication_settings',
+    'get_share_link_status',
     'get_site_link',
+    'link_document',
     'link_site',
+    'list_document_links',
+    'list_document_versions',
     'list_pending_publication_operations',
     'list_site_drafts',
     'new_publication_operation_id',
@@ -174,11 +180,15 @@ async function connect(extra: Record<string, string> = {}) {
     'remove_publication_password',
     'remove_site_subdomain',
     'revoke_publication_sessions',
+    'revoke_share_link',
+    'rollback_document',
+    'rotate_share_link',
     'save_html_draft',
     'save_site_draft',
     'set_publication_expiry',
     'set_publication_password',
     'set_site_subdomain',
+    'unlink_document',
     'unlink_site',
   ]);
   return { client, env };
@@ -357,6 +367,22 @@ it('rejects misplaced Site options before publication', async () => {
     _meta: { operationId: misplacedOperation.operationId },
   };
   await expect(client.callTool(misplacedMeta)).rejects.toThrow('operationId belongs in arguments');
+  for (const fields of [{ shareLink: true }, { _meta: { access: { shareLink: true } } }]) {
+    await expect(
+      client.callTool({
+        name: 'publish_markdown',
+        arguments: { markdown: '# example' },
+        ...fields,
+      }),
+    ).rejects.toThrow('arguments.access');
+  }
+  await expect(
+    client.callTool({
+      name: 'publish_markdown',
+      arguments: { markdown: 'update' },
+      _meta: { target: { documentId: 'A'.repeat(16), revision: 2 } },
+    }),
+  ).rejects.toThrow('Management fields belong in arguments');
   const misplaced = { name: 'publish_html', arguments: { html: 'update' }, siteId: 'a'.repeat(20) };
   await expect(client.callTool(misplaced)).rejects.toThrow('siteId belongs in arguments');
   const alias = { name: 'publish_html', arguments: { html: 'create' }, subdomain: 'weekly' };

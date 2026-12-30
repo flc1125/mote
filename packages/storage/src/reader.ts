@@ -1,4 +1,11 @@
-import { isSiteDomain } from '@mote/core';
+import {
+  consumeShareHandoff,
+  hasShareGrant,
+  redeemShare,
+  startShareHandoff,
+} from './share-reader.js';
+import { type AliasPolicy, isSiteDomain } from '@mote/core';
+import { SHARE_ENTRY_SCRIPT, SITE_HANDOFF_SCRIPT } from './reader-scripts.js';
 import { DAY, digest, randomToken, verifyPassword, type ReaderPolicy } from './access.js';
 import type { CatalogDatabase } from './catalog.js';
 
@@ -82,6 +89,7 @@ export async function checkReader(
   policy: ReaderPolicy | undefined,
   domain: string,
   page: boolean,
+  shares = false,
 ) {
   if (!policy) return null;
   const url = new URL(request.url);
@@ -94,6 +102,8 @@ export async function checkReader(
   if (url.protocol !== 'https:' || url.port || !isSiteDomain(domain)) return deny();
   const token = browser(request);
   if (token && (await grant(db, policy, token, url.hostname))) return null;
+  if (token && shares && (await hasShareGrant(db, policy.id, token, domain, url.hostname)))
+    return null;
   const dest = request.headers.get('Sec-Fetch-Dest');
   if (
     !page ||
@@ -157,9 +167,28 @@ export async function readOriginForm(request: Request, origin: string) {
   return new URLSearchParams(new TextDecoder().decode(bytes.subarray(0, n)));
 }
 
-// A no-referrer form sends Origin: null in Chrome. Send only the origin on
-// these two POSTs so we can require an exact match without disclosing paths.
-const formHeaders = { ...headers, 'Referrer-Policy': 'strict-origin' };
+// Chrome sends Origin: null with no-referrer. Keep the origin for POST checks.
+// These forms carry credentials. Ask the edge to leave their HTML untouched.
+const formHeaders = {
+  ...headers,
+  'Cache-Control': 'no-store, no-transform',
+  'Content-Type': 'text/html; charset=utf-8',
+  'Referrer-Policy': 'strict-origin',
+};
+
+// Edge-injected scripts can inherit CSP nonces. Authorize only the exact
+// inline script for this page, even if an intermediary rewrites the HTML.
+async function scriptedFormHeaders(
+  script: typeof SHARE_ENTRY_SCRIPT | typeof SITE_HANDOFF_SCRIPT,
+  formAction: string,
+) {
+  const bytes = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(script));
+  const hash = btoa(String.fromCharCode(...new Uint8Array(bytes)));
+  return {
+    ...formHeaders,
+    'Content-Security-Policy': `default-src 'none'; script-src 'sha256-${hash}'; form-action ${formAction}; base-uri 'none'; frame-ancestors 'none'`,
+  };
+}
 
 function passwordPage(csrf: string, error = false) {
   const nonce = randomToken(16);
@@ -171,7 +200,6 @@ function passwordPage(csrf: string, error = false) {
       status: error ? 403 : 200,
       headers: {
         ...formHeaders,
-        'Content-Type': 'text/html; charset=utf-8',
         'Content-Security-Policy': `default-src 'none'; style-src 'nonce-${nonce}'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'`,
       },
     },
@@ -216,7 +244,7 @@ function issue(
 }
 
 export const EXCHANGE = '/_mote/reader';
-export async function unlock(db: CatalogDatabase, request: Request) {
+export async function unlock(db: CatalogDatabase, request: Request, shares = false) {
   const url = new URL(request.url);
   const handle = url.searchParams.get('r');
   if (
@@ -262,6 +290,20 @@ export async function unlock(db: CatalogDatabase, request: Request) {
     const now = Date.now();
     auth = { verified_at: now, deadline: Math.min(now + DAY, c.expires_at ?? Infinity) };
   }
+  if (!auth && site && shares) {
+    const handoff = 'share-' + randomToken();
+    if (
+      await startShareHandoff(
+        db,
+        c.handle,
+        key,
+        url.hostname,
+        target.hostname,
+        await digest(handoff),
+      )
+    )
+      return handoffPage(target, handoff, token);
+  }
   if (!auth) return remember(passwordPage(csrf), token);
   const ticket = randomToken();
   const ticketHash = await digest(ticket);
@@ -276,29 +318,40 @@ export async function unlock(db: CatalogDatabase, request: Request) {
   ]);
   if (!claimed?.meta.changes || !issued?.meta.changes) return deny();
   if (!site) return remember(redirect(target.href), token);
-  const nonce = randomToken(16);
+  return handoffPage(target, ticket, token);
+}
+async function handoffPage(target: URL, ticket: string, token: string) {
   return remember(
     new Response(
       `<!doctype html><html lang="zh-CN"><meta charset="utf-8"><title>Mote</title>
     <form method="post" action="${target.origin + EXCHANGE}"><input type="hidden" name="ticket" value="${ticket}"><noscript><button>继续访问</button></noscript></form>
-    <script nonce="${nonce}">document.forms[0].submit()</script></html>`,
-      {
-        headers: {
-          ...formHeaders,
-          'Content-Type': 'text/html; charset=utf-8',
-          'Content-Security-Policy': `default-src 'none'; script-src 'nonce-${nonce}'; form-action ${target.origin}; base-uri 'none'; frame-ancestors 'none'`,
-        },
-      },
+    <script>${SITE_HANDOFF_SCRIPT}</script></html>`,
+      { headers: await scriptedFormHeaders(SITE_HANDOFF_SCRIPT, target.origin) },
     ),
     token,
   );
 }
-export async function exchange(db: CatalogDatabase, request: Request, domain: string) {
+export async function exchange(
+  db: CatalogDatabase,
+  request: Request,
+  domain: string,
+  shares = false,
+) {
   const here = new URL(request.url);
   const token = browser(request);
   if (!token || here.protocol !== 'https:' || here.port || !here.hostname.endsWith('.' + domain))
     return deny();
   const ticket = (await readOriginForm(request, 'https://' + domain))?.get('ticket');
+  if (shares && ticket && /^share-[0-9a-f]{64}$/.test(ticket)) {
+    const dest = await consumeShareHandoff(
+      db,
+      domain,
+      here.hostname,
+      await digest(token),
+      await digest(ticket),
+    );
+    return dest ? remember(redirect(dest), token) : deny();
+  }
   if (!ticket || !/^[0-9a-f]{64}$/.test(ticket)) return deny();
   const hash = await digest(ticket);
   const key = await digest(token);
@@ -314,4 +367,87 @@ export async function exchange(db: CatalogDatabase, request: Request, domain: st
   return issued?.meta.changes && consumed?.meta.changes
     ? remember(redirect(c.destination), token)
     : deny();
+}
+
+function shareFailure() {
+  return new Response('链接无效或已过期，请联系分享者。', {
+    status: 404,
+    headers: {
+      ...headers,
+      'Content-Type': 'text/plain; charset=utf-8',
+      'Content-Security-Policy': "default-src 'none'; frame-ancestors 'none'",
+    },
+  });
+}
+
+// Only this trusted page sees the fragment. Clear it before submitting or
+// navigating: a fragment left on a redirect could reach user-authored JS.
+export async function shareEntry(
+  db: CatalogDatabase,
+  request: Request,
+  domain: string,
+  aliases: AliasPolicy,
+) {
+  const url = new URL(request.url);
+  if (
+    !isSiteDomain(domain) ||
+    url.href !== 'https://' + domain + '/s' ||
+    !['GET', 'POST'].includes(request.method)
+  )
+    return deny();
+  const ip = request.headers.get('CF-Connecting-IP') ?? 'local';
+  if (!(await limit(db, 'share/' + ip, 60))) return deny(429);
+  const token = browser(request);
+  if (request.method === 'GET') {
+    const session = token ?? randomToken();
+    const start = Date.now();
+    const csrf = start + '.' + (await digest(session + '/share/' + start));
+    return remember(
+      new Response(
+        `<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+ <title>一键访问 · Mote</title>
+ <form method="post" action="/s"><input type="hidden" name="csrf" value="${csrf}"><input type="hidden" name="secret"></form>
+ <noscript>请启用 JavaScript，或使用原地址和密码访问。</noscript>
+ <script>${SHARE_ENTRY_SCRIPT}</script></html>`,
+        { headers: await scriptedFormHeaders(SHARE_ENTRY_SCRIPT, `'self' https://*.${domain}`) },
+      ),
+      session,
+    );
+  }
+  const fields = await readOriginForm(request, url.origin);
+  const secret = fields?.get('secret');
+  const csrf = fields?.get('csrf');
+  if (
+    !token ||
+    !fields ||
+    fields.size !== 2 ||
+    !secret ||
+    !/^[0-9a-f]{64}$/.test(secret) ||
+    !csrf ||
+    !/^\d{13}\.[a-f0-9]{64}$/.test(csrf)
+  )
+    return shareFailure();
+  const start = Number(csrf.split('.')[0]);
+  if (
+    start > Date.now() ||
+    Date.now() - start > 300000 ||
+    csrf !== start + '.' + (await digest(token + '/share/' + start))
+  )
+    return shareFailure();
+  if (!(await limit(db, 'share-all', 240))) return deny(429);
+  await prune(db);
+  await db.batch(
+    [
+      ['share_reader_sessions', 'deadline'],
+      ['share_reader_tickets', 'expires'],
+    ].map(([table, col]) =>
+      db
+        .prepare(
+          `DELETE FROM ${table} WHERE rowid IN (SELECT rowid FROM ${table} WHERE ${col}<=? LIMIT 64)`,
+        )
+        .bind(Date.now()),
+    ),
+  );
+  const destination = await redeemShare(db, domain, aliases, secret, await digest(token));
+  return destination ? remember(redirect(destination), token) : shareFailure();
 }

@@ -6,7 +6,12 @@ import type {
   OperationStatus,
 } from '@mote/protocol';
 import { previewUrl } from './draft-save.js';
-import { limitQueries, matchingAudit, operationKeys, type RecoveryScope } from './recovery.js';
+import {
+  limitAndCheckDocumentTable,
+  matchingAudit,
+  operationKeys,
+  type RecoveryScope,
+} from './recovery.js';
 
 type Access = NonNullable<OperationReceipt['access']>;
 interface RequestRow {
@@ -43,7 +48,7 @@ export async function operationStatus(
 ): Promise<OperationStatus> {
   const { db, domain, spaceId, aliases } = scope;
   const { owner, space, key } = await operationKeys(scope, operationId);
-  await limitQueries(db, owner, space);
+  const documents = await limitAndCheckDocumentTable(db, owner, space);
   // Read the receipt, pointer, draft and access in a single consistent view.
   // Scope and retention also apply to the pending and unavailable branches.
   const row = await db
@@ -52,20 +57,32 @@ export async function operationStatus(
     r.version,r.base_version,r.access_mode,r.expires_at,r.generated,
     p.public_id,p.state,p.access_mode mode,p.expires_at expires,
     EXISTS(SELECT 1 FROM publication_passwords c WHERE c.publication_id=p.id) hasPassword,
-    s.hostname,d.deployment_id deploymentId,d.state deploymentState,a.hostname alias,live.version liveVersion,f.ref
+    s.hostname,d.deployment_id deploymentId,
+    ${documents ? "CASE WHEN p.kind='document' AND p.document_max IS NOT NULL THEN COALESCE(v.state,'deleted') ELSE d.state END" : 'd.state'} deploymentState,
+    a.hostname alias,${documents ? 'COALESCE(p.document_version,live.version)' : 'live.version'} liveVersion,f.ref
     FROM publication_requests r
     LEFT JOIN operations o ON ${matchingAudit} AND o.result='committed'
-    LEFT JOIN publications p ON p.id=o.publication_id AND p.space_id=? AND p.layout='managed'
+    LEFT JOIN publications p ON p.id=o.publication_id AND p.space_id=? AND (p.layout='managed' OR (p.kind='document' AND r.action IN ('update-document','rollback-document')))
+    ${documents ? "LEFT JOIN document_versions v ON v.publication_id=p.id AND v.version=CASE WHEN r.action='create-document' THEN 1 ELSE r.version END" : ''}
     LEFT JOIN sites s ON s.kind=p.kind AND s.site_id=p.public_id
     LEFT JOIN deployments d ON d.site_id=s.site_id AND d.deployment_id=o.next_version AND d.version=r.version
     LEFT JOIN deployments live ON live.site_id=s.site_id AND live.deployment_id=s.current_deployment AND live.state='committed'
     LEFT JOIN site_drafts f ON f.site_id=d.site_id AND f.deployment_id=d.deployment_id
     LEFT JOIN site_aliases a ON a.site_id=s.site_id AND a.state='bound'
     WHERE r.digest=? AND r.subject_digest=? AND r.space_digest=?
+    AND (? OR r.action NOT IN ('update-document','rollback-document'))
     AND (r.status='pending' OR r.retain_until>?)
     AND (? OR r.action NOT IN ('save-draft','promote-draft'))`,
     )
-    .bind(spaceId, key, owner, space, Date.now(), Number(scope.canManageDrafts))
+    .bind(
+      spaceId,
+      key,
+      owner,
+      space,
+      Number(!!scope.canManageDocuments),
+      Date.now(),
+      Number(scope.canManageDrafts),
+    )
     .first<RequestRow>();
   const unknown = { operationId, status: 'unknown' } as const;
   if (!row) return unknown;
@@ -88,7 +105,7 @@ export async function operationStatus(
   const current: OperationCurrent = {};
   const canReadSettings = scope.canReadSettings ?? scope.canManageDrafts;
   if (
-    action === 'create-document' ? canReadSettings : (scope.canReadSiteSettings ?? canReadSettings)
+    action.endsWith('-document') ? canReadSettings : (scope.canReadSiteSettings ?? canReadSettings)
   ) {
     current.state = state;
     current.expired = expired;
@@ -97,8 +114,20 @@ export async function operationStatus(
   const receipt: OperationReceipt = {};
   if (row.access_mode) receipt.access = access(row.access_mode, row.expires_at);
   if (row.generated) receipt.generatedPasswordLost = true;
-  if (action === 'create-document') {
+  if (
+    action === 'create-document' ||
+    action === 'update-document' ||
+    action === 'rollback-document'
+  ) {
     if (!isDocumentId(id)) return unknown;
+    if (action !== 'create-document') {
+      if (!liveVersion || deploymentState !== 'committed') return unknown;
+      receipt.version = version;
+      receipt.previousVersion = row.base_version;
+      receipt.revision = row.expected_revision + 1;
+      current.liveVersion = liveVersion;
+      current.isCurrent = version === liveVersion;
+    }
     receipt.id = id;
     receipt.url = 'https://' + domain + '/' + id;
   } else {

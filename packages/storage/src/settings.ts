@@ -14,6 +14,7 @@ import type { CatalogDatabase } from './catalog.js';
 import type { Target } from './management.js';
 
 export interface ManagementScope {
+  shareLinks?: 'read' | 'write' | undefined;
   db: CatalogDatabase;
   spaceId: string;
   actorId: string;
