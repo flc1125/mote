@@ -6,7 +6,7 @@ import { join } from 'node:path';
 
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
-import { Miniflare } from 'miniflare';
+import { convertV4MiniflareOptions, Miniflare } from 'miniflare';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
 import { run, type SitePublishResult } from '@mote/cli';
@@ -49,12 +49,14 @@ beforeAll(async () => {
   workDir = await mkdtemp(join(tmpdir(), 'mote-mcp-e2e-'));
 
   // Real R2 implementation shared by both workers.
-  mf = new Miniflare({
-    modules: true,
-    script: 'export default {}',
-    r2Buckets: ['DOCUMENTS'],
-    d1Databases: ['CATALOG'],
-  });
+  mf = new Miniflare(
+    convertV4MiniflareOptions({
+      modules: true,
+      script: 'export default {}',
+      r2Buckets: ['DOCUMENTS'],
+      d1Databases: ['CATALOG'],
+    }),
+  );
   bucket = (await mf.getR2Bucket('DOCUMENTS')) as unknown as R2Bucket;
 
   db = (await mf.getD1Database('CATALOG')) as unknown as typeof db;
