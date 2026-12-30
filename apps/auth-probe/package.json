@@ -12,7 +12,7 @@
   "dependencies": {
     "@mote/api": "workspace:*",
     "@mote/viewer": "workspace:*",
-    "jose": "6.3.0"
+    "jose": "6.3.1"
   },
   "devDependencies": {
     "@cloudflare/vitest-plugin": "^1.10.3",
