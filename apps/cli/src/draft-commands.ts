@@ -34,10 +34,10 @@ interface Options {
   verbose?: boolean;
 }
 
-// Locate the command before the strict parse. Only these two subcommands
+// Locate the command before the strict parse. Only version selectors
 // consume a value after --version. The short -v always prints the CLI version.
 export function selectsDraftVersion(argv: string[], options: ParseArgsOptionsConfig) {
-  if (!argv.includes('site') || argv.includes('-v')) return false;
+  if ((!argv.includes('site') && !argv.includes('doc')) || argv.includes('-v')) return false;
   const {
     positionals: [group, action],
   } = parseArgs({
@@ -46,7 +46,10 @@ export function selectsDraftVersion(argv: string[], options: ParseArgsOptionsCon
     allowPositionals: true,
     options: { ...options, version: { type: 'string' } },
   });
-  return group === 'site' && (action === 'promote' || action === 'discard');
+  return (
+    (group === 'site' && (action === 'promote' || action === 'discard')) ||
+    (group === 'doc' && action === 'rollback')
+  );
 }
 
 function invalid(): never {

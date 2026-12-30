@@ -101,11 +101,15 @@ it('keeps the historical version separate and rejects secrets or impossible resu
     action: 'create-document',
     receipt: {
       id: 'a'.repeat(16),
+      url: 'https://mote.example/' + 'a'.repeat(16),
       access: { mode: 'password', expiresAt: null },
       generatedPasswordLost: true,
     },
   });
   expect(operationSummary(creation)).toMatch(/password.*reset/i);
+  expect(
+    operationStatusSchema.safeParse({ ...creation, receipt: { id: 'a'.repeat(16) } }).success,
+  ).toBe(false);
 });
 
 it('exposes tracking on opted-in tools only and keeps both transport schemas strict', () => {

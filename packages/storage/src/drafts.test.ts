@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, expect, it } from 'vitest';
+import { afterAll, beforeAll, expect, it, vi } from 'vitest';
 import { sha256Hex } from '@mote/core';
 import type { DraftSaved } from '@mote/protocol';
 import { openTestDatabase } from './test-db.js';
@@ -16,6 +16,7 @@ import { managePublication } from './settings.js';
 import { readFileSync } from 'node:fs';
 import { testSchema } from '../test-schema.js';
 import { resumeSiteCleanup } from './site-cleanup.js';
+import { maintainOperations } from './recovery-maintenance.js';
 import {
   prepareDraft,
   saveDraft,
@@ -298,6 +299,165 @@ it('holds whole-site cleanup until an in-flight draft loses its revision', async
     0,
   );
 });
+
+function interceptUpload(put: DraftScope['bucket']['put']): DraftScope['bucket'] {
+  const { bucket } = fixture;
+  return {
+    get: bucket.get.bind(bucket),
+    list: bucket.list.bind(bucket),
+    delete: bucket.delete.bind(bucket),
+    put,
+  };
+}
+
+async function upload(action: string, siteId: string, writer: DraftScope) {
+  const target = await prepareDraft(scope, siteId);
+  const content = await files();
+  return action === 'deploy'
+    ? updateSite(writer.db, writer.bucket, target, crypto.randomUUID(), content)
+    : saveDraft(writer, target, content);
+}
+
+it.each(['deploy', 'save-draft'])(
+  'drains an interrupted untracked %s and lets whole-site deletion finish',
+  async (action) => {
+    const { db, bucket } = fixture;
+    const { siteId, deploymentId } = await create();
+    const target = await prepareDraft(scope, siteId);
+    const live = deploymentRoot(siteId, deploymentId) + 'manifest.json';
+    let abandoned = '';
+    // The first object reaches R2, then the Worker loses access to D1
+    // before it can close the reservation, including in its catch block.
+    const interrupted: DraftScope = {
+      ...scope,
+      db: {
+        prepare(sql) {
+          if (abandoned) throw new Error('interrupted');
+          return db.prepare(sql);
+        },
+        batch: db.batch.bind(db),
+      },
+      bucket: interceptUpload(async (...args) => {
+        await bucket.put(...args);
+        abandoned = args[0];
+        throw new Error('interrupted');
+      }),
+    };
+    await expect(upload(action, siteId, interrupted)).rejects.toThrow('interrupted');
+    expect(await bucket.get(abandoned)).not.toBeNull();
+    const job = await changeAccess(
+      db,
+      { kind: 'site', id: siteId, domain, ...actor, revision: target.revision },
+      'delete',
+    );
+    const resume = () =>
+      resumeSiteCleanup(db, bucket, job!.jobId!, { ...scope, siteId, revision: job!.revision });
+    expect(await resolveSiteDeployment(db, domain, siteId, false)).toBeNull();
+    expect(await resume()).toEqual({ pending: true });
+    const now = Date.now();
+    const clock = vi.spyOn(Date, 'now');
+    const maintain = async (minutes: number) => {
+      clock.mockReturnValue(now + minutes * 60_000);
+      await maintainOperations(db, bucket);
+    };
+    try {
+      await maintain(14);
+      await maintain(16);
+      await maintain(30);
+      expect(await bucket.get(abandoned)).not.toBeNull();
+      expect(await resume()).toEqual({ pending: true });
+      await maintain(31);
+      expect(await bucket.get(abandoned)).toBeNull();
+      expect(await bucket.get(live)).not.toBeNull();
+      expect(await resume()).toEqual({ pending: true });
+      await bucket.put(abandoned, 'late put');
+      await maintain(46);
+      expect(await bucket.get(abandoned)).toBeNull();
+      expect(await resume()).toEqual({ pending: true });
+      await maintain(61);
+      expect(await resume()).toEqual({ pending: false });
+      expect(await resume()).toEqual({ pending: false });
+      expect((await bucket.list({ prefix: 'sites/' + siteId + '/', limit: 1 })).objects).toEqual(
+        [],
+      );
+    } finally {
+      clock.mockRestore();
+    }
+  },
+);
+
+it.each(['deploy', 'save-draft'])(
+  'stops an untracked %s before the next put once the writer expires',
+  async (action) => {
+    const { siteId } = await create();
+    const clock = vi.spyOn(Date, 'now');
+    const puts: string[] = [];
+    const bucket = interceptUpload(async (...args) => {
+      puts.push(args[0]);
+      const result = await fixture.bucket.put(...args);
+      clock.mockReturnValue(Date.now() + 15 * 60_000);
+      return result;
+    });
+    try {
+      await expect(upload(action, siteId, { ...scope, bucket })).rejects.toThrow('lease expired');
+      expect(puts).toEqual([expect.stringContaining('/files/index.html')]);
+      for (const minutes of [16, 15, 15]) {
+        clock.mockReturnValue(Date.now() + minutes * 60_000);
+        await maintainOperations(fixture.db, fixture.bucket);
+      }
+      expect(await fixture.bucket.get(puts[0]!)).toBeNull();
+    } finally {
+      clock.mockRestore();
+    }
+  },
+);
+
+it.each(['deploy', 'save-draft'])(
+  'fences an untracked %s at commit even if the Worker clock still permits it',
+  async (action) => {
+    const { db, bucket } = fixture;
+    const live = await create();
+    const { siteId } = live;
+    const draft = await save(siteId);
+    let abandoned = '';
+    const delayed = interceptUpload(async (...args) => {
+      const result = await bucket.put(...args);
+      if (args[0].endsWith('/manifest.json')) {
+        abandoned = args[0];
+        await db
+          .prepare(
+            `UPDATE operations SET created_at='2000-01-01T00:00:00.000Z'
+           WHERE publication_id=(SELECT id FROM publications WHERE public_id=?)
+           AND action=? AND result='pending'`,
+          )
+          .bind(siteId, action)
+          .run();
+      }
+      return result;
+    });
+    await expect(upload(action, siteId, { ...scope, bucket: delayed })).rejects.toThrow();
+    expect(abandoned).not.toBe('');
+    expect(await list(siteId)).toMatchObject({
+      liveVersion: 1,
+      revision: draft.revision,
+      items: [{ deploymentId: draft.deploymentId }],
+    });
+    const clock = vi.spyOn(Date, 'now');
+    try {
+      await maintainOperations(db, bucket);
+      clock.mockReturnValue(Date.now() + 15 * 60_000);
+      await maintainOperations(db, bucket);
+      expect(await bucket.get(abandoned)).toBeNull();
+      for (const version of [live, draft]) {
+        expect(
+          await bucket.get(deploymentRoot(siteId, version.deploymentId) + 'manifest.json'),
+        ).not.toBeNull();
+      }
+    } finally {
+      clock.mockRestore();
+    }
+  },
+);
 
 it.each(['lost reservation', 'schema unavailable'])(
   'releases writers before deletion after %s',

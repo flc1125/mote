@@ -39,7 +39,7 @@ API 和 Viewer 共用根域。`/api/*` 交给 API，Markdown 发布使用 `POST 
 
 Markdown 与[静态站点](#静态站点)的发布方式决定了同一链接下的内容能否更新。
 
-- 每次 Markdown 发布都会创建新文档和新链接。R2 保留原文、上传的图片和清单，Viewer 按需渲染 HTML。渲染器或主题更新可能改变外观，远程图片依赖外部站点。
+- 普通 Markdown 发布创建新文档和新链接。启用文档版本管理后，本人可显式更新原链接。R2 保留原文、上传的图片和清单，Viewer 按需渲染 HTML。渲染器或主题更新可能改变外观，远程图片依赖外部站点。
 - 同址更新 Site 时，API 保存新快照并切换正式版本指针。站点地址和已有访问限制沿用原值。保存草稿只供本人预览，上线前不改变正式版本。
 - 纯 R2 模式可以在 Viewer 执行前使用缓存。托管模式下页面访问依赖 D1 和 R2。参见[边缘缓存](#边缘缓存)。
 
@@ -58,7 +58,9 @@ Markdown 与[静态站点](#静态站点)的发布方式决定了同一链接下
 
 [自定义子域名](zh-CN/deployment.md#自定义子域名)由实例选择开启。`sites.hostname` 和 R2 前缀继续使用随机 ID。D1 的 `site_aliases` 按完整主机名摘要唯一，每站至多一个 `bound` 名称。新建与首版一同提交。改名或解绑时，曾用名以 `reserved` 状态留给本站。永久删除时清除站点关联和明文，只保留 `retired` 占用记录。别名变更推进修订号和站点变更序号，不创建部署。
 
-`apps/site` 与 `apps/admin` 默认使用本地模拟配置。[上线配置](zh-CN/deployment.md#托管模式上线检查)按环境生成，后台的精确主机、Origin、检索链接和版本操作均与该环境的根域绑定。启用 Site 时，API 与 Viewer 均须处于 `managed` 模式。API 和 Site 共用 D1 `CATALOG`、私有 R2 `DOCUMENTS` 和 `MOTE_SITE_DOMAIN`。API 要求 `VIEWER_BASE_URL` 等于该域的 HTTPS 源。生产和测试后台均仅允许本人登录，并已开启 Markdown 管理写入。生产环境已启用 Site 发布和版本管理，测试环境的 Site 发布入口保持关闭。
+`apps/site` 与 `apps/admin` 默认使用本地模拟配置。[上线配置](zh-CN/deployment.md#托管模式上线检查)按环境生成，后台的精确主机、Origin、检索链接和版本操作均与该环境的根域绑定。启用 Site 时，API 与 Viewer 均须处于 `managed` 模式。API 和 Site 共用 D1 `CATALOG`、私有 R2 `DOCUMENTS` 和 `MOTE_SITE_DOMAIN`。API 要求 `VIEWER_BASE_URL` 等于该域的 HTTPS 源。
+
+生产和测试环境均已启用 Site 发布、版本管理、私有草稿和发布结果恢复。两个环境的 API 各自每 5 分钟执行一次对账。后台仅允许本人登录，并已开启 Markdown 管理写入。
 
 CLI 与本地 stdio 共用文件扫描、凭据和 REST 上传逻辑。远程 MCP 只接收文本。`publish_html` 把正文作为唯一的 `index.html`，复用 API 的站点校验和提交路径。两端共用发布回执。文件路径和用于筛选待核对记录的 `projectRoot` 仅由本地工具处理。只有明确给出 `siteId` 才更新，省略时新建。发布操作按实际身份记账，跨工具接手仍须在同一空间重新鉴权。详见 [MCP 协议](protocol.md#mcp-发布)。
 
@@ -86,6 +88,8 @@ Site Worker 在 `*.mote.pub/*` 下用 GET、HEAD 提供已登记的单层站点�
 
 [可查询的写入](protocol.md#发布结果查询)先将实例和客户端操作编号的摘要唯一写入 `publication_requests`。执行权限时 15 分钟。业务预留在同一 D1 批次中绑定内部审计及目标，最终批次同时确认审计、可见状态和追踪结果。任何必需条件不成立时事务回滚。R2 中即使已有完整清单，也不能单独证明提交。
 
+没有客户端编号的站点更新和草稿保存直接使用 `operations` 的预留时间计算 15 分钟执行期限，不生成查询回执。Worker 每次写 R2 前检查期限，D1 提交时独立核对。定时任务只接管没有追踪请求、尚未登记部署的过期上传，在同一事务中将审计标为失败并登记清理任务。整站删除同时等待在途审计和未完成的上传清理任务，直到最后一次复查确认没有迟到文件。
+
 查询用原身份读取一次提交和当前指针，不接管上传或补切版本。独立的 API 定时任务收回超时执行权并按审计和对象状态对账。证据不足时保留待核对状态。只有确认失败后才登记 `publication_cleanup`，经过在途写入等待期，再清理这次操作独占的对象前缀。已提交结果自终态起可查 30 天。永久删除或丢弃时撤回回执，查询期结束后仅保留防复用的编号摘要。
 
 ## 构建、部署与包发布
@@ -99,7 +103,7 @@ API 和 Viewer 使用仓库中的 Wrangler 部署配置。Admin 与 Site 的配�
 
 ## R2 数据模型
 
-每个 Document 是一个不可变 Bundle：
+文档的每个版本保存一个不可变 Bundle。原始版本的目录示例如下。
 
 ```text
 documents/
@@ -112,7 +116,7 @@ documents/
 
 - **Document ID**：16 字符 Base58（约 94 bit 熵，`crypto.getRandomValues()`），本身即 Capability URL 的 secret。
 - **Asset ID**：12 字符 Base58。
-- **原子发布**：写入顺序为 assets → `document.md` → `manifest.json`。Viewer 只认 `manifest.json`：不存在即 404，保证不会暴露半完成的 Document。
+- **原子发布**：写入顺序为 assets → `document.md` → `manifest.json`。托管 Viewer 先查 D1 的当前版本及权限，再核验该目录的清单。新版本在 D1 提交前不可见。
 
 ## 渲染与缓存
 
@@ -187,3 +191,11 @@ Light 和 Dark 选择存入 `localStorage["mote-theme"]`；Auto 清除该值并�
 | §43、§45、plan 002 Phase 1 | [MCP（英文）](mcp.md)的远程无状态协议、本地工具与共享发布管线                                                                                |
 | §47、§52、§53、§65.14      | [自托管](zh-CN/self-hosting.md)的健康检查与部署配置；本文的渲染与缓存；当前兼容日期以 Worker 配置为准                                        |
 | §57–§59                    | [安全模型](security.md)的 XSS 回归测试；`apps/api/src/m3.integration.test.ts` 与 `apps/cli/test/e2e.test.ts` 的集成测试契约                  |
+
+## Markdown 同址更新
+
+[文档版本迁移](../packages/storage/migrations/0010_document_versions.sql)在 `publications` 上保存 `document_version` 与 `document_max`。两者为空的原始文档继续读取旧目录，其逻辑版本为 1。第一次更新验证原文与图片后，在一次 D1 提交中将原目录和新目录登记到 `document_versions`。无需搬迁原始对象。之后的读取必须找到属于该文档的已提交版本，指针失效时拒绝读取。
+
+候选版本使用独立的 `managed/document-versions/<id>/<audit-id>/`，依次写入图片、原文和清单。公开读取只使用当前清单。`document_asset_ids` 保留同一文档内旧图片 ID 的占用。提交时核对修订号与操作租约，原子更新指针、摘要、审计和回执。回滚只切换指针，后续版本号从历史最大值递增。历史预览仅通过 Admin 的本人请求加载，禁用脚本与主动外部请求。
+
+单版删除先标记为删除中，按版本独立目录清除。整篇删除先停读，等待在途上传和迟到写入清理，再移除初始目录、后续版本和关联记录。维护任务始终依据失败操作的独立目录清理。已提交的版本不得按孤立文件清理。

@@ -22,7 +22,7 @@
       "site": "mote-test-site",
       "adminMode": "managed",
       "adminAud": "2be100ff2203fc2faa321141940e9cb2cc0eeeb8482197194a174e01cb82993e",
-      "siteEnabled": false
+      "siteEnabled": true
     }
   },
   "environments": {
@@ -37,6 +37,10 @@
         "aliases": "write",
         "accessWrites": true,
         "management": "write",
+        "drafts": "write",
+        "recovery": "write",
+        "documentVersions": "write",
+        "shareLinks": "write",
         "databaseName": "mote-catalog",
         "databaseId": "67357347-3c0b-4904-924d-ee16a5f91e11",
         "spaceId": "mote-production"
@@ -52,6 +56,12 @@
       "storage": {
         "api": "managed",
         "viewer": "managed",
+        "sites": true,
+        "aliases": "write",
+        "accessWrites": true,
+        "management": "write",
+        "drafts": "write",
+        "recovery": "write",
         "databaseName": "mote-test-catalog",
         "databaseId": "e9b18e4b-3145-484d-8b1f-5306a4000efc",
         "spaceId": "mote-test"

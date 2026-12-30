@@ -23,6 +23,7 @@
 | [`0006_publication_access.sql`](../../packages/storage/migrations/0006_publication_access.sql)     | [密码与有效期](deployment.md#访问权限上线)   | 文档和站点的访问限制与读者会话   |
 | [`0007_site_drafts.sql`](../../packages/storage/migrations/0007_site_drafts.sql)                   | [Site 私有草稿](deployment.md#site-私有草稿) | 草稿、预览授权及正式版本变更计数 |
 | [`0008_publication_requests.sql`](../../packages/storage/migrations/0008_publication_requests.sql) | [发布结果查询](deployment.md#发布结果查询)   | 操作记录、清理任务和用量限制     |
+| [`0009_pending_site_uploads.sql`](../../packages/storage/migrations/0009_pending_site_uploads.sql) | [发布结果查询](deployment.md#发布结果查询)   | 待处理站点上传的部分索引         |
 
 [本人管理接口](deployment.md#本人管理接口)使用迁移到 0006 的表结构。各项功能在对应 Worker 和权限校验就绪前保持关闭。暂停写入时保留表、读者权限检查和未完成的清理任务。
 

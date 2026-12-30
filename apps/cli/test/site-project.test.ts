@@ -1,12 +1,16 @@
 import { legacyApi } from './legacy-api.js';
 import { execFileSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import {
+  cp,
   copyFile,
   lstat,
   mkdir,
   mkdtemp,
   readFile,
   readdir,
+  realpath,
+  rename,
   rm,
   symlink,
   writeFile,
@@ -86,6 +90,33 @@ it('rejects a tracked file or an effective re-inclusion without editing the igno
   await expect(link()).rejects.toMatchObject({ code: 'GIT_CONFLICT' });
   await expect(unlink()).rejects.toMatchObject({ code: 'GIT_CONFLICT' });
   expect(git('ls-files')).toContain('.mote/site.json');
+});
+
+it('requires explicit confirmation when a copy replaces the project at the same path', async () => {
+  await link();
+  const original = join(root, 'original');
+  await rename(projectRoot, original);
+  await cp(original, projectRoot, { recursive: true });
+  expect(await status()).toEqual({ status: 'unverified' });
+  await expect(link(other)).rejects.toMatchObject({ code: 'LINK_CONFLICT' });
+  expect(await link()).toMatchObject({ changed: true, status: 'linked' });
+  expect(await status()).toMatchObject({ status: 'linked' });
+  expect(await link()).toMatchObject({ changed: false });
+});
+
+it('does not upgrade a legacy path-only confirmation during a status check', async () => {
+  await link();
+  const record = JSON.parse(await readFile(filename, 'utf8'));
+  const registry = join(root, 'local', '.site-links');
+  const proof = join(registry, (await readdir(registry))[0]!);
+  const old = createHash('sha256')
+    .update(JSON.stringify([await realpath(projectRoot), record]))
+    .digest('hex');
+  await writeFile(proof, old);
+  expect(await status()).toEqual({ status: 'unverified' });
+  expect(await readFile(proof, 'utf8')).toBe(old);
+  expect(await link()).toMatchObject({ status: 'linked', changed: true });
+  expect(await readFile(proof, 'utf8')).not.toBe(old);
 });
 
 it('does not inherit parent targets and requires fresh confirmation after losing local state', async () => {
@@ -228,4 +259,60 @@ it('keeps publication explicit in a linked project and rejects unrelated flags',
   expect(await status()).toMatchObject({ link: { siteId } });
   expect(await exec('site', 'unlink', '--project', projectRoot, '--if-site', siteId)).toBe(0);
   expect(fetchImpl).toHaveBeenCalledTimes(2);
+});
+
+it('keeps project mappings private, independent and bound to each verified path and instance', async () => {
+  git('init', '-q');
+  const a = 'A'.repeat(16),
+    b = 'B'.repeat(16);
+  await link();
+  const file = join(projectRoot, 'README.md'),
+    second = join(projectRoot, 'dist', 'README.md');
+  for (const path of [file, second]) await writeFile(path, 'Hello');
+  const cli = async (args: string[], origin = api) => {
+    const out: string[] = [];
+    const code = await run(
+      ['doc', ...args, '--project', projectRoot, '--json', '--api', origin],
+      { stdout: (s) => out.push(s), stderr: (s) => out.push(s) },
+      {
+        configPath,
+        env: {},
+        fetchImpl: () => {
+          throw Error('unexpected fetch');
+        },
+      },
+    );
+    return { code, ...JSON.parse(out[0]!) };
+  };
+  expect(await cli(['link', file, a])).toMatchObject({ code: 0, status: 'linked', changed: true });
+  expect(await cli(['link', second, b])).toMatchObject({ code: 0, status: 'linked' });
+  expect((await cli(['list'])).items).toHaveLength(2);
+  expect(await cli(['status', file])).toMatchObject({ documentId: a, status: 'linked' });
+  expect(await cli(['link', file, b])).toMatchObject({ error: { code: 'LINK_CONFLICT' } });
+  expect(await cli(['status', file], 'https://other.example')).toMatchObject({
+    error: { code: 'INSTANCE_MISMATCH' },
+  });
+  expect((await status()).status).toBe('linked');
+  const index = join(projectRoot, '.mote', 'documents.json');
+  expect(git('check-ignore', '.mote/documents.json')).toContain('documents.json');
+  const original = await readFile(index, 'utf8');
+  expect(JSON.parse(original)).toEqual({
+    schemaVersion: 1,
+    api,
+    documents: { 'README.md': { documentId: a }, 'dist/README.md': { documentId: b } },
+  });
+  await writeFile(index, original.replace(a, b));
+  expect(await cli(['status', file])).toMatchObject({ status: 'unverified' });
+  expect(await cli(['status', second])).toMatchObject({ status: 'linked' });
+  await writeFile(index, original.replace('"documents":', '"documents": {}, "documents":'));
+  expect(await cli(['list'])).toMatchObject({ error: { code: 'INVALID_LINK' } });
+  await writeFile(index, original);
+  await rename(file, join(projectRoot, 'new.md'));
+  expect(await cli(['unlink', file, '--if-document', b])).toMatchObject({ code: 1 });
+  expect(await cli(['unlink', file, '--if-document', a])).toMatchObject({ code: 0, changed: true });
+  expect(await cli(['status', second])).toMatchObject({ status: 'linked' });
+  await symlink(second, file);
+  expect(await cli(['link', file, a])).toMatchObject({ error: { code: 'UNSAFE_PATH' } });
+  git('add', '-f', '.mote/documents.json');
+  expect(await cli(['list'])).toMatchObject({ error: { code: 'GIT_CONFLICT' } });
 });

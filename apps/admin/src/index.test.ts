@@ -3,7 +3,7 @@ import { createLocalJWKSet, exportJWK, generateKeyPair, SignJWT, type JWTPayload
 import { beforeAll, beforeEach, expect, it, vi } from 'vitest';
 import { createSite, prepareDraft, saveDraft, siteUpdateTarget, updateSite } from '@mote/storage';
 import { aliasPolicy, generateSiteId, sha256Hex } from '@mote/core';
-import api from '../../api/src/index.js';
+import api, { createApiWorker } from '../../api/src/index.js';
 import siteWorker from '../../site/src/index.js';
 import viewer from '../../viewer/src/index.js';
 import { createAdminWorker } from './index.js';
@@ -101,10 +101,13 @@ beforeEach(async () => {
     ...[
       'reader_sessions',
       'reader_challenges',
+      'publication_share_links',
       'publication_passwords',
       'site_aliases',
       'retired_previews',
       'cleanup_jobs',
+      'document_versions',
+      'document_asset_ids',
       'operations',
       'deployments',
       'sites',
@@ -956,6 +959,121 @@ it('uses owner checks, exact revisions and explicit writes for password rotation
   expect(await db.prepare('SELECT 1 FROM publication_passwords').first()).toBeNull();
 });
 
+const sharePath = '/api/publications/share-link';
+const shareEnv = { ...bindings, MOTE_SHARE_LINKS: 'write', MOTE_ACCESS_WRITES: 'enabled' };
+const shareRead = { ...shareEnv, MOTE_SHARE_LINKS: 'read' };
+const share = (input: unknown, config = shareEnv) => worker.fetch(req(sharePath, input), config);
+
+it('requires explicit share-link support, a verified owner and exact session CSRF before reading input', async () => {
+  const input = { action: 'share-link-status', id, kind: 'document' };
+  for (const config of [
+    bindings,
+    { ...shareEnv, MOTE_SHARE_LINKS: 'unknown' },
+    { ...shareEnv, MOTE_STORAGE_MODE: 'migrating' },
+  ]) {
+    const request = req(sharePath, input);
+    expect((await worker.fetch(request, config)).status).toBe(404);
+    expect(request.bodyUsed).toBe(false);
+    expect(await (await worker.fetch(req('/'), config)).text()).not.toContain('id="shareLinks"');
+  }
+  const denied: Record<string, string>[] = [
+    { Origin: 'https://weekly.mote.pub' },
+    { 'X-Mote-CSRF': '' },
+    { 'Cf-Access-Jwt-Assertion': await sign({ sub: 'someone-else' }) },
+    { 'Cf-Access-Jwt-Assertion': await sign({ jti: 'another-session' }) },
+  ];
+  for (const headers of denied) {
+    const request = req(sharePath, input, headers);
+    expect((await worker.fetch(request, shareEnv)).status).toBe(403);
+    expect(request.bodyUsed).toBe(false);
+  }
+  expect((await worker.fetch(req(sharePath + '?q=bad', input), shareEnv)).status).toBe(404);
+  expect((await share({ ...input, password: 'fake' })).status).toBe(400);
+  expect((await share({ ...input, action: 'create-share-link' })).status).toBe(400);
+  expect((await share({ ...input, padding: 'x'.repeat(8192) })).status).toBe(400);
+  const other = '9'.repeat(16);
+  await seed(other, 'other');
+  expect((await share({ ...input, id: other })).status).toBe(404);
+  expect((await share({ ...input, action: 'create-share-link', revision: 1 })).status).toBe(409);
+  const page = await (await worker.fetch(req('/'), shareEnv)).text();
+  expect(page).toContain('id="shareLinks"');
+  expect(page).toContain('复制一键链接');
+  expect(page).not.toContain('innerHTML');
+});
+
+it.each(['document', 'site'])(
+  'manages %s links without exposing old credentials or changing normal URLs',
+  async (kind) => {
+    const target = { kind, id: kind === 'document' ? id : (await versionedSite()).siteId };
+    const status = { ...target, action: 'share-link-status' };
+    const before = await (await share(status)).json<{ revision: number }>();
+    expect(before).toMatchObject({ ...target, status: 'none', actions: [] });
+    const protect = req('/api/publications/access', {
+      ...target,
+      action: 'password',
+      revision: before.revision,
+      password: 'test-only password',
+    });
+    expect((await worker.fetch(protect, shareEnv)).status).toBe(200);
+    const revision = before.revision + 1;
+    const create = { ...target, action: 'create-share-link', revision, expiresIn: '1h' };
+    expect((await share(create, shareRead)).status).toBe(403);
+    expect((await share(create, { ...shareEnv, MOTE_ACCESS_WRITES: '' })).status).toBe(403);
+    expect((await share({ ...create, expiresAt: '2099-01-01T00:00:00Z' })).status).toBe(400);
+    expect((await share({ ...create, revision: revision - 1 })).status).toBe(409);
+    const response = await share(create);
+    expect(response.status).toBe(200);
+    expect(response.headers.get('Cache-Control')).toBe('no-store');
+    expect(response.headers.get('Referrer-Policy')).toBe('no-referrer');
+    const created = await response.json<{ shareUrl: string; expiresAt: string }>();
+    expect(created).toMatchObject({
+      ...target,
+      status: 'active',
+      revision: revision + 1,
+      followsPublication: false,
+      expiresAt: expect.any(String),
+      issuedAt: expect.any(String),
+    });
+    expect(created.shareUrl).toMatch(/^https:\/\/mote\.pub\/s#[a-f0-9]{64}$/);
+    const rotate = { ...target, action: 'rotate-share-link', revision: revision + 1 };
+    expect((await share(rotate, shareRead)).status).toBe(403);
+    const rotated = await (await share(rotate)).json<{ shareUrl: string }>();
+    expect(rotated).toMatchObject({
+      ...target,
+      status: 'active',
+      revision: revision + 2,
+      expiresAt: created.expiresAt,
+    });
+    expect(rotated.shareUrl).toMatch(/^https:\/\/mote\.pub\/s#[a-f0-9]{64}$/);
+    expect(rotated.shareUrl).not.toBe(created.shareUrl);
+    const stale = await share(rotate);
+    expect(stale.status).toBe(409);
+    const current = await (await share(status, shareRead)).json();
+    expect(current).toMatchObject({
+      ...target,
+      revision: revision + 2,
+      status: 'active',
+      actions: ['revoke-share-link'],
+    });
+    const rows = await (await send({ kind }, '/api/publications/search')).json();
+    const url =
+      kind === 'document' ? 'https://mote.pub/' + id : 'https://' + target.id + '.mote.pub';
+    expect(rows).toMatchObject({ items: [{ ...target, url, accessMode: 'password' }] });
+    const revoke = { ...target, action: 'revoke-share-link', revision: revision + 2 };
+    expect((await share(revoke, { ...shareRead, MOTE_ACCESS_WRITES: '' })).status).toBe(403);
+    const revoked = await (await share(revoke, shareRead)).json();
+    expect(revoked).toMatchObject({ ...target, status: 'revoked', revision: revision + 3 });
+    const publicData = JSON.stringify([
+      await stale.json(),
+      rows,
+      current,
+      revoked,
+      await (await share(status)).json(),
+    ]);
+    expect(publicData).not.toMatch(/shareUrl|[a-f0-9]{64}|test-only password|digest|hash/i);
+  },
+);
+
 async function siteDraft() {
   const { siteId } = await versionedSite();
   const scope = {
@@ -1241,4 +1359,135 @@ it('does not upgrade a stale promotion into a success or a second operation', as
     error: { code: 'REVISION_CONFLICT' },
   });
   expect((await worker.fetch(req(draftsPath, { ...body, revision }), env)).status).toBe(409);
+});
+
+it('adopts legacy Markdown, previews only owner snapshots and rolls back without losing the high water mark', async () => {
+  const config = {
+    ...bindings,
+    MOTE_DOCUMENT_VERSIONS: 'write',
+    MOTE_PUBLICATION_RECOVERY: 'write',
+  };
+  const legacy = 'documents/' + id + '/';
+  const image = 'Aq8K3pLm92Xq';
+  const png = new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10, 2]);
+  const md = new TextEncoder().encode(
+    '# Legacy\n\n![old](./a.png)\n\n![ext](https://example.org/x.png)\n\n<script>alert(1)</script>',
+  );
+  const marker = {
+    version: 1,
+    id,
+    createdAt: '2026-09-03T06:00:00.000Z',
+    source: { name: 'weekly.md', size: md.length, sha256: await sha256Hex(md) },
+    assets: [
+      {
+        id: image,
+        references: ['./a.png'],
+        size: png.length,
+        contentType: 'image/png',
+        sha256: await sha256Hex(png),
+      },
+    ],
+  };
+  await env.DOCUMENTS.put(legacy + 'document.md', md);
+  await env.DOCUMENTS.put(legacy + 'manifest.json', JSON.stringify(marker));
+  const author = createApiWorker(async () => ({ kind: 'user', subject: 'fixture' }));
+  const update = async (revision: number) => {
+    const body = new FormData();
+    body.set('manifest', JSON.stringify({ version: 1, entry: 'new.md', assets: [] }));
+    body.set('document', new File(['# Next'], 'new.md'));
+    return author.fetch(
+      new Request('https://mote.pub/api/v1/document-versions/update', {
+        method: 'POST',
+        body,
+        headers: {
+          'Mote-Document-Id': id,
+          'Mote-If-Revision': String(revision),
+          'Mote-Operation-Id': crypto.randomUUID(),
+        },
+      }),
+      {
+        ...config,
+        MOTE_AUTH_MODE: 'cloudflare-access',
+        MOTE_MANAGEMENT_SUBJECT: 'fixture',
+        MOTE_MANAGEMENT_MODE: 'write',
+        MOTE_PUBLISHERS: JSON.stringify({
+          spaceId: 'personal',
+          actors: { 'user:fixture': 'alice' },
+        }),
+        VIEWER_BASE_URL: 'https://mote.pub',
+      },
+    );
+  };
+  const call = (route: string, fields: object, options = config) =>
+    worker.fetch(req('/api/documents/' + route, fields), options);
+  const read = async (path = '') =>
+    viewer.fetch(new Request('https://mote.pub/' + id + path), config);
+  expect((await update(1)).status).toBe(404);
+  expect(await (await read()).text()).toContain('Legacy');
+  await env.DOCUMENTS.put(legacy + 'assets/' + image, png);
+  expect((await update(1)).status).toBe(200);
+  expect(await (await read()).text()).toContain('Next');
+  expect((await read('/a/' + image)).status).toBe(404);
+  const first = { id, revision: 2, version: 1 };
+  expect((await call('preview', first, { ...config, MOTE_DOCUMENT_VERSIONS: 'off' })).status).toBe(
+    404,
+  );
+  expect(
+    (await worker.fetch(req('/api/documents/preview', first, { 'X-Mote-CSRF': 'bad' }), config))
+      .status,
+  ).toBe(403);
+  const preview = await call('preview', first);
+  expect(preview.headers.get('Cache-Control')).toBe('no-store');
+  const html = await preview.json<{ fragment: string }>();
+  expect(html.fragment).toContain('Legacy');
+  expect(html.fragment).toContain('data-mote-image');
+  expect(html.fragment).not.toMatch(/<script|src=|example.org/);
+  expect((await call('preview-image', { ...first, assetId: image })).status).toBe(200);
+  expect((await call('preview-image', { ...first, version: 2, assetId: image })).status).toBe(404);
+  expect((await call('delete-version', { ...first, version: 2, confirmVersion: 2 })).status).toBe(
+    409,
+  );
+  const operationId = crypto.randomUUID();
+  expect(
+    (
+      await call(
+        'rollback',
+        { ...first, operationId },
+        { ...config, MOTE_DOCUMENT_VERSIONS: 'read' },
+      )
+    ).status,
+  ).toBe(403);
+  expect(await (await call('rollback', { ...first, operationId })).json()).toMatchObject({
+    version: 1,
+    revision: 3,
+  });
+  expect((await read('/a/' + image)).status).toBe(200);
+  expect(await (await call('version-result', { operationId })).json()).toMatchObject({
+    status: 'committed',
+    current: { isCurrent: true },
+  });
+  expect(
+    (await call('delete-version', { id, revision: 3, version: 2, confirmVersion: 2 })).status,
+  ).toBe(200);
+  expect(await (await update(4)).json()).toMatchObject({ version: 3 });
+  expect((await call('delete-version', { ...first, revision: 5, confirmVersion: 1 })).status).toBe(
+    200,
+  );
+  expect(await env.DOCUMENTS.head(legacy + 'document.md')).toBeNull();
+  expect(await (await read()).text()).toContain('Next');
+  expect(await (await call('version-result', { operationId })).json()).toMatchObject({
+    status: 'committed',
+    receiptAvailable: false,
+  });
+  expect(
+    (await call('rollback', { ...first, revision: 6, operationId: crypto.randomUUID() })).status,
+  ).toBe(404);
+  expect((await call('update', { id, revision: 6, action: 'disable' })).status).toBe(200);
+  expect((await call('preview', { id, revision: 7, version: 3 })).status).toBe(409);
+  expect((await call('update', { id, revision: 7, action: 'delete', confirmId: id })).status).toBe(
+    200,
+  );
+  expect(
+    (await env.DOCUMENTS.list({ prefix: 'managed/document-versions/' + id + '/' })).objects,
+  ).toHaveLength(0);
 });

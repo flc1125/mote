@@ -57,6 +57,15 @@ function hash(value: string) {
   return createHash('sha256').update(value).digest('hex');
 }
 
+/** @internal Bind both confirmations and pending operations to this directory, even if its path is reused. */
+export async function projectIdentity(projectRoot: string) {
+  const path = resolve(projectRoot);
+  const info = await stat(path);
+  if (!projectRoot || !info?.isDirectory()) fail('UNSAFE_PATH');
+  const root = await realpath(path);
+  return { root, digest: hash(JSON.stringify([root, info.dev, info.ino])) };
+}
+
 async function stat(path: string) {
   try {
     return await lstat(path);
@@ -66,7 +75,7 @@ async function stat(path: string) {
   }
 }
 
-function normalizeDirectory(input: string) {
+export function normalizeDirectory(input: string) {
   if (
     !input ||
     /[\\:\p{Cc}\p{Bidi_Control}]/u.test(input) ||
@@ -81,7 +90,7 @@ function normalizeDirectory(input: string) {
   return parts.join('/') || '.';
 }
 
-async function checkDirectory(root: string, directory: string) {
+export async function checkDirectory(root: string, directory: string) {
   let path = root;
   for (const part of directory.split('/')) {
     path = join(path, part);
@@ -110,7 +119,7 @@ export async function safeDirectory(path: string, create: boolean, privateDir = 
 // Do not follow a symlink or block on a special file. Bound the data even if
 // another process replaces or grows the file between checks.
 /** @internal Shared private storage for project confirmations and pending publications. */
-export async function readRecord(path: string) {
+export async function readRecord(path: string, limit = 8192) {
   const info = await stat(path);
   if (!info) return;
   if (!info.isFile() || info.nlink !== 1) fail('UNSAFE_PATH');
@@ -124,7 +133,7 @@ export async function readRecord(path: string) {
     const current = await handle.stat();
     if (!current.isFile() || current.ino !== info.ino || current.dev !== info.dev)
       fail('UNSAFE_PATH');
-    if (current.size > 8192) fail('INVALID_LINK');
+    if (current.size > limit) fail('INVALID_LINK');
     const bytes = Buffer.alloc(current.size + 1);
     const { bytesRead } = await handle.read(bytes, 0, bytes.length, 0);
     if (bytesRead !== current.size) fail('INVALID_LINK');
@@ -178,7 +187,12 @@ export async function save(path: string, value: string, replace: boolean) {
   }
 }
 
-async function gitGuard(root: string, metadata: string, create: boolean) {
+export async function gitGuard(
+  root: string,
+  metadata: string,
+  create: boolean,
+  file = 'site.json',
+) {
   // A missing Git executable must not turn a repository into a non-Git project.
   let repository = false;
   for (let dir = root; ; dir = dirname(dir)) {
@@ -200,7 +214,7 @@ async function gitGuard(root: string, metadata: string, create: boolean) {
     try {
       const result = await promisify(execFile)(
         'git',
-        ['-c', 'core.fsmonitor=false', ...args, '--', '.mote/site.json'],
+        ['-c', 'core.fsmonitor=false', ...args, '--', '.mote/' + file],
         { cwd: root, env, timeout: 5000, windowsHide: true },
       );
       return result.stdout;
@@ -250,9 +264,7 @@ async function projectOperation(
   } catch {
     fail('CONFIG_ERROR');
   }
-  const input = resolve(request.projectRoot);
-  if (!(await stat(input))?.isDirectory()) fail('UNSAFE_PATH');
-  const root = await realpath(input);
+  const { root, digest } = await projectIdentity(request.projectRoot);
   const requested: SiteLink | undefined = creating
     ? {
         schemaVersion: 1,
@@ -300,7 +312,7 @@ async function projectOperation(
     }
     const record = current ?? requested ?? fail('INVALID_LINK');
     const directoryExists = await checkDirectory(root, record.directory);
-    const proof = hash(JSON.stringify([root, record]));
+    const proof = hash(JSON.stringify([digest, record]));
     const trusted = current !== undefined && saved === proof;
     if (!creating) {
       return trusted

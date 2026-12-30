@@ -4,7 +4,7 @@ import {
   checkSchema,
   MANAGEMENT_PATH,
   ManagementError,
-  managementErrors,
+  managementStatuses,
   managementRequest,
   settingsSchema,
   type ManagementCode,
@@ -110,18 +110,19 @@ function receipt(
 
 export function managementResponseError(status: number, value: unknown): ManagementError {
   const code = (value as { error?: { code?: unknown } } | null)?.error?.code;
-  if (status === 401) return new ManagementError('UNAUTHORIZED');
-  if (status === 403) return new ManagementError('FORBIDDEN');
+  if (typeof code === 'string' && Object.hasOwn(managementStatuses, code)) {
+    const known = code as ManagementCode;
+    return new ManagementError(managementStatuses[known] === status ? known : 'RESULT_UNKNOWN');
+  }
+  // Access and older instances can reject the request before it reaches management.
+  if (status === 401 && code === undefined) return new ManagementError('UNAUTHORIZED');
+  if (status === 403 && code === undefined) return new ManagementError('FORBIDDEN');
   if (
-    (status === 404 && code !== 'TARGET_UNAVAILABLE') ||
+    (status === 404 && (code === undefined || code === 'NOT_FOUND')) ||
     (status === 400 && code === 'MALFORMED_REQUEST')
   )
     return new ManagementError('MANAGEMENT_UNAVAILABLE');
-  return new ManagementError(
-    status < 500 && typeof code === 'string' && Object.hasOwn(managementErrors, code)
-      ? (code as ManagementCode)
-      : 'RESULT_UNKNOWN',
-  );
+  return new ManagementError('RESULT_UNKNOWN');
 }
 
 // CLI and local stdio share the same authenticated, single-attempt REST client.
@@ -132,6 +133,15 @@ export async function requestManagement(
 ): Promise<ManagementResult> {
   const parsed = managementRequest.safeParse(request);
   if (!parsed.success) throw new ManagementError('INVALID_ARGUMENT');
+  return postManagement(options, parsed.data, (raw, url, started) =>
+    receipt(parsed.data, raw, url, started),
+  );
+}
+export async function postManagement<T>(
+  options: ManagementOptions,
+  body: unknown,
+  verify: (raw: unknown, url: URL, started: number) => T,
+): Promise<T> {
   if (options.authMode !== 'oauth' || !options.headers) throw new ManagementError('FORBIDDEN');
   const url = new URL(options.apiUrl);
   if (
@@ -151,13 +161,13 @@ export async function requestManagement(
       method: 'POST',
       redirect: 'error',
       headers: { ...options.headers, 'Content-Type': 'application/json' },
-      body: JSON.stringify(parsed.data),
+      body: JSON.stringify(body),
       signal: AbortSignal.timeout(30000),
     });
     const raw: unknown = await response.json().catch(() => null);
     if (!response.ok) throw managementResponseError(response.status, raw);
     requireReceipt(response.status === 200);
-    return receipt(parsed.data, raw, url, started);
+    return verify(raw, url, started);
   } catch (error) {
     if (error instanceof ManagementError) throw error;
     throw new ManagementError('RESULT_UNKNOWN');

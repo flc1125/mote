@@ -14,6 +14,7 @@ import type { CatalogDatabase } from './catalog.js';
 import type { Target } from './management.js';
 
 export interface ManagementScope {
+  shareLinks?: 'read' | 'write' | undefined;
   db: CatalogDatabase;
   spaceId: string;
   actorId: string;
@@ -46,10 +47,10 @@ async function readSettings(
     .prepare(
       `SELECT p.state,p.revision,p.access_mode AS mode,p.expires_at AS expiresAt,
  EXISTS(SELECT 1 FROM publication_passwords WHERE publication_id=p.id) AS hasPassword,
- d.version,a.hostname AS alias FROM publications p
+ d.version,${scope.aliases.readable ? 'a.hostname' : 'NULL'} AS alias FROM publications p
  LEFT JOIN sites s ON p.kind=s.kind AND p.public_id=s.site_id
  LEFT JOIN deployments d ON s.site_id=d.site_id AND s.current_deployment=d.deployment_id AND d.state='committed'
- LEFT JOIN site_aliases a ON a.site_id=s.site_id AND a.state='bound'
+ ${scope.aliases.readable ? "LEFT JOIN site_aliases a ON a.site_id=s.site_id AND a.state='bound'" : ''}
  WHERE p.space_id=? AND p.kind=? AND p.public_id=? AND p.state IN ('active','disabled')
  AND (p.kind='document' OR (p.layout='managed' AND s.hostname=? AND d.version IS NOT NULL))`,
     )
@@ -82,12 +83,11 @@ async function readSettings(
   const subdomain = row.alias === null ? null : siteAlias(row.alias.split('.')[0]);
   if (
     row.alias !== null &&
-    (!scope.aliases.readable ||
-      !subdomain ||
-      aliasHostname(subdomain, domain, scope.aliases.reserved) !== row.alias)
+    (!subdomain || aliasHostname(subdomain, domain, scope.aliases.reserved) !== row.alias)
   )
     throw new Error('Inconsistent site alias');
-  if (scope.canEditAliases && row.state === 'active') actions.push(...aliasActions);
+  if (scope.aliases.writable && scope.canEditAliases && row.state === 'active')
+    actions.push(...aliasActions);
   return {
     ...base,
     url: 'https://' + id + '.' + domain,

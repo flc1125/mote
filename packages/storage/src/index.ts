@@ -1,7 +1,10 @@
 export * from './access.js';
+export * from './share-links.js';
 export * from './reader.js';
 export * from './catalog.js';
 export * from './documents.js';
+export * from './document-roots.js';
+export * from './document-versions.js';
 export { editPublication, editDocument, type Target } from './management.js';
 export { changeAccess, resumeCleanup } from './lifecycle.js';
 export {
@@ -32,3 +35,4 @@ export {
 } from './recovery.js';
 export { operationStatus } from './recovery-status.js';
 export { maintainOperations } from './recovery-maintenance.js';
+export * from './document-deletion.js';

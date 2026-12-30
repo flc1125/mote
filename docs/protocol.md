@@ -12,7 +12,7 @@ Authorization: Bearer <MOTE_TOKEN>
 Content-Type: multipart/form-data
 ```
 
-- 文档一经发布**不可变**：每次发布生成全新 Document ID 与 URL，发布凭据不能修改或删除文档。托管模式下所有者可在独立后台停用或删除。
+- 每个 Markdown 版本的原文和上传图片不可变。普通发布只创建新 ID 和 URL。启用[文档版本管理](#文档版本管理)后，只有本人可单独提交新版本或回滚。
 - Document ID 与 Asset ID 均由**服务端**生成，客户端不得指定。
 - R2 最后写入 `manifest.json`。托管写入还须成功提交 D1 记录才能对外可见（见[原子发布](architecture.md#r2-数据模型)）。
 
@@ -262,7 +262,21 @@ documents/{document-id}/
 
 成功返回 200。设置回执包含 `kind`、`id`、原始 `url`、`revision`、`state`、`expired`、`access`（`mode` 及 UTC `expiresAt` 或 null）和 `actions`。站点另含内容 `version`、`subdomain`（可为 null），绑定后附 `customUrl`。写入另含 `changed`，实际变更时修订号加一，无变化时不变。仅 `generate` 在成功响应中包含一次性 `generatedPassword`。MCP 不接受自选密码，回执剔除 `password` 动作。
 
-参数错误返回 400，未认证或无权返回 401 或 403。目标不存在、已删除或跨空间统一为 404 `TARGET_UNAVAILABLE`。409 可为 `REVISION_CONFLICT`、`SUBDOMAIN_UNAVAILABLE` 或 `STATE_CONFLICT`。服务端错误、断线或回执不符时按 `RESULT_UNKNOWN` 处理，只读核对后再决定是否继续。旧版服务未提供此路由时不能据此判断原链接已删除。
+参数错误返回 400，未认证或无权返回 401 或 403。目标不存在、已删除或跨空间统一为 404 `TARGET_UNAVAILABLE`。409 可为 `REVISION_CONFLICT`、`SUBDOMAIN_UNAVAILABLE` 或 `STATE_CONFLICT`。HTTP 状态与管理错误码必须匹配。例如，408 搭配 `TARGET_UNAVAILABLE` 不能证明目标不可用。客户端遇到这类矛盾、服务端错误、断线或回执不符时按 `RESULT_UNKNOWN` 处理，只读核对后再决定是否继续。旧版服务未提供此路由时不能据此判断原链接已删除。
+
+## 一键访问链接
+
+使用 [一键访问链接部署流程](zh-CN/deployment.md#一键访问链接) 后，本人先向 `POST /api/v1/management` 发送 `{"action":"share-link-capabilities"}`。响应中的 `mode` 为 `off`、`read` 或 `write`，`create` 列出可随新建一起签发的作品类型，`actions` 列出可用管理操作。旧版 `settings` 和发布结果查询的响应结构不变。能力不明时停止，禁止降级重发。
+
+新建时使用[受追踪的发布入口](#发布结果查询)，REST 传 `Mote-Operation-Id` 请求头，MCP 传 `operationId`。在版本 2 的 `access` 中显式传 `shareLink: true`。只允许 `passwordMode` 为 `provided` 或 `generate`，[MCP](mcp.md#one-click-share-links) 只支持后者。链接默认跟随作品截止，可选 `shareLinkExpiresIn` 或 `shareLinkExpiresAt` 指定不晚于作品截止的独立期限。成功回执额外包含 `shareUrl` 和实际截止 `shareLinkExpiresAt`（UTC 时间或 null）。更新、回滚、草稿和未请求链接的发布均不签发。
+
+管理操作沿用同一端点，按 `kind` 与 `id` 查询 `share-link-status`。返回 `status`（`none`、`active`、`expired`、`revoked`）、`revision`、`issuedAt`、`followsPublication`、`independentExpiresAt`、有效截止 `expiresAt` 和 `actions`。所有写入都要求已核对的 `revision`，成功后修订号加一。冲突返回 409，不能自动重试。
+
+- `create-share-link` 要求作品已设密且没有有效链接。可用 `expiresIn` 或 `expiresAt` 指定链接期限。
+- `rotate-share-link` 原子替换现有链接并撤销它授予的会话。省略新期限时沿用当前跟随方式或独立截止时刻。
+- `revoke-share-link` 仅撤销链接及其授权。`revoke` 仍只撤销读者会话，保留链接和密码。
+
+仅签发和重新生成返回完整 `shareUrl`。断线后按原操作编号确认发布结果，再查询链接状态。两项查询都不能找回凭据，当前状态也不能证明某次超时的重新生成已经提交。
 
 ## Site 草稿
 
@@ -322,6 +336,8 @@ documents/{document-id}/
 | `failed`    | 已确认未提交，含 `error.code`                                                                                                                                                                    |
 | `unknown`   | 编号未登记、不属于该身份和空间、已过查询期或缺少充分证据。仅含编号和状态                                                                                                                         |
 
+可用的文档回执必须同时包含 `id` 和该实例对应的完整 `url`。Site 上线回执中的原始地址与可选别名地址也必须属于当前实例。文档缺少地址或任一地址不符时，客户端保留待核对记录。已撤回的回执以 `receiptAvailable: false` 确认提交，不包含地址。
+
 查询从不返回 `generatedPassword`。创建时生成过密码的回执以 `generatedPasswordLost: true` 提醒调用方，原响应丢失时需本人单独重设。查询失败或状态未确认时不能自动换入口、改保护条件或重发。
 
 [MCP](mcp.md#publication-recovery) 使用 `params.arguments.operationId`。生成与查询工具的消息上限为 8 KiB。Admin 只在本人同源 `/api/sites/drafts` 的上线 JSON 中接收编号，用同源 `/api/operations` 及上面的查询正文核对。两者都要求原有的本人会话与 CSRF 校验，后台身份和 API 身份分别判断。
@@ -357,3 +373,19 @@ documents/{document-id}/
 | Asset ID    | 12 字符 Base58 | ≈ 70 bit | 同上                     |
 
 Base58 字符表排除 `0 O I l`。校验正则见 `@mote/core` 的 `isDocumentId` / `isAssetId`。
+
+## 文档版本管理
+
+原来的 `POST /api/v1/publish` 始终新建。版本接口仅供托管实例的本人管理身份使用，先认证，再检查目标和权限。旧版操作能力列表保持原有五种动作。新增请求与回执见[共享协议](../packages/protocol/src/document-versions.ts)。
+
+| POST 路径                            | 请求                                                                           | 结果                               |
+| ------------------------------------ | ------------------------------------------------------------------------------ | ---------------------------------- |
+| `/api/v1/document-versions`          | JSON，最多 1024 字节。`action` 取 `capabilities`、`list` 或 `status`           | 能力和可写动作、文档历史或操作结果 |
+| `/api/v1/document-versions/update`   | `multipart/form-data`，与普通文档相同的版本 1 上传清单、完整正文和所有托管图片 | 提交完整新版本                     |
+| `/api/v1/document-versions/rollback` | JSON，仅含正整数 `version`                                                     | 切换到已提交且仍存在的非当前版     |
+
+`list` 需传 `documentId`，可用 `before` 获取更早的版本。返回 `id`、`currentVersion`、`revision`、`state`、访问摘要、`actions`、`items` 和 `nextBefore`。`status` 需传原 `operationId`，按原身份核对。`read` 模式可查不可写。
+
+两个写入路径都要求 `Mote-Document-Id`、`Mote-If-Revision` 和 `Mote-Operation-Id` 请求头，分别为原始文档 ID、已确认的正整数修订号、客户端预先保存的全新小写 UUID v4。禁止在 URL 或日志中记录这些值。写入期间不得改变访问策略。提交时再次核对状态、修订号、当前版本与操作租约，冲突返回 409。成功返回 HTTP 200 和 `id`、`url`、`version`、`previousVersion`、`revision`、`access`、`operationId`。
+
+`update-document` 与 `rollback-document` 需要[发布结果查询](#发布结果查询)，沿用 30 天查询期。`receipt.version` 描述该操作的结果，`current.liveVersion` 提示核对时的当前版。删除文档或对应版本后，成功操作可能仅返回 `receiptAvailable: false`。查不到回执不能推断为可重发。

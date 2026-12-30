@@ -1,10 +1,15 @@
 import { localOperation, registerOperationTools } from './operations.js';
+import { registerDocumentTools } from './document-versions.js';
 import { registerLocalSiteTools } from './site-project.js';
 import { registerDraftTools } from './drafts.js';
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { z } from 'zod';
 
 import {
+  documentTargetFields,
+  documentResultFields,
+  documentReceiptSchema,
+  describeDocumentReceipt,
   optionalOperation,
   managementCall,
   managementTools,
@@ -12,6 +17,11 @@ import {
   managementToolResult,
   managementErrorResult,
   requestManagement,
+  parseShareLinkTool,
+  requestShareLink,
+  shareLinkToolConfig,
+  shareLinkToolResult,
+  shareLinkTools,
   ManagementError,
   shareText,
   mcpAccess,
@@ -40,7 +50,14 @@ import {
   publishMarkdownFile,
   realDeps,
   type McpDeps,
+  type PublishMarkdownResult,
 } from './tools.js';
+
+function markdownText(result: PublishMarkdownResult) {
+  // The local file tool adds bundle statistics to the signed-in API result.
+  const receipt = z.object(documentReceiptSchema.shape).safeParse(result);
+  return receipt.success ? describeDocumentReceipt(receipt.data) : shareText(result);
+}
 
 function errorResult(error: unknown): {
   isError: true;
@@ -55,15 +72,17 @@ function errorResult(error: unknown): {
 export function createMoteMcpServer(deps: McpDeps = realDeps): McpServer {
   const server = new McpServer(MCP_SERVER_INFO, {
     instructions:
-      'Mote publishes Markdown as immutable, unguessable web pages. ' +
+      'Mote creates a new Markdown URL by default. To explicitly replace content at an existing address, use list_document_versions first and supply documentId, revision and operationId. ' +
       'Use publish_markdown for content you have in memory and ' +
       'publish_markdown_file for local Markdown files (local images are ' +
       'uploaded automatically). Use publish_html for HTML text, publish_html_file for a single file, ' +
       'or publish_site for a complete static directory. On publish tools, supply siteId only for an explicit whole-site update. ' +
       'For a new share with a password or expiry, use the matching _with_access tool. For local review alone, do not upload. ' +
+      'Only with explicit permission for both secrets in chat and tool history, use access.shareLink=true with passwordMode=generate and a fresh operationId. ' +
+      'For a known publication, read get_share_link_status first. Rotation invalidates the previous link and its sessions. Never open a one-click link automatically. ' +
       'For an explicitly requested online draft of an existing Site, supply siteId to save_html_draft or save_site_draft. Keep owner previews private. ' +
       'Only promote or discard an explicitly approved draft from list_site_drafts. Never fall back to publishing. ' +
-      'Only publications, draft saves and promotions support tracking. These tools track automatically when supported. ' +
+      'Document updates and rollbacks require tracking. Other publications track automatically when supported. ' +
       'To require tracking, save and pass a fresh private operationId. Instances with recovery disabled reject explicit IDs. ' +
       'For project filtering, pass the same absolute projectRoot on submission and to list_pending_publication_operations. If missing, list with {} to include untagged records. ' +
       'After an interruption, check get_publication_operation with the original ID. Never retry an uncertain write. ' +
@@ -71,8 +90,23 @@ export function createMoteMcpServer(deps: McpDeps = realDeps): McpServer {
   });
 
   registerOperationTools(server, deps);
+  registerDocumentTools(server, deps);
   registerLocalSiteTools(server, deps);
   registerDraftTools(server, deps);
+  for (const tool of shareLinkTools) {
+    server.registerTool(tool.name, shareLinkToolConfig(tool), async (args) => {
+      const input = parseShareLinkTool(tool.name, args);
+      if (!input) return managementErrorResult(new ManagementError('INVALID_ARGUMENT'));
+      try {
+        const options = await publishOptions(deps).catch(() => {
+          throw new ManagementError('UNAUTHORIZED');
+        });
+        return shareLinkToolResult(await requestShareLink(options, input));
+      } catch (error) {
+        return managementErrorResult(error);
+      }
+    });
+  }
   for (const tool of managementTools) {
     server.registerTool(tool.name, managementToolConfig(tool), async (args) => {
       const input = managementCall(tool, args);
@@ -93,9 +127,18 @@ export function createMoteMcpServer(deps: McpDeps = realDeps): McpServer {
   server.registerTool(
     PUBLISH_MARKDOWN_TOOL_NAME,
     {
-      description: PUBLISH_MARKDOWN_TOOL_DESCRIPTION,
-      inputSchema: publishMarkdownInputSchema.extend(localOperation),
-      outputSchema: { ...publishMarkdownOutputShape, ...optionalOperation },
+      description:
+        PUBLISH_MARKDOWN_TOOL_DESCRIPTION +
+        ' Supply documentId, revision and operationId only to explicitly replace all content and images.',
+      inputSchema: publishMarkdownInputSchema.extend({
+        ...localOperation,
+        ...documentTargetFields,
+      }),
+      outputSchema: {
+        ...publishMarkdownOutputShape,
+        ...optionalOperation,
+        ...documentResultFields,
+      },
     },
     async ({ markdown, name, ...tracking }) => {
       try {
@@ -107,7 +150,7 @@ export function createMoteMcpServer(deps: McpDeps = realDeps): McpServer {
           tracking,
         );
         return {
-          content: [{ type: 'text', text: shareText(result) }],
+          content: [{ type: 'text', text: markdownText(result) }],
           structuredContent: result,
         };
       } catch (error) {
@@ -120,10 +163,11 @@ export function createMoteMcpServer(deps: McpDeps = realDeps): McpServer {
     'publish_markdown_file',
     {
       description:
-        'Publish a local Markdown file as an immutable, unguessable web page and return its shareable URL. ' +
+        'Publish a local Markdown file. Only an explicit documentId, revision and operationId replace existing content. ' +
         'Local images referenced by the Markdown are uploaded automatically (deduplicated by content).',
       inputSchema: z.strictObject({
         ...localOperation,
+        ...documentTargetFields,
         path: z
           .string()
           .min(1)
@@ -137,6 +181,7 @@ export function createMoteMcpServer(deps: McpDeps = realDeps): McpServer {
       }),
       outputSchema: {
         ...optionalOperation,
+        ...documentResultFields,
         id: z.string().describe('Document ID'),
         url: z.string().describe('Public URL of the published page'),
         markdownBytes: z.number().describe('Size of the Markdown in bytes'),
@@ -154,7 +199,7 @@ export function createMoteMcpServer(deps: McpDeps = realDeps): McpServer {
           tracking,
         );
         return {
-          content: [{ type: 'text', text: shareText(result) }],
+          content: [{ type: 'text', text: markdownText(result) }],
           structuredContent: result,
         };
       } catch (error) {

@@ -1,7 +1,9 @@
 import { scryptSync, timingSafeEqual } from 'node:crypto';
-import { sha256Hex } from '@mote/core';
+import { assertShare, hasShareLinks, invalidateShare, shareUrl, utc } from './share-policy.js';
+import { isSiteDomain, sha256Hex } from '@mote/core';
 import {
   accessMode,
+  shareDeadline,
   deadline,
   InvalidAccess,
   validPassword,
@@ -63,12 +65,18 @@ function encodePassword(password: string) {
   const salt = randomToken(16);
   return FORMAT + ':' + salt + ':' + deriveScrypt(password, salt);
 }
-export async function prepareAccess(options: unknown, password?: unknown) {
+export async function prepareAccess(options: unknown, password?: unknown, shareDomain?: string) {
   validateAccess(options, password);
+  let link;
+  if (options.shareLink) {
+    if (!shareDomain || !isSiteDomain(shareDomain)) throw new InvalidAccess();
+    const secret = randomToken();
+    link = { domain: shareDomain, secret, hash: await digest(secret) };
+  }
   const generated = options.passwordMode === 'generate' ? randomToken(16) : undefined;
   const value = generated ?? password;
   const hash = typeof value === 'string' ? encodePassword(value) : null;
-  return { options, hash, generated };
+  return { options, hash, generated, link };
 }
 export type PreparedAccess = Awaited<ReturnType<typeof prepareAccess>>;
 
@@ -79,7 +87,9 @@ export function activation(db: CatalogDatabase, op: string, access?: PreparedAcc
   if (!access) return { writes: [], receipt };
   const { options, hash, generated } = access;
   const mode = accessMode(options);
-  const end = deadline(options);
+  const issued = Date.now();
+  const end = deadline(options, issued);
+  if (Boolean(access.link) !== Boolean(options.shareLink)) throw new InvalidAccess();
   if ((mode === 'password') !== !!hash) throw new InvalidAccess();
   const writes = [
     db
@@ -108,6 +118,21 @@ export function activation(db: CatalogDatabase, op: string, access?: PreparedAcc
       )
       .bind(op, mode, end),
   );
+  if (access.link) {
+    const link = access.link;
+    const custom = shareDeadline(options, issued);
+    writes.push(
+      db
+        .prepare(
+          `INSERT INTO publication_share_links(publication_id,domain,digest,generation,revision,issued_at,expires_at)
+    SELECT id,?,?,revision,access_revision,?,? FROM publications WHERE creation_op=? AND state='active' AND access_mode='password' AND revision=2`,
+        )
+        .bind(link.domain, link.hash, issued, custom, op),
+      assertShare(db, op, link.hash),
+    );
+    receipt.shareUrl = shareUrl(link.domain, link.secret);
+    receipt.shareLinkExpiresAt = utc(custom ?? end);
+  }
   receipt.access = { mode, expiresAt: end === null ? null : new Date(end).toISOString() };
   if (generated) receipt.generatedPassword = generated;
   return { writes, receipt };
@@ -144,6 +169,7 @@ export async function setPublicationAccess(
           : action === 'remove-password'
             ? ",access_mode='link'"
             : '');
+  const shares = await hasShareLinks(db);
   const result = await mutatePublication(
     db,
     target,
@@ -154,7 +180,7 @@ export async function setPublicationAccess(
     undefined,
     (op) => {
       const id = '(SELECT publication_id FROM operations WHERE operation_id=?)';
-      const writes = [];
+      const writes = shares ? invalidateShare(db, op, action, end) : [];
       if (hash || action === 'remove-password') {
         writes.push(
           db.prepare('DELETE FROM publication_passwords WHERE publication_id=' + id).bind(op),

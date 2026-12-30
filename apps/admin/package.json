@@ -16,12 +16,13 @@
     "@mote/access": "workspace:*",
     "@mote/core": "workspace:*",
     "@mote/protocol": "workspace:*",
+    "@mote/renderer": "workspace:*",
     "@mote/storage": "workspace:*",
     "@mote/theme": "workspace:*"
   },
   "devDependencies": {
     "@cloudflare/vitest-plugin": "^1.10.3",
-    "jose": "6.3.0",
+    "jose": "6.3.1",
     "wrangler": "^4.128.0"
   }
 }

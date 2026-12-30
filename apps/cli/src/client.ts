@@ -18,12 +18,21 @@ export interface PublicationAccess {
   passwordMode: 'provided' | 'none' | 'pending' | 'generate';
   expiresAt?: string;
   expiresIn?: string;
+  /** @internal Requires the tracked CLI or local MCP publication flow. */
+  shareLink?: true;
+  /** @internal */
+  shareLinkExpiresAt?: string;
+  /** @internal */
+  shareLinkExpiresIn?: string;
 }
 interface Receipt {
   operationId?: string;
   access?: { mode: 'link' | 'pending' | 'password'; expiresAt: string | null };
   generatedPassword?: string;
+  shareUrl?: string;
+  shareLinkExpiresAt?: string | null;
 }
+const accessFields = ['access', 'generatedPassword', 'shareUrl', 'shareLinkExpiresAt'];
 function attachManifest(form: FormData, manifest: object, options: PublishClientOptions) {
   const { access, password } = options;
   if ('access' in manifest || 'password' in manifest || (!access && password !== undefined))
@@ -36,12 +45,15 @@ function attachManifest(form: FormData, manifest: object, options: PublishClient
   return Date.now();
 }
 function receipt(result: Receipt, options: PublishClientOptions, started: number): Receipt {
-  if (!verifyReceipt(result, options.access, started)) throw new Error();
+  if (!verifyReceipt(result, options.access, started, apiOrigin(options.apiUrl))) throw new Error();
   if (!result.access) return {};
   const { mode, expiresAt } = result.access;
   return {
     access: { mode, expiresAt },
     ...(result.generatedPassword ? { generatedPassword: result.generatedPassword } : {}),
+    ...(result.shareUrl
+      ? { shareUrl: result.shareUrl, shareLinkExpiresAt: result.shareLinkExpiresAt }
+      : {}),
   };
 }
 
@@ -68,15 +80,11 @@ export interface PublishClientOptions {
   fetchImpl?: typeof fetch;
 }
 
-/**
- * Uploads the bundle to the publish API (baseline §15–§17). The token is
- * sent only in the Authorization header — never in the URL, body, logs, or
- * error messages (baseline §21).
- */
-export async function publishBundle(
-  options: PublishClientOptions,
+/** @internal Shared multipart encoder for new documents and replacements. */
+export function documentForm(
   bundle: Bundle,
-): Promise<PublishResponse> {
+  options: PublishClientOptions,
+): { form: FormData; started: number } {
   const form = new FormData();
   form.append(
     'document',
@@ -93,6 +101,19 @@ export async function publishBundle(
       }),
     );
   }
+  return { form, started };
+}
+
+/**
+ * Uploads the bundle to the publish API (baseline §15–§17). The token is
+ * sent only in the Authorization header — never in the URL, body, logs, or
+ * error messages (baseline §21).
+ */
+export async function publishBundle(
+  options: PublishClientOptions,
+  bundle: Bundle,
+): Promise<PublishResponse> {
+  const { form, started } = documentForm(bundle, options);
   const operation = await beginOperation(options, { action: 'create-document' });
   const response = await upload(options, PUBLISH_PATH, form, operation);
   try {
@@ -100,9 +121,7 @@ export async function publishBundle(
     const result = (operation ? operation.unwrap(raw) : raw) as PublishResponse;
     if (
       operation &&
-      (Object.keys(result).some(
-        (key) => !['id', 'url', 'access', 'generatedPassword'].includes(key),
-      ) ||
+      (Object.keys(result).some((key) => !['id', 'url', ...accessFields].includes(key)) ||
         result.url !== apiOrigin(options.apiUrl) + '/' + result.id)
     )
       throw new Error();
@@ -171,15 +190,9 @@ export async function publishSite(
       (operation &&
         (Object.keys(result).some(
           (key) =>
-            ![
-              'siteId',
-              'url',
-              'deploymentId',
-              'version',
-              'customUrl',
-              'access',
-              'generatedPassword',
-            ].includes(key),
+            !['siteId', 'url', 'deploymentId', 'version', 'customUrl', ...accessFields].includes(
+              key,
+            ),
         ) ||
           result.url !== 'https://' + result.siteId + '.' + new URL(options.apiUrl).hostname)) ||
       (siteId === undefined ? result.version !== 1 : result.siteId !== siteId || result.version < 2)

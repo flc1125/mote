@@ -5,14 +5,18 @@ import {
   MANAGEMENT_BYTES,
   managementRequest,
   ManagementError,
+  managementStatuses,
   managementTools,
+  shareLinkCapabilityRequest,
+  shareLinkRequest,
   type DraftRequest,
-  type ManagementCode,
   type ManagementTool,
+  type ShareLinkCapabilities,
 } from '@mote/protocol';
 import {
   manageDraft,
   managePublication,
+  manageShareLink,
   type DraftScope,
   type ManagementScope,
 } from '@mote/storage';
@@ -24,13 +28,39 @@ import { publication, type Tracking } from './recovery.js';
 import { saveDraftRequest } from './sites.js';
 
 export interface ManagementBindings {
+  MOTE_DOCUMENT_VERSIONS?: string;
   MOTE_MANAGEMENT_MODE?: string;
   MOTE_MANAGEMENT_SUBJECT?: string;
+  MOTE_SHARE_LINKS?: string;
   MOTE_SITE_DRAFTS?: string;
 }
 
 export interface OwnerScope extends ManagementScope {
   drafts?: DraftScope;
+  documents?: import('@mote/storage').DocumentScope;
+  shareCapabilities: ShareLinkCapabilities;
+}
+
+function shareCapabilities(
+  env: Env,
+  canEditAccess: boolean,
+  sites: boolean,
+): ShareLinkCapabilities {
+  const mode = env.MOTE_SHARE_LINKS;
+  if (mode !== 'read' && mode !== 'write') return { mode: 'off', create: [], actions: [] };
+  const actions: ShareLinkCapabilities['actions'] = ['share-link-status'];
+  const create: ShareLinkCapabilities['create'] = [];
+  if (!canEditAccess) return { mode: 'read', create, actions };
+  if (mode === 'write') {
+    actions.push('create-share-link', 'rotate-share-link');
+    if (env.MOTE_PUBLICATION_RECOVERY === 'write') {
+      create.push('document');
+      if (sites) create.push('site');
+    }
+  }
+  // Preserve owner revocation when issuance is rolled back.
+  actions.push('revoke-share-link');
+  return { mode, create, actions };
 }
 
 // The API Access assertion and a server-side publisher mapping have already
@@ -65,15 +95,29 @@ export function managementScope(
     aliases,
   };
   const drafts = env.MOTE_SITE_DRAFTS;
+  const versions = env.MOTE_DOCUMENT_VERSIONS;
+  const canEditAccess = mode === 'write' && target.accessEnabled === true;
+  const capabilities = shareCapabilities(env, canEditAccess, sites);
   return {
     ...scope,
     sites,
+    shareLinks: capabilities.mode === 'off' ? undefined : capabilities.mode,
+    shareCapabilities: capabilities,
+    documents:
+      versions === 'write' || versions === 'read'
+        ? {
+            ...scope,
+            bucket: env.DOCUMENTS,
+            writable:
+              mode === 'write' && versions === 'write' && env.MOTE_PUBLICATION_RECOVERY === 'write',
+          }
+        : undefined,
     drafts:
       sites && (drafts === 'read' || drafts === 'write')
         ? { ...scope, bucket: env.DOCUMENTS, writable: mode === 'write' && drafts === 'write' }
         : undefined,
     canEditAliases: mode === 'write' && sites && aliases.writable,
-    canEditAccess: mode === 'write' && target.accessEnabled === true,
+    canEditAccess,
   };
 }
 
@@ -94,18 +138,6 @@ export function draftScope(
   if (scope && (action === 'list-drafts' || scope.writable)) return scope;
 }
 
-const statuses: Record<ManagementCode, number> = {
-  INVALID_ARGUMENT: 400,
-  UNAUTHORIZED: 401,
-  FORBIDDEN: 403,
-  TARGET_UNAVAILABLE: 404,
-  MANAGEMENT_UNAVAILABLE: 404,
-  REVISION_CONFLICT: 409,
-  DRAFT_STALE: 409,
-  SUBDOMAIN_UNAVAILABLE: 409,
-  STATE_CONFLICT: 409,
-  RESULT_UNKNOWN: 500,
-};
 export function managementFailure(error: unknown) {
   if (error instanceof InvalidAccess) return new ManagementError('INVALID_ARGUMENT');
   return error instanceof ManagementError ? error : new ManagementError('RESULT_UNKNOWN');
@@ -152,6 +184,14 @@ export async function handleManagement(
       return Response.json(live, { headers });
     }
     const value = await readManagement(request);
+    if (shareLinkCapabilityRequest.safeParse(value).success)
+      return Response.json(scope.shareCapabilities, { headers });
+    const share = shareLinkRequest.safeParse(value);
+    if (share.success) {
+      if (!scope.shareCapabilities.actions.includes(share.data.action))
+        throw new ManagementError('FORBIDDEN');
+      return Response.json(await manageShareLink(scope, share.data), { headers });
+    }
     const parsed = managementRequest.safeParse(value);
     if (parsed.success)
       return Response.json(await managePublication(scope, parsed.data), { headers });
@@ -163,6 +203,9 @@ export async function handleManagement(
   } catch (error) {
     if (error instanceof PublishError) throw error;
     const { code, message } = managementFailure(error);
-    return Response.json({ error: { code, message } }, { status: statuses[code], headers });
+    return Response.json(
+      { error: { code, message } },
+      { status: managementStatuses[code], headers },
+    );
   }
 }

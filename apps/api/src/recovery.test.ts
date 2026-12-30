@@ -1,6 +1,7 @@
 import { expect, it, vi } from 'vitest';
 import { env as bindings } from 'cloudflare:workers';
 import { operationIdSchema } from '@mote/protocol';
+import { deleteDocumentVersion } from '@mote/storage';
 import { createApiWorker, type Env } from './index.js';
 import { ownerEnv } from './test-catalog.js';
 
@@ -517,6 +518,51 @@ it('shares one write boundary for all remote MCP publications and owner tools', 
   await publish('promote_site_draft', 'promote-draft', { siteId, deploymentId, version, revision });
 });
 
+it('recovers an interrupted remote MCP draft without creating a client operation', async () => {
+  const env = await fixture();
+  const { CATALOG: db } = env;
+  const site = (await rpc(env, call('publish_html', { html: 'live' }))).result.structuredContent;
+  const { siteId } = site;
+  expect(site).not.toHaveProperty('operationId');
+  await db
+    .prepare(
+      `CREATE TRIGGER interrupt_save BEFORE UPDATE ON operations WHEN NEW.action='save-draft'
+     AND NEW.result<>'pending' BEGIN SELECT RAISE(ABORT,'interrupted'); END`,
+    )
+    .run();
+  try {
+    const draft = await rpc(env, call('save_html_draft', { siteId, html: 'draft' }));
+    expect(draft.result.isError).toBe(true);
+  } finally {
+    await db.prepare('DROP TRIGGER interrupt_save').run();
+  }
+  const audit = await db
+    .prepare(
+      `SELECT operation_id FROM operations WHERE action='save-draft' AND result='pending'
+     AND publication_id=(SELECT id FROM publications WHERE public_id=?)`,
+    )
+    .bind(siteId)
+    .first<{ operation_id: string }>();
+  const op = audit!.operation_id;
+  await db
+    .prepare("UPDATE operations SET created_at='2000-01-01T00:00:00.000Z' WHERE operation_id=?")
+    .bind(op)
+    .run();
+  await owner.scheduled({} as ScheduledController, { ...env, MOTE_PUBLICATION_RECOVERY: 'read' });
+  expect(
+    await db
+      .prepare(
+        `SELECT result FROM operations JOIN publication_cleanup ON audit_id=operation_id
+     WHERE operation_id=?`,
+      )
+      .bind(op)
+      .first(),
+  ).toEqual({ result: 'failed' });
+  expect(
+    await db.prepare('SELECT 1 FROM publication_requests WHERE audit_id=?').bind(op).first(),
+  ).toBeNull();
+});
+
 it('leaves maintenance disabled unless explicitly enabled on managed storage', async () => {
   const env = await fixture();
   const prepare = vi.fn();
@@ -605,4 +651,138 @@ it('does not turn an unconfirmed terminal transition into a definite refusal', a
   } finally {
     await env.CATALOG.prepare('DROP TRIGGER skip_rejection').run();
   }
+});
+
+const versions = '/api/v1/document-versions';
+function versionWrite(
+  id: string,
+  revision: number,
+  data: FormData | number,
+  operationId: string = crypto.randomUUID(),
+) {
+  const req =
+    typeof data === 'number'
+      ? post(versions + '/rollback', { version: data }, operationId)
+      : post(versions + '/update', data, operationId);
+  req.headers.set('Mote-Document-Id', id);
+  req.headers.set('Mote-If-Revision', String(revision));
+  return req;
+}
+function replacement() {
+  const form = markdown();
+  form.set(
+    'manifest',
+    JSON.stringify({
+      version: 1,
+      entry: 'report.md',
+      assets: [{ field: 'asset_0', references: ['a.png'] }],
+    }),
+  );
+  form.set('document', new File(['# Updated\n\n![a](a.png)'], 'report.md'));
+  return form;
+}
+
+it('requires an owner and a live matching revision before reading a replacement', async () => {
+  const env = { ...(await fixture()), MOTE_DOCUMENT_VERSIONS: 'write' };
+  const id = 'A'.repeat(16);
+  for (const [config, worker, status] of [
+    [env, other, 403],
+    [{ ...env, MOTE_DOCUMENT_VERSIONS: 'read' }, owner, 403],
+    [{ ...env, MOTE_MANAGEMENT_MODE: 'read' }, owner, 403],
+    [{ ...env, MOTE_STORAGE_MODE: 'migrating' }, owner, 403],
+    [{ ...env, MOTE_PUBLICATION_RECOVERY: 'off' }, owner, 403],
+    [env, owner, 404],
+  ] as const) {
+    const req = versionWrite(id, 2, replacement());
+    await send(config, req, status, worker);
+    expect(req.bodyUsed).toBe(false);
+  }
+  const create = post('/api/v1/publish', replacement());
+  create.headers.set('Mote-Document-Id', id);
+  await send(env, create, 400);
+  expect(create.bodyUsed).toBe(false);
+  const misplaced = replacement();
+  misplaced.set(
+    'manifest',
+    JSON.stringify({ version: 1, entry: 'report.md', assets: [], documentId: id, revision: 2 }),
+  );
+  await send(env, post('/api/v1/publish', misplaced), 400);
+  expect(await query(env)).not.toHaveProperty(
+    'actions',
+    expect.arrayContaining(['update-document']),
+  );
+});
+
+it('keeps complete snapshots, the original URL and password, rejects stale writes and recovers historical receipts', async () => {
+  const env = { ...(await fixture()), MOTE_DOCUMENT_VERSIONS: 'write' };
+  const createId = crypto.randomUUID();
+  const { id, url } = await (
+    await send(env, post(endpoint + '/publish', markdown(), createId), 201)
+  ).json<{ id: string; url: string }>();
+  const list = async () =>
+    (await send(env, post(versions, { action: 'list', documentId: id }))).json();
+  expect(await list()).toMatchObject({
+    currentVersion: 1,
+    revision: 2,
+    items: [{ version: 1, assetCount: 1 }],
+  });
+  await send(env, versionWrite(id, 2, markdown()), 400);
+  const op = crypto.randomUUID();
+  expect(await (await send(env, versionWrite(id, 2, replacement(), op))).json()).toMatchObject({
+    operationId: op,
+    id,
+    url,
+    version: 2,
+    previousVersion: 1,
+    revision: 3,
+    access: { mode: 'password' },
+  });
+  expect(await list()).toMatchObject({
+    revision: 3,
+    currentVersion: 2,
+    items: [
+      { version: 2, assetCount: 1 },
+      { version: 1, assetCount: 1 },
+    ],
+  });
+  const stale = versionWrite(id, 2, replacement());
+  await send(env, stale, 409);
+  expect(stale.bodyUsed).toBe(false);
+  await send(env, versionWrite(id, 3, replacement(), op), 409);
+  expect(await (await send(env, versionWrite(id, 3, 1))).json()).toMatchObject({
+    id,
+    url,
+    revision: 4,
+    version: 1,
+    previousVersion: 2,
+  });
+  expect(await query(env, op)).toMatchObject({
+    action: 'update-document',
+    status: 'committed',
+    receipt: { version: 2, revision: 3, id, url },
+    current: { liveVersion: 1, isCurrent: false },
+  });
+  expect(await query(env, op, other)).toMatchObject({ status: 'unknown' });
+  const next = await send(env, versionWrite(id, 4, replacement()));
+  expect(await next.json()).toMatchObject({ version: 3, previousVersion: 1, revision: 5 });
+  expect(await query(env, createId)).toMatchObject({ status: 'committed', receipt: { id, url } });
+  await deleteDocumentVersion(
+    {
+      db: env.CATALOG,
+      bucket: env.DOCUMENTS,
+      domain: 'mote.pub',
+      spaceId: 'personal',
+      actorId: 'alice',
+      writable: true,
+    },
+    env.DOCUMENTS,
+    id,
+    5,
+    1,
+    false,
+  );
+  const retired = await query(env, createId);
+  expect(retired).toMatchObject({ status: 'committed', receiptAvailable: false });
+  expect(retired).not.toHaveProperty('receipt');
+  expect(await query(env, op)).toMatchObject({ receipt: { version: 2, id, url } });
 });

@@ -13,6 +13,9 @@ routes = [{ pattern = "mote.pub/*", zone_name = "mote.pub" }]
 
 [vars]
 MOTE_STORAGE_MODE = "managed"
+MOTE_SITE_DOMAIN = "mote.pub"
+MOTE_SITE_ALIASES = "write"
+MOTE_SHARE_LINKS = "write"
 
 # Consult the catalog before serving any document or asset.
 [cache]

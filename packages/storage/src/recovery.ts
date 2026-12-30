@@ -7,6 +7,7 @@ import {
 } from '@mote/protocol';
 import { DAY, digest } from './access.js';
 import type { CatalogDatabase } from './catalog.js';
+import { documentTableQuery } from './document-roots.js';
 
 export interface RecoveryScope {
   db: CatalogDatabase;
@@ -14,6 +15,7 @@ export interface RecoveryScope {
   spaceId: string;
   subject: string;
   canManageDrafts: boolean;
+  canManageDocuments?: boolean;
   canReadSettings?: boolean;
   canReadSiteSettings?: boolean;
   aliases: AliasPolicy;
@@ -30,7 +32,7 @@ export interface OperationLease {
 export class OperationReused extends Error {}
 export class OperationLimited extends Error {}
 
-const LEASE = 15 * 60_000;
+export const LEASE = 15 * 60_000;
 export const RETENTION = 30 * DAY;
 export const DRAIN = 15 * 60_000;
 
@@ -57,6 +59,8 @@ export async function reserveOperation(
   action: OperationAction,
 ): Promise<OperationLease> {
   const { db, domain, spaceId } = scope;
+  if ((action === 'update-document' || action === 'rollback-document') && !scope.canManageDocuments)
+    throw new Error('Document management unavailable');
   if ((action === 'save-draft' || action === 'promote-draft') && !scope.canManageDrafts)
     throw new Error('Draft management unavailable');
   const { owner, space, key } = await operationKeys(scope, operationId);
@@ -89,11 +93,15 @@ export async function reserveOperation(
 
 // Each upload checks its deadline before starting another R2 put. D1 also
 // fences reservations and commits against its own clock and current executor.
-export function checkOperationWrite(operation?: OperationLease) {
+export function checkOperationWrite(operation?: Pick<OperationLease, 'until'>) {
   if (operation && Date.now() >= operation.until) throw new Error('Publication lease expired');
 }
 
-export async function limitQueries(db: CatalogDatabase, owner: string, space: string) {
+export async function limitAndCheckDocumentTable(
+  db: CatalogDatabase,
+  owner: string,
+  space: string,
+) {
   const now = Date.now();
   const limit = (scope: string, max: number) =>
     db
@@ -105,8 +113,15 @@ export async function limitQueries(db: CatalogDatabase, owner: string, space: st
     WHERE reset_at<=? OR attempts<?`,
       )
       .bind(scope, now + 60_000, now, now, now, max);
-  const result = await db.batch([limit(owner, 60), limit(space, 600)]);
-  if (result.some((row) => row.meta.changes !== 1)) throw new OperationLimited();
+  // Reuse the rate-limit round trip. Never cache a pre-migration result.
+  const [user, workspace, table] = await db.batch([
+    limit(owner, 60),
+    limit(space, 600),
+    documentTableQuery(db),
+  ]);
+  if (user?.meta.changes !== 1 || workspace?.meta.changes !== 1) throw new OperationLimited();
+  if (!table?.results) throw new Error('Document version schema unavailable');
+  return table.results.length > 0;
 }
 
 export const auditAction = `CASE r.action
@@ -118,13 +133,15 @@ export const matchingAudit = `o.operation_id=r.audit_id AND o.publication_id=r.p
 // The audit is authoritative only together with the matching object. A
 // missing or inconsistent bound row stays fenced for manual reconciliation.
 export const unpublished = `
-  o.result IN ('pending','failed') AND p.layout='managed' AND (
+  o.result IN ('pending','failed') AND (
+    (o.action='update-document' AND p.kind='document' AND o.next_version=o.operation_id AND o.expected_revision<=p.revision)
+    OR (p.layout='managed' AND (
     (o.action='publish' AND p.creation_op=o.operation_id AND p.state='pending' AND p.revision=1
       AND ((p.kind='document' AND o.next_version IS NULL)
         OR (p.kind='site' AND s.current_deployment IS NULL AND d.state='pending' AND d.version=1)))
     OR (o.action IN ('deploy','save-draft') AND p.kind='site' AND o.next_version IS NOT NULL
       AND d.deployment_id IS NULL AND s.site_id IS NOT NULL)
-  )`;
+  )))`;
 
 export function terminateOperation(
   db: CatalogDatabase,

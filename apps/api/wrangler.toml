@@ -12,6 +12,9 @@ routes = [{ pattern = "mote.pub/api/*", zone_name = "mote.pub" }]
 
 # No [cache] here: the API must never be cached (baseline §8.2).
 
+[triggers]
+crons = ["*/5 * * * *"]
+
 # Public base URL used to build document URLs in publish responses.
 [vars]
 MOTE_STORAGE_MODE = "managed"
@@ -19,6 +22,10 @@ MOTE_SITE_DOMAIN = "mote.pub"
 MOTE_SITE_ALIASES = "write"
 MOTE_ACCESS_WRITES = "enabled"
 MOTE_MANAGEMENT_MODE = "write"
+MOTE_SITE_DRAFTS = "write"
+MOTE_PUBLICATION_RECOVERY = "write"
+MOTE_DOCUMENT_VERSIONS = "write"
+MOTE_SHARE_LINKS = "write"
 VIEWER_BASE_URL = "https://mote.pub"
 MOTE_AUTH_MODE = "cloudflare-access"
 # Production Access application; these identifiers are not credentials.
@@ -50,8 +57,17 @@ routes = [
   { pattern = "test.mote.pub/api/*", zone_name = "mote.pub" },
 ]
 
+[env.access-test.triggers]
+crons = ["*/5 * * * *"]
+
 [env.access-test.vars]
 MOTE_STORAGE_MODE = "managed"
+MOTE_SITE_DOMAIN = "test.mote.pub"
+MOTE_SITE_ALIASES = "write"
+MOTE_ACCESS_WRITES = "enabled"
+MOTE_MANAGEMENT_MODE = "write"
+MOTE_SITE_DRAFTS = "write"
+MOTE_PUBLICATION_RECOVERY = "write"
 VIEWER_BASE_URL = "https://test.mote.pub"
 MOTE_AUTH_MODE = "cloudflare-access"
 MOTE_ACCESS_ISSUER = "https://flc1125.cloudflareaccess.com"

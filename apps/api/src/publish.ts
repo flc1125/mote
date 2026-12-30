@@ -1,6 +1,7 @@
 import {
   detectImageMimeType,
   extractDocumentTitle,
+  extractLocalImageReferences,
   generateAssetId,
   generateDocumentId,
   MAX_BUNDLE_BYTES,
@@ -16,6 +17,7 @@ import {
   validatePublishManifest,
   type DocumentManifest,
   type PublishManifest,
+  type PublishResponse,
 } from '@mote/protocol';
 
 import {
@@ -38,6 +40,7 @@ export type PublishTarget =
       db: CatalogDatabase;
       actor: PublicationActor;
       accessEnabled?: boolean;
+      shareEnabled?: boolean;
     };
 
 /** A publish failure that maps to a client-facing error response (§18). */
@@ -58,10 +61,18 @@ export const accessFields = [
   'expiresIn',
   'expiresAt',
   'generatedPassword',
+  'shareLink',
+  'shareLinkExpiresIn',
+  'shareLinkExpiresAt',
+  'shareUrl',
+  'allowShareLinkInChat',
 ];
 // Validate the versioned envelope before passing the content-only manifest
 // through the existing v1 validators. Secrets never enter a stored bundle.
-export async function takeAccess(form: FormData, enabled: boolean, update = false) {
+export async function takeAccess(
+  form: FormData,
+  { enabled, update, shareDomain }: { enabled?: boolean; update?: boolean; shareDomain?: string },
+) {
   const invalid = () => new PublishError(ErrorCode.MalformedRequest, 'invalid access settings');
   if (
     accessFields.some((k) => k !== 'password' && form.has(k)) ||
@@ -91,9 +102,11 @@ export async function takeAccess(form: FormData, enabled: boolean, update = fals
   if (update || form.getAll('password').length > 1) throw invalid();
   if (!enabled) throw new PublishError(ErrorCode.Forbidden, 'protected publishing disabled');
   const { access, ...manifest } = value;
+  if (access?.shareLink === true && !shareDomain)
+    throw new PublishError(ErrorCode.Forbidden, 'share links unavailable');
   const password = form.get('password') ?? undefined;
   try {
-    const prepared = await prepareAccess(access, password);
+    const prepared = await prepareAccess(access, password, shareDomain);
     form.delete('password');
     form.set('manifest', JSON.stringify({ ...manifest, version: 1 }));
     return prepared;
@@ -116,6 +129,13 @@ export interface PreparedBundle {
   entryName: string;
   markdownBytes: Uint8Array;
   assets: PreparedAsset[];
+}
+
+export function documentReceipt(
+  { id, access, generatedPassword, shareUrl, shareLinkExpiresAt }: PreparedBundle & AccessReceipt,
+  origin: string,
+): PublishResponse {
+  return { id, url: origin + '/' + id, access, generatedPassword, shareUrl, shareLinkExpiresAt };
 }
 
 const MAX_ID_GENERATION_ATTEMPTS = 5;
@@ -151,8 +171,9 @@ export async function prepareBundle(
   form: FormData,
   bucket: R2Bucket,
   random?: RandomSource,
+  targetId?: string,
 ): Promise<PreparedBundle> {
-  if (form.has('subdomain') || form.has('siteId'))
+  if (form.has('documentId') || form.has('revision') || form.has('subdomain') || form.has('siteId'))
     throw new PublishError(ErrorCode.MalformedRequest, 'Site options are invalid for Markdown');
   // --- document field ---
   const documentField = form.get('document');
@@ -224,8 +245,27 @@ export async function prepareBundle(
     throw new PublishError(ErrorCode.BundleTooLarge, sizeResult.issues.join('; '));
   }
 
+  if (targetId) {
+    // A replacement is a complete snapshot. A missing image must not silently
+    // disappear when an inline MCP call or a partial manifest omits its bytes.
+    const supplied = new Set<string>();
+    for (const { references } of assetEntries) {
+      for (const reference of references) {
+        if (supplied.has(reference))
+          throw new PublishError(ErrorCode.InvalidDocument, 'ambiguous document image reference');
+        supplied.add(reference);
+      }
+    }
+    const images = extractLocalImageReferences(new TextDecoder().decode(markdownBytes));
+    if (images.some((reference) => !supplied.has(reference)))
+      throw new PublishError(
+        ErrorCode.InvalidDocument,
+        'include all local images in the replacement',
+      );
+  }
+
   // --- IDs & hashes ---
-  const id = await allocateDocumentId(bucket, random);
+  const id = targetId ?? (await allocateDocumentId(bucket, random));
 
   const usedAssetIds = new Set<string>();
   const assets: PreparedAsset[] = [];
@@ -256,8 +296,8 @@ export async function commitBundle(
   layout: Layout = 'legacy',
   createdAt = new Date().toISOString(),
   operation?: OperationLease,
+  root = documentRoot(layout, bundle.id),
 ): Promise<void> {
-  const root = documentRoot(layout, bundle.id);
   for (const asset of bundle.assets) {
     checkOperationWrite(operation);
     await bucket.put(`${root}/assets/${asset.id}`, asset.bytes, {
@@ -298,7 +338,10 @@ export async function publishDocument(
   source: 'rest' | 'mcp-http',
   operation?: OperationLease,
 ) {
-  const access = await takeAccess(form, target.mode === 'managed' && !!target.accessEnabled);
+  const access = await takeAccess(form, {
+    enabled: target.mode === 'managed' && target.accessEnabled,
+    shareDomain: target.mode === 'managed' && target.shareEnabled ? operation?.domain : undefined,
+  });
   const bundle: PreparedBundle & AccessReceipt = await prepareBundle(form, bucket);
   const assetBytes = bundle.assets.reduce((sum, asset) => sum + asset.bytes.length, 0);
   const stats = {
@@ -364,4 +407,29 @@ export async function publishDocument(
 export function isDefinitelyTooLarge(contentLength: number): boolean {
   // 1 MiB slack for multipart boundaries, headers and the manifest part.
   return contentLength > MAX_BUNDLE_BYTES + 1024 * 1024;
+}
+
+export async function publicationForm(request: Request) {
+  // Early reject before buffering the body (§14).
+  const contentLength = Number(request.headers.get('Content-Length') ?? '0');
+  if (isDefinitelyTooLarge(contentLength)) {
+    throw new PublishError(ErrorCode.BundleTooLarge, 'request body exceeds the bundle limit');
+  }
+
+  const contentType = request.headers.get('Content-Type') ?? '';
+  if (!contentType.toLowerCase().startsWith('multipart/form-data')) {
+    throw new PublishError(
+      ErrorCode.UnsupportedMediaType,
+      'Content-Type must be multipart/form-data',
+    );
+  }
+
+  let form: FormData;
+  try {
+    form = await request.formData();
+  } catch {
+    throw new PublishError(ErrorCode.MalformedRequest, 'could not parse multipart body');
+  }
+
+  return form;
 }

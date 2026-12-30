@@ -1,12 +1,12 @@
 import { createHash } from 'node:crypto';
-import { lstat, open, readdir, realpath, unlink } from 'node:fs/promises';
-import { dirname, join, resolve } from 'node:path';
+import { open, readdir, unlink } from 'node:fs/promises';
+import { dirname, join } from 'node:path';
 import { isSha256Hex } from '@mote/core';
 import { operationActionSchema, operationIdSchema, type OperationAction } from '@mote/protocol';
 import { apiOrigin } from './auth/urls.js';
 import { defaultConfigPath } from './config.js';
 import { CliError } from './errors.js';
-import { readRecord, safeDirectory, save } from './site-project.js';
+import { projectIdentity, readRecord, safeDirectory, save } from './site-project.js';
 
 const QUERY_WINDOW_MS = 30 * 86400000;
 type Instance = { apiUrl: string; configPath?: string };
@@ -34,10 +34,7 @@ export function targetDigest(...fields: (string | number | boolean | null | unde
 
 async function projectDigest(projectRoot?: string) {
   if (projectRoot === undefined) return;
-  const path = resolve(projectRoot);
-  const info = await lstat(path);
-  if (!projectRoot || !info.isDirectory()) throw new Error();
-  return digest(JSON.stringify([await realpath(path), info.dev, info.ino]));
+  return (await projectIdentity(projectRoot)).digest;
 }
 
 function storage(instance: Instance) {

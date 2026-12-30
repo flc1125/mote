@@ -35,7 +35,7 @@ export async function writeSnapshot(
   job: SnapshotId,
   files: PreparedSiteFile[],
   written?: string[],
-  operation?: OperationLease,
+  operation?: Pick<OperationLease, 'until'>,
 ) {
   const { siteId, deploymentId } = job;
   const prefix = deploymentRoot(siteId, deploymentId);

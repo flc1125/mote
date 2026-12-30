@@ -1,7 +1,7 @@
 interface:
   display_name: 'Mote'
-  short_description: 'Publish Sites, review private drafts and manage Mote links'
+  short_description: 'Publish and update Markdown and Sites with Mote'
   icon_small: './assets/icon.png'
   icon_large: './assets/icon.svg'
   brand_color: '#EF5552'
-  default_prompt: 'Use $mote for the requested task. Verify the instance and Site ID before an update. Check settings for project-linked targets, management and drafts. Keep previews local unless online review is requested. Use protected creation for restricted sharing. Wait for approval to promote a draft. After an interruption, look up the original operation without resubmitting. Report the result and access conditions.'
+  default_prompt: 'Use $mote for the requested Markdown or Site task, verify the target and access settings before an update, and check the original operation after an interruption.'

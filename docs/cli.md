@@ -149,6 +149,10 @@ These options apply to publishing. Login, status and logout have separate option
 | `--token`               | Publish token (overrides `MOTE_TOKEN`)                                     |
 | `--auth-mode`           | Select `token`, `oauth` or `service`; no implicit fallback                 |
 | `--api`                 | API base URL (overrides `MOTE_API_URL`)                                    |
+| `--link`                | Create a new Markdown document and [link the file](#markdown-versions)     |
+| `--share-link`          | Issue a [one-click link](#one-click-share-links) with a password           |
+| `--update`              | Replace the Markdown document linked to the file                           |
+| `--document <id>`       | Update one verified Markdown ID without changing local links               |
 | `--subdomain <name>`    | Request a subdomain on a new Site (mutually exclusive with `--site`)       |
 | `--site <site-id>`      | Publish an HTML file or directory to an existing site                      |
 | `--no-assets`           | Skip local-image uploads; preserve the original Markdown references        |
@@ -211,9 +215,42 @@ mote report.html --expires-at 2030-01-15T18:00:00+08:00
 
 If the server rejects protection or the response is uncertain, check Admin before trying again. Never retry without the requested restrictions.
 
+## One-click share links
+
+Anyone with the **complete link**, including the part after `#`, can open the current document or live Site without typing the password. They can forward it and use it again. The normal address still prompts for the password in a fresh browser. If you want to send the password separately, share only the normal address and omit `--share-link`.
+
+Check for `--share-link` in `mote --help` and sign in with owner OAuth. This feature needs an enabled HTTPS instance and [publication recovery](#recover-a-publication). The CLI checks both before uploading. These examples create separate publications.
+
+```sh
+mote ./dist --generate-password --share-link --expires-in 7d
+mote report.md --link --password --share-link --share-link-expires-in 24h
+```
+
+The first link follows the Site's seven-day deadline. The second lasts 24 hours and the document has no deadline. `--link` remembers only the Markdown association. Use either `--share-link-expires-in` or `--share-link-expires-at` to set a separate deadline no later than the publication's. With neither deadline, the link stays valid until revoked or the protection changes.
+
+Use `--share-link` only on a new publication with `--password` or `--generate-password`. The CLI shows a newly issued link once in an interactive terminal. It rejects pipes, redirection and `--json` before sending requests. Only the current version and its resources are accessible with this link. Updates, rollbacks, promotions and alias changes preserve it. Drafts and version previews stay outside its scope.
+
+### Manage a one-click link
+
+For a known password-protected publication, choose the relevant command. Both `document "$DOC_ID"` and `site "$SITE_ID"` work with every action.
+
+```sh
+mote access share-link show site "$SITE_ID" --json
+mote access share-link create document "$DOC_ID" --expires-in 24h
+mote access share-link rotate site "$SITE_ID"
+mote access share-link revoke site "$SITE_ID"
+```
+
+- `show` returns the status, deadline, issue time, revision and available actions. It never returns the secret. Each publication has at most one active link.
+- `create` and `rotate` require interactive confirmation. Here `--expires-in` and `--expires-at` apply only to the link. Rotation invalidates the old link and its sessions. Without a new deadline it preserves the previous absolute deadline or continues following the publication.
+- If a link leaks, use `revoke`. This invalidates its sessions and leaves password access intact. Scripts can use `--if-revision "$REVISION" --yes --json` after reviewing `show`. Revoking all reader sessions separately keeps the link usable.
+- Changing or removing the password, disabling the publication or letting it expire invalidates the link permanently. Extending the deadline before expiry can extend a link that follows the publication.
+
+After an interrupted upload, check the original operation and then `show`. Neither query can recover a password or link. An active status alone cannot confirm an interrupted rotation. Review the current state before replacing a lost link. If you also need a new password, reset it first.
+
 ## Manage existing links
 
-On an instance with [owner management](deployment.md#owner-management) enabled, sign in as the owner with OAuth. Check `mote access --help` and `mote site --help`. The published `mote-cli@0.9.1` package only supports setting a subdomain, password or expiry at creation. Use the publication receipt's `id` for a document or `siteId` for a Site. Look up a missing ID in Admin. No source files or new deployment are needed.
+On an instance with [owner management](deployment.md#owner-management) enabled, sign in as the owner with OAuth. Check `mote access --help` and `mote site --help`. Managing existing links requires `mote-cli` 0.10.0 or later. Version 0.9.1 supports these settings only at creation. Use the publication receipt's `id` for a document or `siteId` for a Site. Look up a missing ID in Admin. No source files or new deployment are needed.
 
 ```sh
 mote access show site "$SITE_ID" --json
@@ -252,7 +289,7 @@ Use the revision returned by each successful write, even when `changed` is false
 
 ## Local Site checks and project links
 
-These commands are available in the source build. Check `mote site --help` on an installed client. They do not log in, upload files, contact the instance or change a live Site.
+These commands are available in `mote-cli` 0.10.0 and later. Check `mote site --help` on your installed client. They do not log in, upload files, contact the instance or change a live Site.
 
 ### Check a static build
 
@@ -283,7 +320,7 @@ mote site status --json
 
 `link` stores the local association only. Use a relative output directory without symlinks or parent traversal. Reserve `.` for a dedicated static root. Repeating a confirmed association returns `changed: false`. To replace a different association, verify the old target and explicitly run `mote site unlink --if-site "$SITE_ID" --json` first. This leaves the live site, custom name and access policy intact.
 
-- `unlinked` means there is no project record. `unverified` means this profile cannot confirm the record. After copying, moving or editing a project, verify the original receipt independently before explicitly linking it again.
+- `unlinked` means there is no project record. `unverified` means this profile cannot confirm the record. This includes older confirmations based on the path alone, copied or moved projects, a replacement directory at the same path and edited records. Verify the Site ID and instance against the original receipt before running `mote site link` again. A status check never renews a confirmation.
 - For `linked`, check `link.api`, `link.siteId` and `link.directory`. If `directoryExists` is false, rebuild the missing output. A saved association grants no permissions. An agent using it to recover a target must read current owner settings with `mote access show site "$SITE_ID" --json` before updating. If that read fails, stop automatic target selection.
 - **Only an explicit `mote ./dist --site "$SITE_ID" --json` updates the Site.** `mote ./dist` still creates another Site. Neither command saves or replaces the association. If publication succeeds but linking fails, keep the receipt and repair only the link.
 
@@ -291,7 +328,7 @@ Keep `.mote/site.json` private. Its four fields are `schemaVersion`, API origin,
 
 ## Private Site drafts
 
-On an instance with [draft support enabled](deployment.md#private-site-drafts), sign in with owner OAuth. Check `mote site --help` for these source-build commands. Start with a verified Site ID and review the complete output directory, including scripts and external requests.
+On an instance with [draft support enabled](deployment.md#private-site-drafts), sign in with owner OAuth. Use `mote-cli` 0.10.0 or later and check `mote site --help` for the draft commands. Start with a verified Site ID and review the complete output directory, including scripts and external requests.
 
 ```sh
 mote site check ./dist --json
@@ -307,7 +344,7 @@ Promotion keeps the original address, alias, password and expiration. Expired an
 
 ## Recover a publication
 
-The source build tracks new Markdown documents, new Sites, Site updates, private draft saves and promotions on [enabled instances](deployment.md#publication-recovery). Check `mote --help`. On a supported server the CLI records a private operation ID before sending each write. Automation can allocate and save its own lowercase UUID v4 and require tracking with `--operation-id "$OPERATION_ID"`. Use a different ID for every action, including saving and promoting the same draft.
+On [enabled instances](deployment.md#publication-recovery), `mote-cli` 0.10.0 and later track new Markdown documents, new Sites, Site updates, private draft saves and promotions. Starting in 0.11.0, [Markdown updates and rollbacks](#markdown-versions) always require tracking. The CLI records a private operation ID before sending each write. Check `mote operation --help` for lookup commands. Automation can allocate and save its own lowercase UUID v4 and require tracking with `--operation-id "$OPERATION_ID"`. Use a different ID for every action, including saving and promoting the same draft.
 
 If the response disappears, stop writing. List local records or go straight to the second command if you already know the ID.
 
@@ -329,7 +366,7 @@ For example, `receipt.version: 5` with `current.liveVersion: 6` means your opera
 
 Terminal results are queryable for 30 days. Confirmed records leave the pending list. `mote operation forget "$OPERATION_ID" --yes` removes only the local record. It cannot cancel a pending write or free the ID for reuse. Keep IDs out of URLs, source control and shared logs.
 
-On a known legacy instance or with recovery off, implicit uploads can proceed untracked. The terminal warns and the success JSON has no `operationId`. An explicit ID, read-only recovery or an inconclusive capability check prevents fallback.
+On a known legacy instance or with recovery off, ordinary uploads without an operation ID can proceed untracked. The terminal warns and the success JSON has no `operationId`. A request for a one-click link at creation, an explicit ID, read-only recovery or an inconclusive capability check prevents fallback.
 
 ## Static sites
 
@@ -414,3 +451,31 @@ For more specific authentication errors:
 A timeout or server error can occur after the write commits. [Check the operation](#recover-a-publication) before doing anything else. For an untracked request, keep any trusted receipt and ask the administrator to check the instance and request time. A Site's current version alone cannot identify an earlier write. Never retry automatically. A second upload could create a duplicate document or replace someone else's work.
 
 Do not include credentials, operation IDs or private URLs in shared logs or bug reports. `mote auth status` only checks authentication.
+
+## Markdown versions
+
+Use `mote-cli` 0.11.0 or later and check `mote doc --help`. Online history requires owner OAuth on a [version-enabled instance](deployment.md#markdown-versions). Updates and rollbacks also require writable management and publication recovery. Plain `mote report.md` always creates an independent URL, even for a linked file.
+
+```sh
+# Create and link once
+mote report.md --link
+
+# In a later session, after reviewing the current version and your edits
+mote doc status report.md
+mote doc versions report.md
+mote report.md --update
+
+# Review history, then switch the original link back without changing local files
+mote doc versions report.md --json
+mote doc rollback report.md --version 1
+```
+
+For an existing URL, verify the ID in Admin or the original receipt and run `mote doc link report.md "$DOC_ID"`. Use `mote doc list` to see local associations. `mote doc unlink report.md --if-document "$DOC_ID"` removes just that association. After a rename, unlink the old path and link the new one. These commands are offline. One private `.mote/documents.json` per project stores one API origin and relative paths mapped to document IDs. Keep it outside Git. It can coexist with `.mote/site.json`. The project root defaults to the working directory. Use `--project <root>` to select another root. Verify copied or edited records independently before relinking.
+
+For older history, pass `--before` with the `nextBefore` value from the previous page. Stop when it is `null`.
+
+For a one-time replacement use `mote report.md --document "$DOC_ID"`. For history or rollback without a file, replace the path with `--document "$DOC_ID"`. Commands support `--json`. In scripts read `revision` using `mote doc versions report.md --json` when reviewing the current content. Pass that exact number with `--if-revision "$REVISION" --yes` to update or roll back. A stale revision stops the write. Review the changes again before continuing.
+
+Each update replaces the full Markdown and uploaded images for existing readers. Existing passwords, sessions and deadlines stay in effect. An old image URL works only while its version is current. External resources can change independently. Admin provides private history previews and deletion of noncurrent versions. Rollback changes the current pointer. The next update uses a new version number above all previous versions.
+
+If publishing succeeded but linking failed, save the receipt and run only `mote doc link`. For an uncertain result use [publication recovery](#recover-a-publication). Never replay the upload automatically.

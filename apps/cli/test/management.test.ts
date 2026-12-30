@@ -234,6 +234,24 @@ it('distinguishes an old API from a missing publication', async () => {
     expect(result.requests).toHaveLength(1);
   }
 });
+it.each([
+  [408, 'TARGET_UNAVAILABLE'],
+  [409, 'TARGET_UNAVAILABLE'],
+  [404, 'REVISION_CONFLICT'],
+  [400, 'DRAFT_STALE'],
+  [401, 'FORBIDDEN'],
+  [403, 'UNAUTHORIZED'],
+])(
+  'does not confirm a management write from contradictory HTTP %i and %s',
+  async (status, code) => {
+    const result = await execute(
+      ['access', 'expiry', 'clear', 'site', id, ...batch],
+      [Response.json({ error: { code } }, { status })],
+    );
+    expect(JSON.parse(result.err[0]!).error.code).toBe('RESULT_UNKNOWN');
+    expect(result.requests).toHaveLength(1);
+  },
+);
 it('rejects incorrect receipts and never retries after unknown results or conflicts', async () => {
   for (const response of [
     { ...named, revision: 10 },
@@ -629,5 +647,29 @@ it('keeps JSON parsing errors when global options precede the draft command', as
     expect(result.code).toBe(1);
     expect(result.requests).toEqual([]);
     expect(JSON.parse(result.err[0]!)).toMatchObject({ error: { code: 'INVALID_ARGUMENT' } });
+  }
+});
+
+it('explains how access management affects a one-click link before confirmation', async () => {
+  const protectedSite = {
+    ...current,
+    access: { mode: 'password', expiresAt: null },
+    actions: ['generate', 'revoke', 'expiry', 'remove-password'],
+  };
+  for (const [args, consequence] of [
+    [['sessions', 'revoke', 'site', id], /one-click link stays valid/i],
+    [['password', 'set', 'site', id, '--generate-password'], /invalidate.*one-click link/i],
+    [['password', 'remove', 'site', id], /invalidate.*one-click link/i],
+    [['expiry', 'set', 'site', id, '--expires-in', '1d'], /extend.*one-click link/i],
+  ] as const) {
+    const confirmManagement = vi
+      .fn<(message: string) => Promise<boolean>>()
+      .mockResolvedValue(false);
+    const result = await execute(['access', ...args], [protectedSite], {
+      interactive: true,
+      confirmManagement,
+    });
+    expect(result.requests).toHaveLength(1);
+    expect(confirmManagement.mock.calls[0]![0]).toMatch(consequence);
   }
 });

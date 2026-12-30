@@ -9,7 +9,7 @@
 
 <p align="center">
   <strong>Files in, URL out.</strong><br>
-  Publish a Markdown snapshot or update a static site at the same URL.
+  Publish Markdown and static sites, then update them at the same URL.
 </p>
 
 <p align="center">
@@ -32,7 +32,7 @@
 
 ## ✨ Features
 
-- 🔒 **Immutable Markdown** — each publish creates a new URL for the document and its uploaded images
+- 🔒 **Markdown snapshots** — create a new URL by default or [update the same document](docs/cli.md#markdown-versions) on a version-enabled instance
 - 🌐 **Static sites** — on enabled instances, publish HTML, CSS, JavaScript and assets to a random subdomain and update it in place
 - 🔑 **Sharing controls** — anyone with a link can read by default. On enabled instances, set a [password or expiration](docs/cli.md#passwords-and-expiration) for individual Markdown documents and Sites
 - 🔗 **[Manage existing links](docs/cli.md#manage-existing-links)** — on enabled instances, the owner can rename Sites, rotate passwords, revoke reader sessions and renew links from the CLI or MCP
@@ -64,7 +64,17 @@ https://mote.pub/7Vk3mQ9x2NFaP4Ls
 
 <sub>Live sample → [a project update with images, tables, and code](https://mote.pub/MxNfTmvTNxMnrbkU) · [Markdown source](docs/examples/weekly-report.md)</sub>
 
-Open the returned URL to read your page. The example shows the output format. Each Markdown upload gets a new ID.
+Open the returned URL to read your page. Repeating `mote hello.md` creates a new URL.
+
+To keep the address you just shared, use [Markdown versions](docs/cli.md#markdown-versions) with `mote-cli` 0.11.0 or later and owner OAuth on an enabled instance. Set `DOC_ID` to the ID from your own receipt or Admin.
+
+```sh
+mote doc link hello.md "$DOC_ID"  # Remember the existing document locally
+mote doc versions hello.md        # Review the current version
+mote hello.md --update            # After editing, replace the document and its images
+```
+
+For a new file, `mote report.md --link` publishes and links it in one step. Keep `.mote/documents.json` out of Git.
 
 Need an instance or help signing in? Follow [Publish your first document](docs/quick-start.md). For your own Access-enabled instance, log in with `mote login --api https://mote.example.com --auth-mode oauth`. Instance selection and other authentication modes are covered in [authentication](docs/authentication.md).
 
@@ -113,7 +123,7 @@ A single HTML file becomes `index.html`. To include local resources, publish the
 
 ### Checking a site, reviewing changes and recovering a result
 
-The repository can be ahead of the [npm release](CHANGELOG.md). Look for the commands in `mote --help` and `mote site --help`, or inspect the MCP server's `tools/list`. Drafts and tracking also need support on your instance.
+Use [`mote-cli` 0.10.0 or later](CHANGELOG.md) for these CLI and local MCP features. After upgrading, restart `mote mcp` and refresh the tool list. For remote MCP, check `tools/list` on your instance. Drafts and recovery also require server support.
 
 - **Before uploading**, run `mote site check ./dist` to check local assets offline. [Link the project](docs/cli.md#local-site-checks-and-project-links) to remember an existing Site. Updating it still requires an explicit target.
 - **Before replacing a live site**, use a [private draft](docs/cli.md#private-site-drafts) to review the new snapshot as the owner. Readers keep seeing the current version until you promote the draft.
@@ -161,7 +171,7 @@ use separately sanitized, generated SVG.
 - [Migration notes](docs/migrations.md) · [Changelog](CHANGELOG.md)
 - [Contributing](CONTRIBUTING.md) · [Security policy](SECURITY.md)
 
-> Cloudflare Workers Builds deploys the production API and Viewer from `main`. Admin and Site have separate [deployment steps](docs/deployment.md#preparing-each-worker). GitHub Actions runs CI and publishes the CLI and GitHub Release on stable version tags.
+> Cloudflare Workers Builds deploys production from `main` and the test environment from `develop`. Each environment has [independent builds](docs/deployment.md#expected-workers-builds-settings) for API, Viewer, Admin and Site. Never merge `develop` into `main`. Stable tags publish the CLI and GitHub Release.
 
 ## 📄 License
 
