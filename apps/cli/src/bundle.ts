@@ -1,4 +1,4 @@
-import { readFile, stat } from 'node:fs/promises';
+import { readFile, stat, realpath } from 'node:fs/promises';
 import { basename, dirname, resolve } from 'node:path';
 
 import {
@@ -69,6 +69,12 @@ export async function buildBundle(
   options: BuildBundleOptions = {},
 ): Promise<Bundle> {
   const absoluteMarkdown = resolve(markdownPath);
+  const protectMetadata = async (path: string) => {
+    const actual = await realpath(path).catch(() => path);
+    if ([path, actual].some((p) => p.split(/[\\/]/).some((part) => part.toLowerCase() === '.mote')))
+      throw new CliError('Mote project metadata cannot be published.');
+  };
+  await protectMetadata(absoluteMarkdown);
   const markdownStat = await stat(absoluteMarkdown).catch(() => null);
   if (markdownStat === null) {
     throw new CliError(`markdown file not found: ${markdownPath}`);
@@ -93,6 +99,7 @@ export async function buildBundle(
   const byHash = new Map<string, CollectedAsset>();
   for (const reference of references) {
     const absoluteAsset = resolve(dirname(absoluteMarkdown), normalizeImageReference(reference));
+    await protectMetadata(absoluteAsset);
 
     const assetStat = await stat(absoluteAsset).catch(() => null);
     if (assetStat === null) {

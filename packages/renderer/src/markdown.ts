@@ -1,11 +1,10 @@
 import MarkdownIt from 'markdown-it';
 
-import { documentSyntax, stripFrontMatter } from '@mote/core';
+import { cjkEmphasis, headingTokens, documentSyntax, stripFrontMatter } from '@mote/core';
 
 import { admonitions } from './admonitions.js';
 import { alerts } from './alerts.js';
 import { resolveAssetUrl } from './assets.js';
-import { cjkEmphasis } from './cjk-emphasis.js';
 import { codeBlocks } from './code-blocks.js';
 import { diagrams } from './diagrams.js';
 import { slugify, type Heading } from './headings.js';
@@ -20,19 +19,6 @@ export interface MarkdownRenderResult {
   html: string;
   headings: Heading[];
   codeCopy: boolean;
-}
-
-interface InlineTokenLike {
-  type: string;
-  content: string;
-  children: InlineTokenLike[] | null;
-}
-
-/** Plain text of a heading's inline token, used for slugs and the TOC. */
-function inlineTextContent(token: InlineTokenLike): string {
-  if (token.type === 'text' || token.type === 'code_inline' || token.type === 'mote_math_inline')
-    return token.content;
-  return (token.children ?? []).map((child) => inlineTextContent(child)).join('');
 }
 
 /**
@@ -117,16 +103,10 @@ export function renderMarkdown(
     const used = new Map<string, number>();
     const headings: Heading[] = [];
 
-    for (let i = 0; i < state.tokens.length; i++) {
-      const token = state.tokens[i];
-      if (token?.type !== 'heading_open') continue;
-      const inline = state.tokens[i + 1];
-      if (inline?.type !== 'inline') continue;
-
-      const text = inlineTextContent(inline);
+    for (const { token, inline, level, text } of headingTokens(state.tokens)) {
       const slug = slugify(text, used);
       token.attrSet('id', slug);
-      headings.push({ level: Number(token.tag.slice(1)), text, slug });
+      headings.push({ level, text, slug });
 
       // Section-link anchor, appended as trusted markup after the sanitizer
       // ran (this rule was pushed last). No document text is interpolated:

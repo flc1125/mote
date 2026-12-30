@@ -2,16 +2,26 @@ name: CI
 
 on:
   push:
-    branches: [main]
+    branches: [main, develop]
   pull_request:
+    types: [opened, synchronize, reopened, edited]
 
 permissions:
   contents: read
 
 jobs:
   check:
+    # A green develop build must never satisfy the required main PR check.
+    name: ${{ (github.base_ref || github.ref_name) == 'develop' && 'check-develop' || 'check' }}
     runs-on: ubuntu-latest
     steps:
+      - name: Enforce the deployment branch direction
+        run: |
+          if [ "$GITHUB_BASE_REF" = main ] && [ "$GITHUB_HEAD_REF" = develop ]; then
+            echo "::error::Open a PR from the original change branch. Never merge develop into main."
+            exit 1
+          fi
+
       - uses: actions/checkout@v7
 
       - uses: pnpm/action-setup@v6
@@ -31,8 +41,7 @@ jobs:
 
       - run: pnpm test
 
-      # Runs credential-free Wrangler dry-runs for both formal Workers in both
-      # environments, then validates the packed CLI exactly as release does.
+      # Dry-run all four Workers for both environments without credentials.
       - run: pnpm build
 
       - run: pnpm --filter @mote/cli test:package

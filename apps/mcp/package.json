@@ -28,6 +28,6 @@
   },
   "devDependencies": {
     "esbuild": "^0.28.0",
-    "miniflare": "^4.0.0"
+    "miniflare": "^5.0.0"
   }
 }

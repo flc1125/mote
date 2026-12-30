@@ -1,3 +1,4 @@
+import { legacyApi } from './legacy-api.js';
 import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -63,13 +64,14 @@ describe('publishing terminal progress', () => {
       expect(output.err.join('\n')).toContain(`Markdown  ${formatBytes(bytes)}`);
       expect(output.err.join('\n')).toContain('Assets    1');
       expect(output.err.join('\n')).toContain(`Total     ${formatBytes(bytes + png.length)}`);
-      expect(output.err.at(-1)).toBe('Publishing…');
+      expect(output.err.at(-2)).toBe('Publishing…');
+      expect(output.err.at(-1)).toContain('untracked');
       const manifest = JSON.parse((init?.body as FormData).get('manifest') as string);
       expect(manifest.assets).toHaveLength(1);
       output.events.push('upload');
       return success();
     });
-    expect(await run([path], output.io, { ...config(), fetchImpl })).toBe(0);
+    expect(await run([path], output.io, { ...config(), fetchImpl: legacyApi(fetchImpl) })).toBe(0);
     expect(fetchImpl).toHaveBeenCalledOnce();
     expect(output.out).toEqual([`Published:\n${published.url}`]);
     expect(output.events.at(-2)).toBe('upload');
@@ -86,7 +88,7 @@ describe('publishing terminal progress', () => {
     expect(
       await run([path, ...(noAssets ? ['--no-assets'] : [])], output.io, {
         ...config(),
-        fetchImpl,
+        fetchImpl: legacyApi(fetchImpl),
       }),
     ).toBe(0);
     expect(output.err.join('\n')).toContain(`Assets    ${noAssets ? '0 (skipped)' : '0'}`);
@@ -107,10 +109,14 @@ describe('publishing terminal progress', () => {
     const path = await document('# Hello'),
       output = capture(tty);
     expect(
-      await run([path, ...args], output.io, { ...config(), fetchImpl: async () => success() }),
+      await run([path, ...args], output.io, {
+        ...config(),
+        fetchImpl: legacyApi(async () => success()),
+      }),
     ).toBe(0);
     if (progress) expect(output.err.filter((s) => s.startsWith('Scanning'))).toHaveLength(1);
-    else expect(output.err).toEqual([]);
+    else if (args.includes('--json')) expect(output.err).toEqual([]);
+    else expect(output.err).toEqual([expect.stringContaining('untracked')]);
     expect(output.out).toEqual([
       args.includes('--json') ? JSON.stringify(published) : `Published:\n${published.url}`,
     ]);
@@ -153,7 +159,7 @@ describe('publishing terminal progress', () => {
       expect(
         await run([path, ...(json ? ['--json', '--verbose'] : [])], output.io, {
           ...config(),
-          fetchImpl,
+          fetchImpl: legacyApi(fetchImpl),
         }),
       ).toBe(1);
       expect(output.out).toEqual([]);
@@ -163,4 +169,75 @@ describe('publishing terminal progress', () => {
       else expect(output.err.join()).toContain('Publishing…');
     },
   );
+});
+
+it('keeps stdin passwords out of the manifest and JSON, requiring an exact access receipt', async () => {
+  const path = await document('# Protected');
+  const secret = '  fake pass  ';
+  const access = { mode: 'password', expiresAt: '2099-01-01T00:00:00.000Z' };
+  for (const receipt of [
+    { access },
+    {},
+    { access: { ...access, mode: 'link' } },
+    { access, generatedPassword: secret },
+  ]) {
+    const output = capture();
+    const fetchImpl = vi.fn(async (_url: string | URL | Request, init?: RequestInit) => {
+      const form = init!.body as FormData;
+      expect(form.get('password')).toBe(secret);
+      const manifest = String(form.get('manifest'));
+      expect(manifest).not.toContain(secret);
+      expect(JSON.parse(manifest)).toMatchObject({
+        version: 2,
+        access: { passwordMode: 'provided', expiresAt: access.expiresAt },
+      });
+      return Response.json({ ...published, ...receipt }, { status: 201 });
+    });
+    const code = await run(
+      [path, '--json', '--password-stdin', '--expires-at', access.expiresAt],
+      output.io,
+      {
+        ...config(),
+        fetchImpl: legacyApi(fetchImpl),
+        passwordInput: (async function* () {
+          yield Buffer.from(secret + '\n');
+        })(),
+      },
+    );
+    expect(fetchImpl).toHaveBeenCalledTimes(1);
+    expect(output.events.join()).not.toContain(secret);
+    if (receipt.access === access && !receipt.generatedPassword) {
+      expect(code, output.err.join()).toBe(0);
+      expect(JSON.parse(output.out[0]!)).toEqual({ ...published, access });
+    } else {
+      expect(code).toBe(1);
+      expect(output.out).toEqual([]);
+    }
+  }
+});
+it('rejects conflicting or unavailable access options before uploading', async () => {
+  const path = await document('# Protected');
+  for (const flags of [
+    ['--generate-password', '--json'],
+    ['--lock-until-set', '--password'],
+    ['--password-stdin'],
+    ['--expires-in', '0d'],
+    ['--expires-at', '2026-07-01'],
+    ['--password=plaintext'],
+    ['--expires-in', '7d', '--site', 'b'.repeat(20)],
+  ]) {
+    const fetchImpl = vi.fn();
+    const out = capture();
+    expect(
+      await run([path, ...flags], out.io, {
+        ...config(),
+        fetchImpl,
+        passwordInput: (async function* () {
+          yield Buffer.from('first\nsecond\n');
+        })(),
+      }),
+    ).toBe(1);
+    expect(fetchImpl).not.toHaveBeenCalled();
+    expect(out.events.join()).not.toContain('plaintext');
+  }
 });

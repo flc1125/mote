@@ -6,6 +6,7 @@ export default defineConfig({
       'scripts/release/*.test.mjs',
       'scripts/workers/*.test.mjs',
       'scripts/docs/*.test.mjs',
+      'scripts/migrations/*.test.mjs',
     ],
     environment: 'node',
   },
