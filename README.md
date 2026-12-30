@@ -8,8 +8,8 @@
 </p>
 
 <p align="center">
-  <strong>Markdown in, URL out.</strong><br>
-  Publish local Markdown as browser-readable web pages with hard-to-guess URLs.
+  <strong>Files in, URL out.</strong><br>
+  Publish Markdown and static sites, then update them at the same URL.
 </p>
 
 <p align="center">
@@ -32,10 +32,12 @@
 
 ## ✨ Features
 
-- 🔒 **Immutable** — every publish creates a new URL; stored Markdown and uploaded assets cannot be updated
-- 🔑 **Capability URL** — anyone with the URL can read it; a 94-bit random ID resists guessing, and pages request no indexing
+- 🔒 **Markdown snapshots** — create a new URL by default or [update the same document](docs/cli.md#markdown-versions) on a version-enabled instance
+- 🌐 **Static sites** — on enabled instances, publish HTML, CSS, JavaScript and assets to a random subdomain and update it in place
+- 🔑 **Sharing controls** — anyone with a link can read by default. On enabled instances, set a [password or expiration](docs/cli.md#passwords-and-expiration) for individual Markdown documents and Sites
+- 🔗 **[Manage existing links](docs/cli.md#manage-existing-links)** — on enabled instances, the owner can rename Sites, rotate passwords, revoke reader sessions and renew links from the CLI or MCP
 - 🖼️ **Local images** — referenced images are uploaded automatically, deduplicated, and served from opaque URLs
-- ⚡ **Fast** — Cloudflare Workers + R2 + CDN cache; no database, server-rendered documents
+- ⚡ **Server rendering** — Markdown runs on Workers and R2 alone. Managed publishing adds a D1 catalog.
 - 🤖 **Agent-ready** — CLI `--json` output, plus remote and local MCP servers
 
 Pages remain available only while the instance and its storage operate. Viewer updates can change presentation; remote images depend on their hosts. Search-engine directives are not access control and do not guarantee exclusion from search results.
@@ -62,7 +64,17 @@ https://mote.pub/7Vk3mQ9x2NFaP4Ls
 
 <sub>Live sample → [a project update with images, tables, and code](https://mote.pub/MxNfTmvTNxMnrbkU) · [Markdown source](docs/examples/weekly-report.md)</sub>
 
-Open the returned URL to read your page. The URL above illustrates the output; each publication gets a new ID.
+Open the returned URL to read your page. Repeating `mote hello.md` creates a new URL.
+
+To keep the address you just shared, use [Markdown versions](docs/cli.md#markdown-versions) with `mote-cli` 0.11.0 or later and owner OAuth on an enabled instance. Set `DOC_ID` to the ID from your own receipt or Admin.
+
+```sh
+mote doc link hello.md "$DOC_ID"  # Remember the existing document locally
+mote doc versions hello.md        # Review the current version
+mote hello.md --update            # After editing, replace the document and its images
+```
+
+For a new file, `mote report.md --link` publishes and links it in one step. Keep `.mote/documents.json` out of Git.
 
 Need an instance or help signing in? Follow [Publish your first document](docs/quick-start.md). For your own Access-enabled instance, log in with `mote login --api https://mote.example.com --auth-mode oauth`. Instance selection and other authentication modes are covered in [authentication](docs/authentication.md).
 
@@ -83,7 +95,7 @@ Point your agent at the remote MCP endpoint — on Access-enabled instances it a
 }
 ```
 
-A local stdio server is also available, adding `publish_markdown_file` with automatic local-image upload. Setup, tools, and verified clients: [docs/mcp.md](docs/mcp.md).
+For local files and directories, configure the MCP client with `"command": "mote"` and `"args": ["mcp"]`. The [MCP guide](docs/mcp.md) covers local tools and the remote text tools.
 
 ### Skill
 
@@ -93,7 +105,29 @@ Teach your agent when and how to publish with Mote:
 npx skills add flc1125/mote
 ```
 
-The skill drives the CLI or MCP tools — details: [docs/skill.md](docs/skill.md).
+The [Skill](docs/skill.md) guides your agent through the CLI or MCP tools you already have. Installing it leaves your CLI and MCP versions unchanged.
+
+## 🌐 Static sites
+
+On instances that enable [custom subdomains](docs/cli.md#custom-subdomains), request a name when creating a Site with `mote ./dist --subdomain weekly --json`. The owner can also name an existing Site in Admin. Both addresses follow the same version.
+
+Use the installed [CLI](docs/cli.md) with a Site-enabled instance. Publish the build directory, then use the returned site ID for updates.
+
+```bash
+mote ./dist --json
+# Set SITE_ID to the returned siteId when replacing this site.
+mote ./dist --site "$SITE_ID" --json
+```
+
+A single HTML file becomes `index.html`. To include local resources, publish the entire build directory with a root `index.html`. Scripts run as supplied. Review the files before sharing. Each update replaces the whole snapshot at the same URL, counting every path including the entry. The owner can manage links and roll back versions in Admin. Uploads stay in the CLI or MCP.
+
+### Checking a site, reviewing changes and recovering a result
+
+Use [`mote-cli` 0.10.0 or later](CHANGELOG.md) for these CLI and local MCP features. After upgrading, restart `mote mcp` and refresh the tool list. For remote MCP, check `tools/list` on your instance. Drafts and recovery also require server support.
+
+- **Before uploading**, run `mote site check ./dist` to check local assets offline. [Link the project](docs/cli.md#local-site-checks-and-project-links) to remember an existing Site. Updating it still requires an explicit target.
+- **Before replacing a live site**, use a [private draft](docs/cli.md#private-site-drafts) to review the new snapshot as the owner. Readers keep seeing the current version until you promote the draft.
+- **After a lost response**, [check the original operation](docs/cli.md#recover-a-publication) for a tracked Markdown or Site upload. An empty pending list cannot confirm failure. Avoid resubmitting while the outcome is unknown.
 
 ## 📝 Markdown support
 
@@ -119,10 +153,13 @@ Run your own instance on Cloudflare: [docs/self-hosting.md](docs/self-hosting.md
 | Whole bundle    | ≤ 20 MiB                       |
 | Uploaded assets | ≤ 50                           |
 | Image formats   | png / jpeg / webp / gif / avif |
+| Site file       | ≤ 10 MiB                       |
+| Site snapshot   | ≤ 20 MiB                       |
+| Files per site  | ≤ 200                          |
 
-1 MiB = 1,048,576 bytes. The CLI counts assets after content deduplication; remote images are not included. The bundle limit is Markdown plus uploaded image bytes. See [exact limits](docs/protocol.md#大小与数量限额).
+1 MiB = 1,048,576 bytes. For Markdown, the CLI counts assets after content deduplication; remote images are not included. The bundle limit is Markdown plus uploaded image bytes. See [exact limits](docs/protocol.md#大小与数量限额).
 
-Uploaded SVG images and raw HTML SVG are not supported. Static Mermaid diagrams
+Markdown rejects uploaded SVG images and inline SVG in raw HTML. Static Mermaid diagrams
 use separately sanitized, generated SVG.
 
 ## 📚 Documentation
@@ -134,7 +171,7 @@ use separately sanitized, generated SVG.
 - [Migration notes](docs/migrations.md) · [Changelog](CHANGELOG.md)
 - [Contributing](CONTRIBUTING.md) · [Security policy](SECURITY.md)
 
-> Production Workers deploy from `main` through Cloudflare Workers Builds. GitHub Actions handles CI and stable-tag CLI/GitHub releases; see [deployment operations](docs/deployment.md).
+> Cloudflare Workers Builds deploys production from `main` and the test environment from `develop`. Each environment has [independent builds](docs/deployment.md#expected-workers-builds-settings) for API, Viewer, Admin and Site. Never merge `develop` into `main`. Stable tags publish the CLI and GitHub Release.
 
 ## 📄 License
 

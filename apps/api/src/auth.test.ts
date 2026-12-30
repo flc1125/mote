@@ -455,3 +455,31 @@ it('audits verified user and service claims separately and rejects a revoked ser
   expect((await worker.fetch(revoked, bindings)).status).toBe(401);
   expect(revoked.bodyUsed).toBe(false);
 });
+
+it('accepts only the canonical test API even with a stale hostname binding', async () => {
+  const env = {
+    ...config,
+    MOTE_ACCESS_HOSTNAME: 'test.mote.pub',
+    MOTE_ACCESS_PREVIOUS_HOSTNAME: 'mote-test.flc.io',
+  };
+  const jwt = await sign();
+  const check = (base: string, access: AuthConfig = env, token = jwt) =>
+    verify(
+      new Request(base + '/api/auth/session', { headers: { 'Cf-Access-Jwt-Assertion': token } }),
+      access,
+    );
+  expect(await check('https://test.mote.pub')).toMatchObject({ kind: 'user' });
+  for (const base of [
+    'https://mote-test.flc.io',
+    'http://test.mote.pub',
+    'https://test.mote.pub:8080',
+    'https://mote.pub',
+    'https://admin.test.mote.pub',
+    'https://other.test.mote.pub',
+  ])
+    expect(await check(base)).toBeNull();
+  expect(await check('https://test.mote.pub', env, await sign({ aud: 'other' }))).toBeNull();
+  expect(
+    await check('https://workers.dev', { ...env, MOTE_ACCESS_HOSTNAME: 'workers.dev' }),
+  ).toBeNull();
+});

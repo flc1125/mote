@@ -2,7 +2,7 @@
 
 [English](../README.md)
 
-从终端或 AI Agent 发布 Markdown、运维自己的实例，或参与 Mote 开发。按你要完成的任务选择入口。
+通过终端或 AI Agent 发布 Markdown 或静态站点，运维自己的实例，或参与 Mote 开发。按你要完成的任务选择入口。
 
 ## 首次发布
 
@@ -13,6 +13,9 @@
 ## 日常使用
 
 - [CLI 参考](cli.md)——命令、配置、本地图片与脚本用法。
+- [静态站点](cli.md#静态站点)——发布 HTML、同址更新、[检查本地资源](cli.md#本地站点检查与项目关联)或预览[私有草稿](cli.md#site-私有草稿)。
+- [分享限制](cli.md#访问密码与分享有效期)——设置密码和期限，或[管理已有链接](cli.md#管理已有链接)。
+- [发布结果查询](cli.md#发布结果查询)——断线后核对已追踪的上传。
 - [鉴权指南](authentication.md)——浏览器登录、凭据存储、Service Token 与实例选择。
 - [MCP 指南（英文）](../mcp.md)——通过远程 HTTP 或本地 stdio 连接 Agent。
 - [发布 Skill（英文）](../skill.md)——让 Agent 按指引使用 CLI 或 MCP 工具。

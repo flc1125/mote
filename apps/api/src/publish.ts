@@ -1,6 +1,7 @@
 import {
   detectImageMimeType,
   extractDocumentTitle,
+  extractLocalImageReferences,
   generateAssetId,
   generateDocumentId,
   MAX_BUNDLE_BYTES,
@@ -11,23 +12,36 @@ import {
 } from '@mote/core';
 import {
   ErrorCode,
+  InvalidAccess,
+  type AccessReceipt,
   validatePublishManifest,
   type DocumentManifest,
   type PublishManifest,
+  type PublishResponse,
 } from '@mote/protocol';
 
 import {
   activateDocument,
+  checkOperationWrite,
+  prepareAccess,
   documentRoot,
   isCommitted,
   reserveDocument,
   type CatalogDatabase,
   type Layout,
+  type OperationLease,
   type PublicationActor,
 } from '@mote/storage';
 
 export type PublishTarget =
-  { mode: 'r2' } | { mode: 'managed' | 'migrating'; db: CatalogDatabase; actor: PublicationActor };
+  | { mode: 'r2' }
+  | {
+      mode: 'managed' | 'migrating';
+      db: CatalogDatabase;
+      actor: PublicationActor;
+      accessEnabled?: boolean;
+      shareEnabled?: boolean;
+    };
 
 /** A publish failure that maps to a client-facing error response (§18). */
 export class PublishError extends Error {
@@ -37,6 +51,68 @@ export class PublishError extends Error {
   ) {
     super(message);
     this.name = 'PublishError';
+  }
+}
+
+export const accessFields = [
+  'access',
+  'password',
+  'passwordMode',
+  'expiresIn',
+  'expiresAt',
+  'generatedPassword',
+  'shareLink',
+  'shareLinkExpiresIn',
+  'shareLinkExpiresAt',
+  'shareUrl',
+  'allowShareLinkInChat',
+];
+// Validate the versioned envelope before passing the content-only manifest
+// through the existing v1 validators. Secrets never enter a stored bundle.
+export async function takeAccess(
+  form: FormData,
+  { enabled, update, shareDomain }: { enabled?: boolean; update?: boolean; shareDomain?: string },
+) {
+  const invalid = () => new PublishError(ErrorCode.MalformedRequest, 'invalid access settings');
+  if (
+    accessFields.some((k) => k !== 'password' && form.has(k)) ||
+    form.getAll('manifest').length > 1
+  )
+    throw invalid();
+  const raw = form.get('manifest');
+  if (raw === null) throw invalid();
+  let value;
+  try {
+    value = JSON.parse(typeof raw === 'string' ? raw : await raw.text());
+  } catch {
+    throw invalid();
+  }
+  if (!value || typeof value !== 'object') throw invalid();
+  if (form.has('operationId') || 'operationId' in value)
+    throw new PublishError(ErrorCode.MalformedRequest, 'unexpected operation ID');
+  if (form.has('draft') || form.has('drafts') || 'draft' in value || 'drafts' in value)
+    throw new PublishError(ErrorCode.MalformedRequest, 'drafts require the Site draft endpoint');
+  if (accessFields.some((k) => k !== 'access' && k in value)) throw invalid();
+  if (value.version !== 2) {
+    if ('access' in value || form.has('password')) throw invalid();
+    return;
+  }
+  if (!('access' in value))
+    throw new PublishError(ErrorCode.InvalidDocument, 'missing access settings');
+  if (update || form.getAll('password').length > 1) throw invalid();
+  if (!enabled) throw new PublishError(ErrorCode.Forbidden, 'protected publishing disabled');
+  const { access, ...manifest } = value;
+  if (access?.shareLink === true && !shareDomain)
+    throw new PublishError(ErrorCode.Forbidden, 'share links unavailable');
+  const password = form.get('password') ?? undefined;
+  try {
+    const prepared = await prepareAccess(access, password, shareDomain);
+    form.delete('password');
+    form.set('manifest', JSON.stringify({ ...manifest, version: 1 }));
+    return prepared;
+  } catch (error) {
+    if (error instanceof InvalidAccess) throw invalid();
+    throw error;
   }
 }
 
@@ -53,6 +129,13 @@ export interface PreparedBundle {
   entryName: string;
   markdownBytes: Uint8Array;
   assets: PreparedAsset[];
+}
+
+export function documentReceipt(
+  { id, access, generatedPassword, shareUrl, shareLinkExpiresAt }: PreparedBundle & AccessReceipt,
+  origin: string,
+): PublishResponse {
+  return { id, url: origin + '/' + id, access, generatedPassword, shareUrl, shareLinkExpiresAt };
 }
 
 const MAX_ID_GENERATION_ATTEMPTS = 5;
@@ -88,7 +171,10 @@ export async function prepareBundle(
   form: FormData,
   bucket: R2Bucket,
   random?: RandomSource,
+  targetId?: string,
 ): Promise<PreparedBundle> {
+  if (form.has('documentId') || form.has('revision') || form.has('subdomain') || form.has('siteId'))
+    throw new PublishError(ErrorCode.MalformedRequest, 'Site options are invalid for Markdown');
   // --- document field ---
   const documentField = form.get('document');
   if (!isFile(documentField)) {
@@ -159,8 +245,27 @@ export async function prepareBundle(
     throw new PublishError(ErrorCode.BundleTooLarge, sizeResult.issues.join('; '));
   }
 
+  if (targetId) {
+    // A replacement is a complete snapshot. A missing image must not silently
+    // disappear when an inline MCP call or a partial manifest omits its bytes.
+    const supplied = new Set<string>();
+    for (const { references } of assetEntries) {
+      for (const reference of references) {
+        if (supplied.has(reference))
+          throw new PublishError(ErrorCode.InvalidDocument, 'ambiguous document image reference');
+        supplied.add(reference);
+      }
+    }
+    const images = extractLocalImageReferences(new TextDecoder().decode(markdownBytes));
+    if (images.some((reference) => !supplied.has(reference)))
+      throw new PublishError(
+        ErrorCode.InvalidDocument,
+        'include all local images in the replacement',
+      );
+  }
+
   // --- IDs & hashes ---
-  const id = await allocateDocumentId(bucket, random);
+  const id = targetId ?? (await allocateDocumentId(bucket, random));
 
   const usedAssetIds = new Set<string>();
   const assets: PreparedAsset[] = [];
@@ -190,14 +295,17 @@ export async function commitBundle(
   bundle: PreparedBundle,
   layout: Layout = 'legacy',
   createdAt = new Date().toISOString(),
+  operation?: OperationLease,
+  root = documentRoot(layout, bundle.id),
 ): Promise<void> {
-  const root = documentRoot(layout, bundle.id);
   for (const asset of bundle.assets) {
+    checkOperationWrite(operation);
     await bucket.put(`${root}/assets/${asset.id}`, asset.bytes, {
       httpMetadata: { contentType: asset.contentType },
     });
   }
 
+  checkOperationWrite(operation);
   await bucket.put(`${root}/document.md`, bundle.markdownBytes);
 
   const manifest: DocumentManifest = {
@@ -218,6 +326,7 @@ export async function commitBundle(
     })),
   };
 
+  checkOperationWrite(operation);
   await bucket.put(`${root}/manifest.json`, JSON.stringify(manifest));
 }
 
@@ -227,8 +336,13 @@ export async function publishDocument(
   bucket: R2Bucket,
   target: PublishTarget,
   source: 'rest' | 'mcp-http',
+  operation?: OperationLease,
 ) {
-  const bundle = await prepareBundle(form, bucket);
+  const access = await takeAccess(form, {
+    enabled: target.mode === 'managed' && target.accessEnabled,
+    shareDomain: target.mode === 'managed' && target.shareEnabled ? operation?.domain : undefined,
+  });
+  const bundle: PreparedBundle & AccessReceipt = await prepareBundle(form, bucket);
   const assetBytes = bundle.assets.reduce((sum, asset) => sum + asset.bytes.length, 0);
   const stats = {
     event: 'publish',
@@ -254,16 +368,35 @@ export async function publishDocument(
   try {
     for (let attempt = 0; attempt < MAX_ID_GENERATION_ATTEMPTS; attempt++) {
       if (attempt > 0) bundle.id = await allocateDocumentId(bucket);
-      if (!(await reserveDocument(db, operationId, actor, source, { ...metadata, id: bundle.id })))
+      if (
+        !(await reserveDocument(
+          db,
+          operationId,
+          actor,
+          source,
+          { ...metadata, id: bundle.id },
+          operation,
+        ))
+      )
         continue;
-      await commitBundle(bucket, bundle, 'managed', metadata.createdAt);
-      await activateDocument(db, operationId, actor.spaceId);
-      console.log(JSON.stringify({ ...stats, operationId }));
+      await commitBundle(bucket, bundle, 'managed', metadata.createdAt, operation);
+      Object.assign(
+        bundle,
+        await activateDocument(db, operationId, actor.spaceId, access, operation),
+      );
+      console.log(
+        JSON.stringify(
+          operation ? { event: 'publish', source, operationId } : { ...stats, operationId },
+        ),
+      );
       return bundle;
     }
   } catch {
     // A timeout is ambiguous. Confirm the exact operation before reporting success.
-    if (await isCommitted(db, operationId, actor.spaceId, bundle.id).catch(() => false))
+    if (
+      !access &&
+      (await isCommitted(db, operationId, actor.spaceId, bundle.id).catch(() => false))
+    )
       return bundle;
   }
   console.error(JSON.stringify({ event: 'publish_unconfirmed', operationId }));
@@ -274,4 +407,29 @@ export async function publishDocument(
 export function isDefinitelyTooLarge(contentLength: number): boolean {
   // 1 MiB slack for multipart boundaries, headers and the manifest part.
   return contentLength > MAX_BUNDLE_BYTES + 1024 * 1024;
+}
+
+export async function publicationForm(request: Request) {
+  // Early reject before buffering the body (§14).
+  const contentLength = Number(request.headers.get('Content-Length') ?? '0');
+  if (isDefinitelyTooLarge(contentLength)) {
+    throw new PublishError(ErrorCode.BundleTooLarge, 'request body exceeds the bundle limit');
+  }
+
+  const contentType = request.headers.get('Content-Type') ?? '';
+  if (!contentType.toLowerCase().startsWith('multipart/form-data')) {
+    throw new PublishError(
+      ErrorCode.UnsupportedMediaType,
+      'Content-Type must be multipart/form-data',
+    );
+  }
+
+  let form: FormData;
+  try {
+    form = await request.formData();
+  } catch {
+    throw new PublishError(ErrorCode.MalformedRequest, 'could not parse multipart body');
+  }
+
+  return form;
 }

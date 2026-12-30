@@ -6,7 +6,7 @@ import {
   validateBundleSize,
 } from '@mote/core';
 import { isDocumentManifest } from '@mote/protocol';
-import type { CatalogDatabase } from './catalog.js';
+import { documentTombstone, type CatalogDatabase } from './catalog.js';
 import { documentRoot, type DocumentMetadata } from './documents.js';
 
 export interface LegacyBucket {
@@ -56,12 +56,13 @@ async function verifiedBytes(
   return (await sha256Hex(bytes)) === expected.sha256 ? bytes : false;
 }
 
-async function inspectDocument(
+export async function inspectDocument(
   bucket: LegacyBucket,
   id: string,
+  root = documentRoot('legacy', id),
+  onAssets?: (ids: string[]) => void,
 ): Promise<DocumentMetadata | Issue> {
   if (!isDocumentId(id)) return 'invalid-id';
-  const root = documentRoot('legacy', id);
   const marker = await bucket.get(root + '/manifest.json');
   if (!marker) return 'invalid-manifest';
   // I/O errors must abort the page so that its cursor is never advanced.
@@ -84,7 +85,7 @@ async function inspectDocument(
   if (!content) return 'invalid-document';
   let markdown: string;
   try {
-    markdown = new TextDecoder('utf-8', { fatal: true }).decode(content);
+    markdown = new TextDecoder('utf-8', { fatal: true, ignoreBOM: false }).decode(content);
   } catch {
     return 'invalid-document';
   }
@@ -94,6 +95,7 @@ async function inspectDocument(
     if (bytes === null) return 'missing-asset';
     if (!bytes || detectImageMimeType(bytes) !== asset.contentType) return 'invalid-asset';
   }
+  onAssets?.(assets.map((a) => a.id));
   return {
     id,
     filename: source.name,
@@ -113,9 +115,9 @@ export function createBackfill(
   async function existingRecord(id: string) {
     const row = await db
       .prepare(
-        "SELECT space_id, layout, state FROM publications WHERE kind='document' AND public_id=?",
+        "SELECT space_id, layout, state FROM publications WHERE kind='document' AND public_id IN (?,?) ORDER BY state='deleted' DESC LIMIT 1",
       )
-      .bind(id)
+      .bind(id, await documentTombstone(id))
       .first<{ space_id: string; layout: string; state: string }>();
     if (row === null) return 'missing';
     if (row.state === 'deleted' || row.state === 'deleting') return 'deleted';
@@ -165,10 +167,20 @@ export function createBackfill(
           .prepare(
             `INSERT INTO publications
           (kind, public_id, space_id, layout, state, title, filename, bytes, created_at, updated_at)
-          VALUES ('document', ?, ?, 'legacy', 'active', ?, ?, ?, ?, ?)
+          SELECT 'document', ?, ?, 'legacy', 'active', ?, ?, ?, ?, ?
+          WHERE NOT EXISTS(SELECT 1 FROM publications WHERE kind='document' AND public_id=?)
           ON CONFLICT(kind, public_id) DO NOTHING`,
           )
-          .bind(doc.id, spaceId, doc.title, doc.filename, doc.bytes, doc.createdAt, doc.createdAt)
+          .bind(
+            doc.id,
+            spaceId,
+            doc.title,
+            doc.filename,
+            doc.bytes,
+            doc.createdAt,
+            doc.createdAt,
+            await documentTombstone(doc.id),
+          )
           .run();
         inserted += result.meta.changes;
         // Recheck conflicts in case a deletion or reservation raced the inventory.

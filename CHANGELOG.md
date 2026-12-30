@@ -6,6 +6,174 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Added
+
+- Share a password-protected Site or Markdown document with a [one-click link](docs/cli.md#one-click-share-links). Readers open the current publication at its normal address. The password stays out of the URL.
+- Issue links during protected creation in the CLI or either MCP server. Use Admin, the CLI or MCP to create, rotate or revoke a link for an existing publication. Each link can expire before the publication. Revoking it preserves independent password sessions.
+- Self-hosted instances need [migration 0011 and a staged rollout](docs/deployment.md#one-click-links). The feature defaults to off.
+
+## [0.11.0] - 2026-12-29
+
+**Keep the Markdown URL you've already shared.** Mote 0.11.0 lets you replace a report and its images, review earlier versions and roll back at the original address. You can start with a new file or bring an existing Mote document under version management.
+
+### Publish once, update the same link
+
+For a new report, run `mote report.md --link` once. If the report is already online, get its document ID from Admin or the original receipt and run `mote doc link report.md "$DOC_ID"` instead. Linking an existing document uploads nothing.
+
+```sh
+# After editing report.md, check the target and review the current version.
+mote doc status report.md
+mote doc versions report.md
+mote report.md --update
+```
+
+The CLI remembers each file in `.mote/documents.json`. Multiple documents and a Site can share a project. Keep the file private and out of Git. Plain `mote report.md` still creates an independent URL, even for a linked file.
+
+### Restore the document and its images together
+
+- Each update replaces the complete Markdown and uploaded images. Readers can fetch only images in the current version. Passwords, reader sessions and expiration dates stay in effect.
+- Preview a version privately in Admin. After reviewing the history, run `mote doc rollback report.md --version 1` to restore version 1 at the same URL. Rollback leaves local files untouched and creates no extra version. Admin can also delete a non-current version.
+- Scripts must pass the reviewed `revision` with `--if-revision` and `--yes`. A conflict stops the write. If the response is lost, [look up the original operation](https://github.com/flc1125/mote/blob/v0.11.0/docs/cli.md#recover-a-publication) before taking further action.
+
+### Use Markdown versions with MCP and the Mote Skill
+
+Both MCP servers support [document history and rollback](https://github.com/flc1125/mote/blob/v0.11.0/docs/mcp.md#markdown-versions) on enabled instances. Call `list_document_versions` first. For an update, pass `documentId`, the reviewed `revision` and a fresh `operationId` to `publish_markdown` or the local `publish_markdown_file`. Use the file tool for local images. To restore a version, pass the same target fields, a new operation ID and the selected `version` to `rollback_document`.
+
+The [Mote Skill](https://github.com/flc1125/mote/blob/v0.11.0/docs/skill.md#update-a-markdown-document) distinguishes a new share from an update. It checks the linked file, access settings and revision, and stops if it cannot verify the target.
+
+### Upgrade
+
+```sh
+npm install -g mote-cli@0.11.0
+mote --version
+mote doc --help
+```
+
+Restart `mote mcp` and refresh the tool list. Remote MCP follows the API deployment. Update the Skill separately with `npx skills add flc1125/mote --skill mote` in your usual installation scope.
+
+Self-hosted instances need [D1 migration 0010 and compatible Workers](https://github.com/flc1125/mote/blob/v0.11.0/docs/deployment.md#markdown-versions) before enabling writes. Updates and rollbacks require owner OAuth, owner management and publication recovery. Existing documents need no re-upload.
+
+### Other fixes
+
+- The CLI and MCP check publication receipts more closely and retain pending records when a result cannot be verified.
+- Older Site links verified by path alone may appear as `unverified`. Check the original Site ID before linking the project again. Offline checks now ignore base URLs inside HTML templates.
+- The server can clean up interrupted, untracked Site uploads. Private drafts remain available when custom subdomains are disabled.
+
+## [0.10.0] - 2026-12-27
+
+**Check a build locally, review a private draft and recover a lost publication result.** The CLI and MCP tools also let owners change sharing settings without uploading the content again.
+
+### Recover a publication after losing the response
+
+- On enabled instances, the CLI and local MCP automatically track Markdown publications, Site creation and updates, draft saves and promotions. Remote MCP callers must save a fresh operation ID and supply it with the write to enable recovery.
+- After an interruption, use the original account and instance. Run `mote operation pending --json` to find the local record, then `mote operation status "$OPERATION_ID" --json` to check the result. If the list is empty or the result is unknown, keep the ID and investigate before retrying.
+- The receipt identifies the exact committed version. If someone has since updated the Site, the current version is reported separately. Generated passwords cannot be retrieved.
+- Terminal results are available for 30 days. See [CLI recovery](https://github.com/flc1125/mote/blob/v0.10.0/docs/cli.md#recover-a-publication) and [MCP recovery tools](https://github.com/flc1125/mote/blob/v0.10.0/docs/mcp.md#publication-recovery).
+
+### Review a Site privately before switching the live URL
+
+- Save a complete build with `mote ./dist --site "$SITE_ID" --draft --json`. Readers keep the current version while you open the private preview in Admin.
+- List, promote or discard drafts from the CLI, MCP or Admin. Promotion uses the exact reviewed files without uploading again. The original URL, subdomain, password and deadline stay in effect.
+- Drafts require owner access and an instance with draft support enabled. A change to the live version prevents an older draft from overwriting it.
+
+### Check a Site locally and remember its address
+
+- Run `mote site check ./dist` to catch missing assets, broken page links, path casing errors and development URLs before uploading.
+- Use `mote site link`, `status` and `unlink` to remember one Site per project. The [Mote Skill](https://github.com/flc1125/mote/blob/v0.10.0/docs/skill.md#reuse-a-site-across-conversations) can verify the target in a later conversation. Publishing without an explicit Site ID still creates a new Site.
+- The same four operations are available through [local MCP](https://github.com/flc1125/mote/blob/v0.10.0/docs/mcp.md#local-site-tools). They require no network access or login.
+
+### Manage published links from the CLI and MCP
+
+- Check, bind, rename or remove a Site subdomain without uploading a new version. The original address keeps working.
+- Protect existing documents and Sites, rotate passwords, revoke reader sessions and renew or clear deadlines. Every change checks the last confirmed revision.
+- Owner management is opt-in. The local and remote MCP servers share nine management tools. See [CLI examples](https://github.com/flc1125/mote/blob/v0.10.0/docs/cli.md#manage-existing-links) and the [deployment checklist](https://github.com/flc1125/mote/blob/v0.10.0/docs/deployment.md#owner-management).
+
+### Upgrade the CLI, MCP and Skill
+
+```sh
+npm install -g mote-cli@0.10.0
+mote --version
+mote site --help
+```
+
+Restart your local `mote mcp` process and refresh the tool list. Remote MCP follows the API deployment. Reconnect and check `tools/list` for the tools available to your account. Existing endpoints and local launch commands stay the same.
+
+Update the Skill separately with `npx skills add flc1125/mote --skill mote` using your usual agent and installation scope. The Skill checks the target before updating a linked Site, waits for approval before promoting a draft and looks up interrupted operations before any further write.
+
+Self-hosted instances need [compatible Workers and storage](https://github.com/flc1125/mote/blob/v0.10.0/docs/deployment.md#publication-recovery) for drafts and recovery. Schedule the recovery rollout carefully. In read-only recovery mode the CLI and local MCP pause uploads, including ordinary uploads. Existing links and access settings stay in place.
+
+## [0.9.1] - 2026-12-24
+
+**Give a Site a memorable address and control who can open it.** Mote 0.9.1 adds custom Site subdomains and lets you protect both Sites and Markdown with a password, an expiration date, or both. Existing links keep their current access settings.
+
+### Publish a Site at a custom subdomain
+
+To share a weekly report at `weekly.mote.pub`, publish the directory containing `index.html` and its assets. If the name is available, this command creates the Site, prompts privately for a password and sets a seven-day deadline.
+
+```sh
+mote ./dist --subdomain weekly --password --expires-in 7d
+```
+
+Share the returned `customUrl` and save the `siteId` for your next build. The original random URL stays active. Both addresses serve the same version, and the same access rules cover every file and version preview.
+
+```sh
+# Replace the full snapshot using the siteId from the first publish.
+mote ./dist --site "$SITE_ID" --json
+```
+
+Updates and rollbacks preserve the password and deadline. You can also name or rename an existing Site in [Admin](https://admin.mote.pub/) without uploading it again. A retired name stays reserved.
+
+### Set a deadline or protect an existing link
+
+```sh
+# Anyone with the link can read the report for 48 hours.
+mote report.md --expires-in 48h
+
+# Keep a page locked until you set its password in Admin.
+mote report.html --lock-until-set --json
+```
+
+For a fixed cutoff, use `--expires-at` with a time zone. Expiration stops access and keeps the files. In Admin, renew the same link, change its password or revoke reader sessions. Markdown images uploaded with a document follow its access settings.
+
+### MCP and the Mote Skill
+
+Local `mote mcp` adds five `_with_access` tools covering Markdown, HTML and build directories. Remote MCP supports protected Markdown and HTML text on enabled instances. For example, call `publish_markdown_with_access` with these arguments to keep the password out of chat while you set it in Admin.
+
+```json
+{
+  "markdown": "# Project update",
+  "access": { "passwordMode": "pending", "expiresIn": "7d" }
+}
+```
+
+The seven days start at publication. The updated Skill checks the returned access mode and deadline, shares the preferred URL and keeps the Site ID for future updates. If the requested protection is unavailable, it stops without retrying as a public upload.
+
+### Upgrade
+
+```sh
+npm install -g mote-cli@0.9.1
+mote --version
+```
+
+Restart your local MCP server and refresh the tool list. Existing `mote mcp` configurations and remote endpoints stay the same. To update the Skill, rerun `npx skills add flc1125/mote --skill mote` with your usual agent and installation scope.
+
+**Self-hosted instances** need catalog migrations 0005 and 0006 in order. Upgrade the readers, writers and cleanup paths before enabling the new features. Follow the [subdomain rollout](https://github.com/flc1125/mote/blob/v0.9.1/docs/deployment.md#site-subdomains) and [publication access checklist](https://github.com/flc1125/mote/blob/v0.9.1/docs/deployment.md#publication-access) for Worker compatibility and CPU checks.
+
+## [0.9.0] - 2026-12-24
+
+### Added
+
+- Publish one HTML file or a directory with a root `index.html` using `mote`. Use `--site <siteId>` to replace the complete snapshot at the same URL. The JSON result includes the site ID, deployment ID, URL and version.
+- Run the local MCP server with `mote mcp` from the same `mote-cli` installation. It shares the CLI login and offers five tools for Markdown, HTML and directories. The remote MCP endpoint also accepts HTML text on Site-enabled instances.
+- The Mote Skill now helps agents check Site support, choose between CLI and MCP tools, and update a site at its existing URL.
+- Manage links and Site versions in the owner library. Preview historical versions, roll back, or disable and restore a site together with its previews.
+
+### Upgrade notes
+
+- Set the local MCP client command to `mote` with arguments `["mcp"]`. Existing remote MCP connections keep their endpoint. To publish a directory named `mcp`, use `mote ./mcp` or `mote publish mcp`.
+- Review every file in a Site build before publishing. Site scripts run in the browser, and an update replaces all previous files at the live URL. Markdown publications retain their separate immutable URLs.
+- Self-hosted instances need managed storage and a configured Site Worker to enable Site publishing. Existing Markdown-only deployments can keep their current setup.
+
 ## [0.8.1] - 2026-12-09
 
 ### Fixed
@@ -216,7 +384,11 @@ Published manually to npm without a matching Git tag or GitHub Release; v0.1.1 i
 - **Docs** — architecture, publish protocol, security model, self-hosting guide, CLI and MCP references (English + 中文) ([initial commit](https://github.com/flc1125/mote/commit/214ded08ef6f19483e8cba460ba268e756fe49d5); no PR)
 - **Infrastructure** — Cloudflare Workers + R2 only; Workers Cache with per-version cache namespaces; runs on the free tier ([initial commit](https://github.com/flc1125/mote/commit/214ded08ef6f19483e8cba460ba268e756fe49d5); no PR)
 
-[Unreleased]: https://github.com/flc1125/mote/compare/v0.8.1...HEAD
+[Unreleased]: https://github.com/flc1125/mote/compare/v0.11.0...HEAD
+[0.11.0]: https://github.com/flc1125/mote/releases/tag/v0.11.0
+[0.10.0]: https://github.com/flc1125/mote/releases/tag/v0.10.0
+[0.9.1]: https://github.com/flc1125/mote/releases/tag/v0.9.1
+[0.9.0]: https://github.com/flc1125/mote/releases/tag/v0.9.0
 [0.8.1]: https://github.com/flc1125/mote/releases/tag/v0.8.1
 [0.8.0]: https://github.com/flc1125/mote/releases/tag/v0.8.0
 [0.7.0]: https://github.com/flc1125/mote/releases/tag/v0.7.0

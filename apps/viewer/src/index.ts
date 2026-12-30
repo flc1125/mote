@@ -1,13 +1,23 @@
-import { isAssetId, isDocumentId } from '@mote/core';
+import { type AliasBindings, aliasPolicy, isAssetId, isDocumentId } from '@mote/core';
 import { isDocumentManifest, type DocumentManifest } from '@mote/protocol';
 import { documentSecurityHeaders, tocDocumentSecurityHeaders, render } from '@mote/renderer';
 
-import { createCatalog, documentRoot, storageFor, type StorageBindings } from '@mote/storage';
+import {
+  shareEntry,
+  checkReader,
+  unlock,
+  createCatalog,
+  documentRoot,
+  currentDocumentRoot,
+  storageFor,
+  type StorageBindings,
+} from '@mote/storage';
 import { FAVICON_BASE64, ICON_SVG } from './brand.generated.js';
 import { HOME_HTML } from './home.js';
 import { HOME_SCRIPT } from './home-script.js';
 
-export interface Env extends StorageBindings {
+export interface Env extends StorageBindings, AliasBindings {
+  MOTE_SITE_DOMAIN?: string;
   DOCUMENTS: R2Bucket;
 }
 
@@ -26,6 +36,7 @@ const ASSET_CACHE_HEADERS: Record<string, string> = {
 };
 
 const NOT_FOUND_HEADERS: Record<string, string> = {
+  'Cache-Control': 'no-store',
   'Content-Type': 'text/plain; charset=utf-8',
   'X-Content-Type-Options': 'nosniff',
   'X-Robots-Tag': 'noindex, nofollow, noarchive',
@@ -179,6 +190,25 @@ async function handleRequest(request: Request, env: Env): Promise<Response> {
   const method = request.method.toUpperCase();
   const { pathname } = new URL(request.url);
 
+  const shares =
+    env.MOTE_STORAGE_MODE === 'managed' &&
+    (env.MOTE_SHARE_LINKS === 'read' || env.MOTE_SHARE_LINKS === 'write') &&
+    env.MOTE_SITE_DOMAIN === new URL(request.url).hostname;
+  if (pathname === '/s') {
+    if (!shares || !env.CATALOG || !env.MOTE_SITE_DOMAIN) return notFound();
+    try {
+      return await shareEntry(env.CATALOG, request, env.MOTE_SITE_DOMAIN, aliasPolicy(env));
+    } catch {
+      return new Response('503 Service Unavailable', { status: 503, headers: NOT_FOUND_HEADERS });
+    }
+  }
+  if (pathname === '/unlock' && env.CATALOG && env.MOTE_STORAGE_MODE !== 'r2') {
+    try {
+      return await unlock(env.CATALOG, request, shares);
+    } catch {
+      return new Response('503 Service Unavailable', { status: 503, headers: NOT_FOUND_HEADERS });
+    }
+  }
   if (method !== 'GET' && method !== 'HEAD') return notFound();
 
   if (pathname === '/') {
@@ -222,6 +252,7 @@ async function handleRequest(request: Request, env: Env): Promise<Response> {
   if (target === null) return notFound();
 
   let storage;
+  let passwordProtected = false;
   let root = documentRoot('legacy', target.id);
   try {
     storage = storageFor(env);
@@ -233,7 +264,19 @@ async function handleRequest(request: Request, env: Env): Promise<Response> {
       ) {
         return uncached(notFound());
       }
-      if (entry.status === 'active') root = documentRoot(entry.layout, target.id);
+      if (entry.status === 'active') {
+        const denied = await checkReader(
+          storage.db,
+          request,
+          entry.policy,
+          new URL(request.url).hostname,
+          target.kind === 'document',
+          shares,
+        );
+        if (denied) return denied.status === 404 ? notFound() : denied;
+        passwordProtected = entry.policy?.access_mode === 'password';
+        root = await currentDocumentRoot(storage.db, entry.layout, target.id, entry.pointer);
+      }
     }
   } catch {
     return uncached(
@@ -247,6 +290,7 @@ async function handleRequest(request: Request, env: Env): Promise<Response> {
     : target.kind === 'document'
       ? await handleDocument(env, root, manifest, method)
       : await handleAsset(env, root, manifest, target.assetId, method);
+  if (passwordProtected) response.headers.set('Cross-Origin-Resource-Policy', 'same-origin');
   return storage.mode === 'r2' ? response : uncached(response);
 }
 

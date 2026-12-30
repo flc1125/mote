@@ -1,9 +1,12 @@
+import { spawnSync } from 'node:child_process';
 import { access, readFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import {
   expectedConfig,
+  validatePublishingRoutes,
+  targets,
   offlineWrangler,
   root,
   sourceConfig,
@@ -19,6 +22,51 @@ describe('Worker source configuration allowlist', () => {
     expect(() => sourceConfig(component)).not.toThrow();
   });
 
+  it('allows only an offline site fixture and paired exact Admin and wildcard Site routes', () => {
+    const raw = sourceConfig('site');
+    for (const change of [
+      (c) => (c.cache.enabled = true),
+      (c) => (c.workers_dev = true),
+      (c) => c.routes.push('*.mote.pub/*'),
+      (c) => (c.d1_databases[0].remote = true),
+      (c) => (c.r2_buckets[0].remote = true),
+      (c) => (c.vars.MOTE_SITE_DOMAIN = 'wrong.invalid'),
+    ]) {
+      const bad = globalThis.structuredClone(raw);
+      change(bad);
+      expect(() => validateSourceConfig(bad, 'site')).toThrow();
+    }
+    for (const name of ['production', 'access-test']) {
+      const domain = targetFor(name).hostname;
+      const routes = targets.publishingRoutes[name];
+      expect(routes).toEqual({ admin: 'admin.' + domain + '/*', site: '*.' + domain + '/*' });
+      expect(() => validatePublishingRoutes(name, routes)).not.toThrow();
+      for (const invalid of [
+        { admin: routes.site },
+        { site: '*' + domain + '/*' },
+        { site: '*.other.invalid/*' },
+        { admin: 'admin.' + domain + '/api/*' },
+      ])
+        expect(() => validatePublishingRoutes(name, { ...routes, ...invalid })).toThrow();
+    }
+  });
+  it('accepts only an isolated, uncached admin fixture without remote routes', () => {
+    const raw = sourceConfig('admin');
+    for (const change of [
+      (c) => (c.cache.enabled = true),
+      (c) => (c.workers_dev = true),
+      (c) => (c.preview_urls = true),
+      (c) => c.routes.push('admin.mote.pub/*'),
+      (c) => (c.d1_databases[0].remote = true),
+      (c) => (c.r2_buckets[0].remote = true),
+      (c) => (c.vars.MOTE_ACCESS_HOSTNAME = 'mote.pub'),
+      (c) => (c.d1_databases[0].database_name = 'wrong'),
+    ]) {
+      const unsafe = globalThis.structuredClone(raw);
+      change(unsafe);
+      expect(() => validateSourceConfig(unsafe, 'admin')).toThrow();
+    }
+  });
   it('validates null-prototype TOML tables against the same allowlist', () => {
     const raw = {
       ...expectedConfig('api', 'production'),
@@ -68,7 +116,7 @@ describe('Worker source configuration allowlist', () => {
     [
       'wrong test zone',
       (raw) => {
-        raw.env['access-test'].routes[0].zone_name = 'mote.pub';
+        raw.env['access-test'].routes[0].zone_name = 'flc.io';
       },
     ],
     [
@@ -112,7 +160,24 @@ describe('Worker source configuration allowlist', () => {
         databaseId: '00000000-0000-4000-8000-000000000001',
       };
       const config = expectedConfig('viewer', 'access-test', { ...t, storage });
+      const withSites = () =>
+        expectedConfig('api', 'access-test', { ...t, storage: { ...storage, sites: true } });
+      if (mode === 'managed') expect(withSites().vars.MOTE_SITE_DOMAIN).toBe(t.hostname);
+      else expect(withSites).toThrow();
+      expect(
+        expectedConfig('api', 'access-test', { ...t, storage }).vars.MOTE_SITE_DOMAIN,
+      ).toBeUndefined();
       expect(config.cache.enabled).toBe(false);
+      const original = t.storage;
+      try {
+        t.storage = storage;
+        const raw = { ...expectedConfig('viewer', 'production'), env: { 'access-test': config } };
+        expect(() => validateSourceConfig(raw, 'viewer')).not.toThrow();
+        config.cache.enabled = true;
+        expect(() => validateSourceConfig(raw, 'viewer')).toThrow('Test configuration drift');
+      } finally {
+        t.storage = original;
+      }
       expect(config.vars.MOTE_STORAGE_MODE).toBe(mode);
       expect(config.d1_databases).toEqual([
         {
@@ -133,11 +198,131 @@ describe('Worker source configuration allowlist', () => {
       ).toThrow();
     },
   );
+  it.each(['production', 'access-test'])('keeps managed Site resources isolated in %s', (name) => {
+    const target = targetFor(name);
+    const other = targetFor(name === 'production' ? 'access-test' : 'production');
+    const storage = {
+      api: 'managed',
+      viewer: 'managed',
+      sites: true,
+      databaseName: 'isolated',
+      databaseId: '00000000-0000-4000-8000-000000000002',
+    };
+    const config = (override = {}) =>
+      expectedConfig('api', name, { ...target, storage, ...override });
+    expect(config().vars.MOTE_SITE_DOMAIN).toBe(target.hostname);
+    for (const field of ['hostname', 'bucket', 'aud', 'api', 'viewer']) {
+      expect(() => config({ [field]: other[field] }), field).toThrow();
+    }
+    for (const source of [target, other]) {
+      expect(() => config({ api: source.viewer })).toThrow('Worker names');
+      expect(() => config({ viewer: source.api })).toThrow('Worker names');
+    }
+    const routes = targets.publishingRoutes[name];
+    for (const admin of [
+      'admin*.' + target.hostname + '/*',
+      routes.site,
+      routes.admin.replace('/*', '*'),
+      'admin.' + other.hostname + '/*',
+    ]) {
+      expect(() => validatePublishingRoutes(name, { ...routes, admin })).toThrow();
+    }
+  });
+
+  it.each(['api', 'viewer'])('keeps production %s on its own managed catalog', (role) => {
+    const config = sourceConfig(role);
+    const { storage } = targetFor('production');
+    expect(config.compatibility_flags).toContain('nodejs_compat');
+    expect(storage.spaceId).toBe('mote-production');
+    expect(storage.shareLinks).toBe('write');
+    expect(config.vars.MOTE_SHARE_LINKS).toBe('write');
+    expect(config.vars.MOTE_SITE_DOMAIN).toBe('mote.pub');
+    expect(config.vars.MOTE_SITE_ALIASES).toBe('write');
+    expect(storage.databaseId).not.toBe(targetFor('access-test').storage.databaseId);
+    expect(config.vars.MOTE_STORAGE_MODE).toBe('managed');
+    expect(config.vars).not.toHaveProperty('MOTE_SITE_DRAFTS_EPOCH');
+    expect(config.d1_databases).toMatchObject([
+      { binding: 'CATALOG', database_name: 'mote-catalog', database_id: storage.databaseId },
+    ]);
+    expect(config.r2_buckets).toEqual([{ binding: 'DOCUMENTS', bucket_name: 'mote-documents' }]);
+    if (role === 'viewer') {
+      expect(config.triggers).toBeUndefined();
+      expect(config.vars).not.toHaveProperty('MOTE_PUBLICATION_RECOVERY');
+      expect(config.vars).not.toHaveProperty('MOTE_DOCUMENT_VERSIONS');
+      expect(config.cache.enabled).toBe(false);
+      expect(config.vars).not.toHaveProperty('MOTE_SITE_DRAFTS');
+      expect(config.vars).not.toHaveProperty('MOTE_ACCESS_WRITES');
+    } else {
+      expect(storage.sites).toBe(true);
+      expect(storage.aliases).toBe('write');
+      expect(storage.accessWrites).toBe(true);
+      expect(storage.drafts).toBe('write');
+      expect(storage.recovery).toBe('write');
+      expect(storage.documentVersions).toBe('write');
+      expect(config.vars.MOTE_DOCUMENT_VERSIONS).toBe('write');
+      expect(config.vars.MOTE_PUBLICATION_RECOVERY).toBe('write');
+      expect(config.triggers).toEqual({ crons: ['*/5 * * * *'] });
+      expect(config.vars.MOTE_SITE_DRAFTS).toBe('write');
+      expect(config.vars.MOTE_ACCESS_WRITES).toBe('enabled');
+    }
+  });
+
+  it.each(['api', 'viewer'])(
+    'keeps %s on the managed test catalog with only its canonical route',
+    (role) => {
+      const config = sourceConfig(role).env['access-test'];
+      expect(config.vars).not.toHaveProperty('MOTE_SHARE_LINKS');
+      const suffix = role === 'api' ? '/api/*' : '/*';
+      expect(config.routes).toEqual([{ pattern: 'test.mote.pub' + suffix, zone_name: 'mote.pub' }]);
+      expect(config.vars.MOTE_STORAGE_MODE).toBe('managed');
+      expect(config.d1_databases[0].database_id).toBe(targetFor('access-test').storage.databaseId);
+      if (role === 'viewer') {
+        expect(config.cache.enabled).toBe(false);
+        expect(config.vars).toEqual({ MOTE_STORAGE_MODE: 'managed' });
+        expect(config.triggers).toBeUndefined();
+      } else {
+        expect(config.vars).toMatchObject({
+          VIEWER_BASE_URL: 'https://test.mote.pub',
+          MOTE_ACCESS_HOSTNAME: 'test.mote.pub',
+          MOTE_SITE_DOMAIN: 'test.mote.pub',
+          MOTE_SITE_ALIASES: 'write',
+          MOTE_ACCESS_WRITES: 'enabled',
+          MOTE_MANAGEMENT_MODE: 'write',
+          MOTE_SITE_DRAFTS: 'write',
+          MOTE_PUBLICATION_RECOVERY: 'write',
+        });
+        expect(config.triggers).toEqual({ crons: ['*/5 * * * *'] });
+      }
+      expect(config.vars).not.toHaveProperty('MOTE_ACCESS_PREVIOUS_HOSTNAME');
+      expect(expectedConfig(role, 'production').vars).not.toHaveProperty(
+        'MOTE_ACCESS_PREVIOUS_HOSTNAME',
+      );
+      expect(() =>
+        expectedConfig(role, 'access-test', {
+          ...targetFor('access-test'),
+          previous: { hostname: 'mote-test.flc.io', zoneName: 'flc.io' },
+        }),
+      ).toThrow();
+    },
+  );
+
   it('pins isolated test resources and a distinct Access audience', () => {
     expect(targetFor('access-test')).toEqual({
-      storage: { api: 'r2', viewer: 'r2' },
-      hostname: 'mote-test.flc.io',
-      zoneName: 'flc.io',
+      storage: {
+        api: 'managed',
+        viewer: 'managed',
+        sites: true,
+        aliases: 'write',
+        accessWrites: true,
+        management: 'write',
+        drafts: 'write',
+        recovery: 'write',
+        databaseName: 'mote-test-catalog',
+        databaseId: expect.stringMatching(/^[a-f0-9-]{36}$/),
+        spaceId: 'mote-test',
+      },
+      hostname: 'test.mote.pub',
+      zoneName: 'mote.pub',
       api: 'mote-test-api',
       viewer: 'mote-test-viewer',
       bucket: 'mote-test-documents',
@@ -168,6 +353,29 @@ describe('Worker source configuration allowlist', () => {
 });
 
 describe('Workers Builds migration contract', () => {
+  it('keeps the test check separate and rejects develop as a source for main before checkout', async () => {
+    const ci = await readFile(join(root, '.github/workflows/ci.yml'), 'utf8');
+    expect(ci).toContain('branches: [main, develop]');
+    expect(ci).toContain('types: [opened, synchronize, reopened, edited]');
+    expect(ci).toContain(
+      "(github.base_ref || github.ref_name) == 'develop' && 'check-develop' || 'check'",
+    );
+    const guard = ci.split('      - uses: actions/checkout')[0].split('        run: |\n')[1];
+    expect(guard).toBeTruthy();
+    for (const [head, base, status] of [
+      ['develop', 'main', 1],
+      ['main', 'develop', 0],
+      ['fix/site', 'main', 0],
+      ['fix/site', 'develop', 0],
+      ['', '', 0],
+    ]) {
+      const result = spawnSync('sh', ['-c', guard], {
+        env: { GITHUB_BASE_REF: base, GITHUB_HEAD_REF: head },
+      });
+      expect(result.status, head + ' -> ' + base).toBe(status);
+    }
+  });
+
   it('keeps CI quality checks, Worker dry-runs and CLI package verification', async () => {
     const ci = await readFile(join(root, '.github/workflows/ci.yml'), 'utf8');
     for (const command of [
@@ -208,4 +416,39 @@ describe('Workers Builds migration contract', () => {
       /CLOUDFLARE|wrangler deploy|scripts\/deploy|MOTE_SMOKE_|MOTE_DEPLOY_|deployment-result|deployments: write/,
     );
   });
+});
+
+it('keeps owner management off unless the managed API explicitly enables it', () => {
+  for (const env of ['production', 'access-test']) {
+    const base = targets.environments[env];
+    const config = (role, management, extra = {}) =>
+      expectedConfig(role, env, {
+        ...base,
+        storage: {
+          ...base.storage,
+          drafts: 'off',
+          recovery: 'off',
+          documentVersions: 'off',
+          shareLinks: 'off',
+          management,
+          ...extra,
+        },
+      }).vars;
+    expect(config('api', 'off')).not.toHaveProperty('MOTE_MANAGEMENT_MODE');
+    for (const mode of ['read', 'write']) {
+      expect(config('api', mode).MOTE_MANAGEMENT_MODE).toBe(mode);
+      expect(config('api', mode)).not.toHaveProperty('MOTE_MANAGEMENT_SUBJECT');
+      expect(config('viewer', mode)).not.toHaveProperty('MOTE_MANAGEMENT_MODE');
+    }
+    expect(() => config('api', 'enabled')).toThrow();
+    expect(() =>
+      config('api', 'write', {
+        api: 'migrating',
+        viewer: 'migrating',
+        sites: false,
+        aliases: 'off',
+        accessWrites: false,
+      }),
+    ).toThrow(/management requires/);
+  }
 });

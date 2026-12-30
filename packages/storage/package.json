@@ -7,13 +7,13 @@
   "types": "./src/index.ts",
   "scripts": {
     "typecheck": "tsc -p tsconfig.json",
-    "test": "vitest run"
+    "test": "vitest run --no-file-parallelism"
   },
   "dependencies": {
     "@mote/core": "workspace:*",
     "@mote/protocol": "workspace:*"
   },
   "devDependencies": {
-    "miniflare": "^4.0.0"
+    "miniflare": "^5.0.0"
   }
 }

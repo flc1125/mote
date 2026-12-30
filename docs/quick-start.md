@@ -81,7 +81,7 @@ On success, the CLI prints `Published:` followed by your document URL. The hostn
 
 Open the returned URL in a browser. You should see the “Hello, Mote” heading and the two list items. The page can also be read in a private browser window without a publishing login.
 
-You have published your first document. Editing the local file does not update this page: publishing again creates a new URL. Availability depends on the instance and its storage continuing to operate.
+You have published your first document. Repeating this command creates an independent URL. To maintain one address, see [Markdown versions](cli.md#markdown-versions). Availability depends on the instance and its storage continuing to operate.
 
 ## If a step fails
 

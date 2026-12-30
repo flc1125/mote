@@ -1,3 +1,11 @@
+import {
+  manageShareLink,
+  setPublicationAccess,
+  changeAccess,
+  editDocument,
+  resumeCleanup,
+} from '@mote/storage';
+import { aliasPolicy } from '@mote/core';
 import { env, exports } from 'cloudflare:workers';
 import { beforeAll, describe, expect, it, vi } from 'vitest';
 
@@ -48,6 +56,29 @@ async function seedBundle(): Promise<void> {
   });
   await env.DOCUMENTS.put(`documents/${ID}/document.md`, MARKDOWN);
   await env.DOCUMENTS.put(`documents/${ID}/manifest.json`, JSON.stringify(MANIFEST));
+}
+
+async function seedReplacement() {
+  const ref = crypto.randomUUID();
+  const root = 'managed/document-versions/' + ID + '/' + ref;
+  const image = 'B'.repeat(12);
+  await env.DOCUMENTS.put(root + '/document.md', '# Corrected');
+  await env.DOCUMENTS.put(root + '/assets/' + image, PNG_BYTES);
+  await env.DOCUMENTS.put(
+    root + '/manifest.json',
+    JSON.stringify({ ...MANIFEST, assets: [{ ...MANIFEST.assets[0], id: image }] }),
+  );
+  return { ref, image };
+}
+
+async function seedVersionHistory(db: D1Database, ref: string) {
+  await db
+    .prepare(
+      `INSERT INTO document_versions(publication_id,version,ref,source,bytes,asset_count,committed_at)
+    VALUES(1,1,NULL,'unknown',20,1,'old'),(1,2,?,'rest',20,1,'new')`,
+    )
+    .bind(ref)
+    .run();
 }
 
 beforeAll(seedBundle);
@@ -227,7 +258,8 @@ describe('public homepage and branding', () => {
     expect(response.status).toBe(200);
     const html = await response.text();
     expect(html).toBe(HOME_HTML);
-    expect(html).toContain('Markdown in.');
+    expect(html).toContain('Markdown &amp; static sites');
+    expect(html).toContain('Files in.');
     expect(html).toContain('URL out.');
     expect(html).toContain(
       '<span class="prompt" aria-hidden="true"></span>npm install -g mote-cli\n' +
@@ -271,6 +303,17 @@ describe('public homepage and branding', () => {
     const withoutCsp = (headers: Headers) =>
       [...headers].filter(([name]) => name !== 'content-security-policy');
     expect(withoutCsp(response.headers)).toEqual(withoutCsp(document.headers));
+  });
+
+  it('explains link behavior, reader restrictions and owner previews on the homepage', () => {
+    expect(HOME_HTML).toContain('Each Markdown upload gets a new link');
+    expect(HOME_HTML).toContain('update the whole site at the same URL');
+    expect(HOME_HTML).toContain('Sites can run your JavaScript');
+    expect(HOME_HTML).toContain('By default, anyone with the link can read');
+    expect(HOME_HTML).toContain('a password or an expiration date');
+    expect(HOME_HTML).toContain('Only the owner can preview a draft');
+    expect(HOME_HTML).toContain('docs/cli.md#static-sites');
+    expect(HOME_HTML).not.toContain('Every publish creates a new URL');
   });
 
   it('keeps selectable command text free of decorative prompts and spacing', async () => {
@@ -437,6 +480,140 @@ describe('public homepage and branding', () => {
 
 describe('catalog visibility', () => {
   const db = (env as unknown as { TEST_CATALOG: D1Database }).TEST_CATALOG;
+  it('serves only the selected version, including images, and never falls back through a broken head', async () => {
+    const db = (env as unknown as { TEST_VERSIONS: D1Database }).TEST_VERSIONS;
+    const schema = (env as unknown as { TEST_SCHEMA: string }).TEST_SCHEMA;
+    await db.batch(
+      schema
+        .split(';')
+        .filter((s) => s.trim())
+        .map((s) => db.prepare(s)),
+    );
+    await seedBundle();
+    const { ref, image } = await seedReplacement();
+    await db
+      .prepare(
+        "INSERT INTO publications(kind,public_id,space_id,layout,state,document_version,document_max) VALUES('document',?,'personal','legacy','active',2,2)",
+      )
+      .bind(ID)
+      .run();
+    const read = (suffix = '', method = 'GET') =>
+      viewer.fetch(new Request('https://example.com/' + ID + suffix, { method }), {
+        DOCUMENTS: env.DOCUMENTS,
+        MOTE_STORAGE_MODE: 'managed',
+        CATALOG: db,
+      });
+    expect((await read()).status).toBe(503);
+    await seedVersionHistory(db, ref);
+    expect(await (await read('?version=1')).text()).toContain('Corrected');
+    for (const method of ['GET', 'HEAD']) {
+      expect((await read('/a/' + ASSET_ID, method)).status).toBe(404);
+      const current = await read('/a/' + image, method);
+      expect(current.status).toBe(200);
+      expect(current.headers.get('Cache-Control')).toBe('no-store');
+      await current.arrayBuffer();
+    }
+    await db.prepare('UPDATE publications SET document_version=1').run();
+    expect(await (await read()).text()).toContain('Hello Mote');
+    expect((await read('/a/' + image)).status).toBe(404);
+    await db.prepare("UPDATE document_versions SET state='deleted' WHERE version=1").run();
+    expect((await read('/a/' + ASSET_ID)).status).toBe(503);
+  });
+  it('rechecks warmed documents, images and request variants through archive, withdrawal and deletion', async () => {
+    const db = (env as unknown as { TEST_LIFECYCLE: D1Database }).TEST_LIFECYCLE;
+    const schema = (env as unknown as { TEST_SCHEMA: string }).TEST_SCHEMA;
+    await db.batch(
+      schema
+        .split(';')
+        .filter((s) => s.trim())
+        .map((s) => db.prepare(s)),
+    );
+    await seedBundle();
+    const target = { spaceId: 'personal', actorId: 'owner', id: ID, revision: 1 };
+    await db
+      .prepare(
+        "INSERT INTO publications(kind,public_id,space_id,layout,state) VALUES('document',?,'personal','legacy','active')",
+      )
+      .bind(ID)
+      .run();
+    // Model the pre-Worker cache switch with the Viewer allowlist and a real
+    // local cache. Leave the original R2-mode entries hot throughout cutover.
+    const { TEST_EARLY_CACHE: earlyCache } = env as unknown as {
+      TEST_EARLY_CACHE: Record<string, boolean>;
+    };
+    const cache = await caches.open('viewer-cutover');
+    const fetchThroughCache = async (request: Request, mode: string) => {
+      if (earlyCache[mode]) {
+        const hit = await cache.match(request);
+        if (hit) return hit;
+      }
+      return viewer.fetch(request, {
+        DOCUMENTS: env.DOCUMENTS,
+        MOTE_STORAGE_MODE: mode,
+        CATALOG: db,
+      });
+    };
+    const urls = ['', '/a/' + ASSET_ID].map((path) => 'https://example.com/' + ID + path);
+    for (const url of urls) {
+      const original = await fetchThroughCache(new Request(url), 'r2');
+      expect(original.status).toBe(200);
+      original.headers.set('X-Test-Cache', 'warm');
+      await cache.put(new Request(url), original);
+      const hit = await fetchThroughCache(new Request(url), 'r2');
+      expect(hit.headers.get('X-Test-Cache')).toBe('warm');
+      await hit.arrayBuffer();
+    }
+    const check = async (status: number, mode = 'managed') => {
+      for (const path of ['', '/a/' + ASSET_ID]) {
+        for (const method of ['GET', 'HEAD']) {
+          for (const [index, headers] of (
+            [
+              {},
+              { 'If-None-Match': '*' },
+              { 'If-Modified-Since': 'Tue, 22 Dec 2037 12:00:00 GMT' },
+              { Range: 'bytes=0-1' },
+            ] as HeadersInit[]
+          ).entries()) {
+            const url = 'https://example.com/' + ID + path + (index ? '?cached=1' : '');
+            const res = await fetchThroughCache(new Request(url, { method, headers }), mode);
+            expect(res.headers.has('X-Test-Cache')).toBe(false);
+            expect(res.status).toBe(status);
+            expect(res.headers.get('Cache-Control')).toBe('no-store');
+            expect(res.headers.get('Cloudflare-CDN-Cache-Control')).toBeNull();
+            if (status === 404) expect(await res.text()).toBe('404 Not Found');
+            else await res.arrayBuffer();
+          }
+        }
+      }
+    };
+    await check(200);
+    await editDocument(db, target, { action: 'archive', value: true });
+    await check(200);
+    target.revision++;
+    await changeAccess(db, target, 'disable');
+    await check(404);
+    target.revision++;
+    await changeAccess(db, target, 'restore');
+    await check(200);
+    target.revision++;
+    const deletion = await changeAccess(db, target, 'delete');
+    await check(404);
+    target.revision++;
+    await resumeCleanup(db, env.DOCUMENTS, deletion!.jobId!, target);
+    await seedBundle();
+    await check(404, 'migrating');
+    for (const url of urls) {
+      const stale = await cache.match(new Request(url));
+      expect(stale?.headers.get('X-Test-Cache')).toBe('warm');
+      await stale?.arrayBuffer();
+    }
+    const malformed = await viewer.fetch(new Request('https://example.com/bad'), {
+      DOCUMENTS: env.DOCUMENTS,
+      MOTE_STORAGE_MODE: 'managed',
+      CATALOG: db,
+    });
+    expect(malformed.headers.get('Cache-Control')).toBe('no-store');
+  });
   it.each(['GET', 'HEAD'])('gates both Markdown and assets on %s', async (method) => {
     await seedBundle();
     await db
@@ -478,4 +655,93 @@ describe('catalog visibility', () => {
       expect((await read(path, 'migrating', db)).status).toBe(503);
     }
   });
+});
+
+it('accepts a fragment through the trusted root form and gates both the document and asset', async () => {
+  const { TEST_SHARES: db, TEST_SCHEMA: schema } = env as unknown as {
+    TEST_SHARES: D1Database;
+    TEST_SCHEMA: string;
+  };
+  await db.batch(
+    schema
+      .split(';')
+      .filter((s) => s.trim())
+      .map((s) => db.prepare(s)),
+  );
+  await seedBundle();
+  const domain = 'mote.pub',
+    origin = 'https://' + domain;
+  const cfg = {
+    ...env,
+    CATALOG: db,
+    MOTE_STORAGE_MODE: 'managed',
+    MOTE_SHARE_LINKS: 'read',
+    MOTE_SITE_DOMAIN: domain,
+  };
+  const owner = { actorId: 'owner', spaceId: 'personal' };
+  await db
+    .prepare(
+      "INSERT INTO publications(kind,public_id,space_id,layout,state) VALUES('document',?,'personal','legacy','active')",
+    )
+    .bind(ID)
+    .run();
+  await setPublicationAccess(db, { ...owner, id: ID, revision: 1 }, { action: 'generate' });
+  const scope = {
+    ...owner,
+    domain,
+    db,
+    canEditAccess: true,
+    canEditAliases: false,
+    sites: false,
+    aliases: aliasPolicy({}),
+    shareLinks: 'write' as const,
+  };
+  const input = { kind: 'document' as const, id: ID };
+  const receipt = await manageShareLink(scope, {
+    ...input,
+    action: 'create-share-link',
+    revision: 2,
+  });
+  const get = (path: string, cookie = '') =>
+    viewer.fetch(new Request(origin + path, { headers: { Cookie: cookie } }), cfg);
+  const entry = await get('/s');
+  expect(entry.headers.get('Cache-Control')).toBe('no-store, no-transform');
+  expect(entry.headers.get('Content-Security-Policy')).toContain("frame-ancestors 'none'");
+  expect((await get('/s?pwd=example')).status).toBe(404);
+  expect((await viewer.fetch(new Request('https://other.example/s'), cfg)).status).toBe(404);
+  expect(
+    (await viewer.fetch(new Request(origin + '/s'), { ...cfg, MOTE_SHARE_LINKS: 'off' })).status,
+  ).toBe(404);
+  const cookie = entry.headers.get('Set-Cookie')!.split(';')[0]!;
+  const csrf = (await entry.text()).match(/name="csrf" value="([^"]+)"/)![1]!;
+  const secret = receipt.shareUrl!.split('#')[1]!;
+  const unlock = await viewer.fetch(
+    new Request(origin + '/s', {
+      method: 'POST',
+      body: new URLSearchParams({ secret, csrf }),
+      headers: { Origin: origin, Cookie: cookie },
+    }),
+    cfg,
+  );
+  expect(unlock.status).toBe(303);
+  expect(unlock.headers.get('Location')).toBe(origin + '/' + ID);
+  const image = '/' + ID + '/a/' + ASSET_ID;
+  expect((await get(image)).status).toBe(404);
+  expect(await (await get('/' + ID, cookie)).text()).toContain('Hello Mote');
+  expect(new Uint8Array(await (await get(image, cookie)).arrayBuffer())).toEqual(PNG_BYTES);
+  const next = await seedReplacement();
+  const replacement = '/' + ID + '/a/' + next.image;
+  await seedVersionHistory(db, next.ref);
+  await db
+    .prepare('UPDATE publications SET document_version=2,document_max=2,revision=revision+1')
+    .run();
+  expect(await (await get('/' + ID, cookie)).text()).toContain('Corrected');
+  expect((await get(image, cookie)).status).toBe(404);
+  expect((await get(replacement, cookie)).status).toBe(200);
+  await db.prepare('UPDATE publications SET document_version=1,revision=revision+1').run();
+  expect(await (await get('/' + ID, cookie)).text()).toContain('Hello Mote');
+  expect((await get(image, cookie)).status).toBe(200);
+  expect((await get(replacement, cookie)).status).toBe(404);
+  await manageShareLink(scope, { ...input, action: 'revoke-share-link', revision: 5 });
+  expect((await get(image, cookie)).status).toBe(404);
 });

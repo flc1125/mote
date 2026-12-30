@@ -1,6 +1,7 @@
 # Markdown catalog migration
 
-The checked-in API and Viewer still use `r2`. The migration reads only legacy
+Production and `access-test` use separate managed catalogs. The cutover steps
+below apply to instances migrating from R2. The migration reads only legacy
 `documents/<id>/manifest.json` bundles. It never changes R2. Applying a page
 inserts missing index entries and leaves existing management fields intact.
 
@@ -39,6 +40,22 @@ to replay. A successful partial run reports `complete: false`.
 
 1. Prepare a dedicated D1 database per environment using the
    [catalog migration](../../packages/storage/migrations/0001_catalog.sql).
+   Before enabling site updates or rollbacks, also apply
+   `packages/storage/migrations/0002_site_versions.sql`.
+   This adds a nullable expected revision to the operation log. Existing rows
+   remain valid and do not require a backfill.
+   Apply `packages/storage/migrations/0003_retired_previews.sql` next,
+   to reserve retired preview digests. Then apply
+   `packages/storage/migrations/0004_site_changes.sql` before running the
+   current Site API and Admin. It adds an indexed change sequence. Existing
+   rows start at zero and files stay in place. Upgrade all writers before
+   enabling remote Site updates and deletions. Old writers cannot track
+   changes while a remote MCP call is still arriving and may reuse a retired
+   preview host. Keep the routes closed to writes during a mixed rollout.
+   Whole-site cleanup waits for outstanding deploy operations. If an interrupted
+   writer stays pending, reconcile its operation against the deployment and
+   confirm the writer has stopped before marking an abandoned upload failed.
+   Never expire active writes solely by age. Resume cleanup in Admin.
    Review `storage.databaseId`, `storage.databaseName`, `storage.spaceId`,
    `storage.api` and `storage.viewer` in [targets.json](../workers/targets.json)
    together with the corresponding Wrangler bindings. Remote targets require a
@@ -70,5 +87,20 @@ to replay. A successful partial run reports `complete: false`.
    Count active and disabled legacy rows. Resolve discrepancies before
    switching to `managed`, which disables fallback. Keep management actions
    unavailable until all read paths and caches have been verified.
+
+## After catalog cutover
+
+The backfill script indexes legacy Markdown. Apply schema changes separately to each environment. After 0001–0004, back up D1, test restoration and apply every migration through the last required file in order. Leave optional features off until their rollout checks pass.
+
+| Migration                                                                                          | Rollout checks                                                          | Adds                                                                                     |
+| -------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------- | ---------------------------------------------------------------------------------------- |
+| [`0005_site_aliases.sql`](../../packages/storage/migrations/0005_site_aliases.sql)                 | [Site subdomains](../../docs/deployment.md#site-subdomains)             | Reserved and retired Site names                                                          |
+| [`0006_publication_access.sql`](../../packages/storage/migrations/0006_publication_access.sql)     | [Passwords and expiration](../../docs/deployment.md#publication-access) | Reader policies and sessions for documents and Sites                                     |
+| [`0007_site_drafts.sql`](../../packages/storage/migrations/0007_site_drafts.sql)                   | [Private Site drafts](../../docs/deployment.md#private-site-drafts)     | Drafts, preview grants and a counter for changes to the live version                     |
+| [`0008_publication_requests.sql`](../../packages/storage/migrations/0008_publication_requests.sql) | [Publication recovery](../../docs/deployment.md#publication-recovery)   | Operation records, cleanup jobs and usage limits                                         |
+| [`0009_pending_site_uploads.sql`](../../packages/storage/migrations/0009_pending_site_uploads.sql) | [Publication recovery](../../docs/deployment.md#publication-recovery)   | Partial index for pending Site uploads                                                   |
+| [`0010_document_versions.sql`](../../packages/storage/migrations/0010_document_versions.sql)       | [Markdown versions](../../docs/deployment.md#markdown-versions)         | Document snapshots, current pointers, image ID reservations and recoverable owner writes |
+
+[Owner management](../../docs/deployment.md#owner-management) needs the schema through 0006. Recovery needs 0007 even when drafts stay disabled. No additional Markdown backfill is needed for these migrations.
 
 Production deployment, remote inventory, writes and cleanup require separate review.
