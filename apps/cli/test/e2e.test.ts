@@ -15,7 +15,7 @@ import { tmpdir } from 'node:os';
 import { join, dirname } from 'node:path';
 import { promisify } from 'node:util';
 
-import { Miniflare } from 'miniflare';
+import { convertV4MiniflareOptions, Miniflare } from 'miniflare';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
 import { testSchema } from '../../../packages/storage/test-schema.js';
@@ -61,12 +61,14 @@ beforeAll(async () => {
   workDir = await mkdtemp(join(tmpdir(), 'mote-e2e-'));
 
   // Real R2 implementation shared by both workers.
-  mf = new Miniflare({
-    modules: true,
-    script: 'export default {}',
-    r2Buckets: ['DOCUMENTS'],
-    d1Databases: ['CATALOG'],
-  });
+  mf = new Miniflare(
+    convertV4MiniflareOptions({
+      modules: true,
+      script: 'export default {}',
+      r2Buckets: ['DOCUMENTS'],
+      d1Databases: ['CATALOG'],
+    }),
+  );
   bucket = (await mf.getR2Bucket('DOCUMENTS')) as unknown as R2Bucket;
 
   db = (await mf.getD1Database('CATALOG')) as unknown as CatalogDatabase;
@@ -440,7 +442,11 @@ describe('E2E (§59)', () => {
     expect(html.match(/<div class="content-tabs">/g)).toHaveLength(7);
     expect(html.match(/<section class="content-panel"/g)).toHaveLength(12);
     expect(html).toContain('<h3 id="verify-the-installation">');
-    expect(html).toContain('pnpm add -g mote-cli');
+    const shellBlocks = Array.from(
+      html.matchAll(/<code class="language-sh">[\s\S]*?<\/code>/g),
+      ([block]) => inspectHtml(block).text,
+    );
+    expect(shellBlocks).toContain('pnpm add -g mote-cli\n');
     expect(html).toContain('aria-label="Mermaid diagram"');
     const paths = assetPaths(html);
     expect(paths).toHaveLength(2);
