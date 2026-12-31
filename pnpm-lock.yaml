@@ -208,7 +208,7 @@ importers:
         version: 12.0.0
       markdown-it:
         specifier: ^15.0.1
-        version: 15.2.2
+        version: 15.3.0
       prettier:
         specifier: ^3.3.3
         version: 3.10.3
@@ -320,7 +320,7 @@ importers:
         version: 0.28.2
       markdown-it:
         specifier: ^15.0.1
-        version: 15.2.2
+        version: 15.3.0
       miniflare:
         specifier: ^5.0.0
         version: 5.20261217.1(@types/node@26.6.12)
@@ -418,7 +418,7 @@ importers:
         version: 12.0.0
       markdown-it:
         specifier: ^15.0.1
-        version: 15.2.2
+        version: 15.3.0
       markdown-it-deflist:
         specifier: 4.0.0
         version: 4.0.0
@@ -466,7 +466,7 @@ importers:
         version: 0.19.5
       markdown-it:
         specifier: ^15.0.1
-        version: 15.2.2
+        version: 15.3.0
       markdown-it-task-lists:
         specifier: ^2.1.1
         version: 2.1.1
@@ -1880,8 +1880,8 @@ packages:
   markdown-it-task-lists@2.1.1:
     resolution: {integrity: sha512-TxFAc76Jnhb2OUu+n3yz9RMu4CwGfaT788br6HhEDlvWfdeJcLUsxk1Hgw2yJio0OXsxv7pyIPmvECY7bMbluA==}
 
-  markdown-it@15.2.2:
-    resolution: {integrity: sha512-pGN/uzpFJntXypDJ9SCeQaeDqppePXLyoXEjLWG1d0M5HEkMWCXyAG41SDoWZN80alIzb7HnbURo4ixRWiV32A==}
+  markdown-it@15.3.0:
+    resolution: {integrity: sha512-phuQb7yf3trNLSuYOVjh21ELavvwouTD9jFqxvgY4VzYdWbcv0v2icOe4ewmcmTvl4phVxDFJorfIZBa7mMjlQ==}
     hasBin: true
 
   math-intrinsics@1.1.0:
@@ -3534,7 +3534,7 @@ snapshots:
 
   markdown-it-task-lists@2.1.1: {}
 
-  markdown-it@15.2.2:
+  markdown-it@15.3.0:
     dependencies:
       argparse: 3.0.5
       entities: 8.1.0
