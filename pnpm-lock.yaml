@@ -463,7 +463,7 @@ importers:
         version: 12.0.0
       katex:
         specifier: ^0.19.0
-        version: 0.19.5
+        version: 0.19.8
       markdown-it:
         specifier: ^15.0.1
         version: 15.2.2
@@ -1769,8 +1769,8 @@ packages:
   json-stable-stringify-without-jsonify@1.0.1:
     resolution: {integrity: sha512-Bdboy+l7tA3OGW6FjyFHWkP5LuByj1Tk33Ljyq0axyzdk9//JSi2u3fP1QSmd1KNwq6VOKYGlAu87CisVir6Pw==}
 
-  katex@0.19.5:
-    resolution: {integrity: sha512-S25t9vxEtuKec76SkvZRZCef14ft4/fhIqG9ony76PqBg3abLCl48uI0IhljR3kR0MgJ17WiulJ4mOlLha+yBw==}
+  katex@0.19.8:
+    resolution: {integrity: sha512-LxT5l41WxAVoEok9I95H12lVeGjuij85b074nPZBCSM4oHrRjPI/XELAq6PcjaAIIYPcl1skt9IvHSHxsUuh8A==}
     hasBin: true
 
   keyv@5.6.0:
@@ -3450,7 +3450,7 @@ snapshots:
 
   json-stable-stringify-without-jsonify@1.0.1: {}
 
-  katex@0.19.5:
+  katex@0.19.8:
     dependencies:
       commander: 15.0.0
 
